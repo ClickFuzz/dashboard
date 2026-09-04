@@ -18,6 +18,9 @@ $route['pitchsnap/track_view/(:any)']                   = 'pitchsnap_runtime/tra
 
 $route['pitchsnap/redesigns']  = 'pitchsnap/websites';
 
+// AI Modify — send modification instruction to existing Manus task
+$route['pitchsnap/modify_generation/(:num)'] = 'pitchsnap_generation/modify/$1';
+
 // Forms — public runtime endpoints
 $route['pitchsnap/form_render/(:num)'] = 'pitchsnap_runtime/form_render/$1';
 $route['pitchsnap/form_submit']        = 'pitchsnap_runtime/form_submit';

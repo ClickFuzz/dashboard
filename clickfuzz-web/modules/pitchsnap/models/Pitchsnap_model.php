@@ -195,6 +195,24 @@ class Pitchsnap_model extends App_Model
             ]);
     }
 
+    /**
+     * Reset a completed Manus site back to 'generating' so the cron re-polls
+     * the task after a modification message has been sent. Clears the old
+     * provider_website_id so Phase 2 re-publishes and Phase 3 re-fetches.
+     */
+    public function reset_for_modify($id)
+    {
+        $this->db
+            ->set('dateupdated', 'NOW()', false)
+            ->where('id', (int) $id)
+            ->update($this->table, [
+                'status'              => 'generating',
+                'generation_error'    => null,
+                'generated_at'        => null,
+                'provider_website_id' => null,
+            ]);
+    }
+
     // -----------------------------------------------------------------------
     // Generation lifecycle — Phase 3: Poll publish status
     // -----------------------------------------------------------------------

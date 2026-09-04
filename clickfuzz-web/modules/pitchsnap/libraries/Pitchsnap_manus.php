@@ -137,6 +137,35 @@ class Pitchsnap_manus
     }
 
     /**
+     * Send a follow-up modification message to an existing Manus task.
+     * Call after the task has completed and been published — Manus will
+     * re-run, produce an updated site, and republish automatically.
+     *
+     * @param  string $task_id
+     * @param  string $message  Plain-text modification instruction
+     * @return array  ['success' => bool, 'error' => string|null]
+     */
+    public function send_message($task_id, $message)
+    {
+        if (!$this->api_key) {
+            return ['success' => false, 'error' => 'Manus API key not configured.'];
+        }
+
+        $body = json_encode([
+            'task_id' => $task_id,
+            'message' => ['content' => $message],
+        ]);
+
+        $resp = $this->_post('task.reply', $body);
+
+        if (!$resp['ok']) {
+            return ['success' => false, 'error' => $resp['error']];
+        }
+
+        return ['success' => true, 'error' => null];
+    }
+
+    /**
      * Return true if the error message indicates a quota/credit exhaustion.
      * Used to decide whether automatic fallback to Anthropic is appropriate.
      */

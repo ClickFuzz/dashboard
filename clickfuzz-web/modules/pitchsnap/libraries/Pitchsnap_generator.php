@@ -97,6 +97,18 @@ class Pitchsnap_generator
     }
 
     /**
+     * Send a follow-up modification message to an existing Manus task.
+     *
+     * @param  string $task_id
+     * @param  string $message  Plain-text modification instruction
+     * @return array  ['success' => bool, 'error' => string|null]
+     */
+    public function send_message($task_id, $message)
+    {
+        return $this->_manus()->send_message($task_id, $message);
+    }
+
+    /**
      * Return true if the error text suggests a Manus quota/credit exhaustion,
      * which is the signal to auto-fallback to Anthropic.
      */
