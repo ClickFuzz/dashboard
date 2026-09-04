@@ -73,7 +73,7 @@ Core pipeline is implemented and confirmed working in production. Both Anthropic
 - Test A: Settings UI — API key not exposed in HTML source
 - Test F: Regenerate button → new record with `parent_redesign_id`
 - Lenka Craniosacral end-to-end: full Anthropic generation with brand color Level B guardrail → verify output is not navy/orange
-- Manus publish phase (provider is available but async polling path less exercised than Anthropic path)
+- **Manus import path** (2026-09-04): `poll_publish` published → `clickfuzz_web_fetch_manus_html()` → `clickfuzz_web_normalize_manus_html()` → `clickfuzz_web_finalize_generated_html()` → `mark_generation_success(provider='manus')`. On success: `preview_url` = `clickfuzz.com/previews/{token}/`, `generation_result` = imported+normalized HTML, `provider` = `manus`, `status` = `review_required`. On any fetch/normalize/deploy failure: `mark_generation_failed()` — no `manus.space` fallback. Requires manual Manus generation to test end-to-end.
 - `edit_html` / `modify_html` admin HTML editor
 
 ---
@@ -297,6 +297,8 @@ All phases (1–5) deployed to production (2026-08-26). DB migrated to v17 (v16 
 ---
 
 ## History
+
+- **2026-09-04** — Manus import pipeline: completed Manus site → ClickFuzz preview. Inspected Lenka Manus output: React SPA shell (~370 KB), body = `<manus-content-root>`, all content JS-rendered; no HTML/files in `task.detail` or `task.listMessages`. Required path: `website.publish` → fetch HTML from manus.space URL → normalize → deploy. New functions in `pitchsnap_generation_helper.php`: `clickfuzz_web_fetch_manus_html()` (HTTPS cURL, 2 MB cap, no retry), `clickfuzz_web_normalize_manus_html()` (rewrite root-relative assets to absolute Manus origin, strip platform/analytics scripts, remove ClickFuzz duplicate, remove Manus manifest/canonical/og:url), `clickfuzz_web_finalize_generated_html()` (shared: widget inject + validate + deploy_preview — replaces duplicated code in both Anthropic sync and fallback paths). Cron Phase 3 now calls fetch → normalize → finalize → `mark_generation_success(provider='manus')` instead of `mark_manus_complete`. Failure at any step marks generation failed — `manus.space` URL is never stored as `preview_url`. DB result is identical to Anthropic: `status=review_required`, `provider=manus`, `generation_result=HTML`, `preview_url=clickfuzz.com/previews/{token}/`.
 
 - **2026-09-03** — Manus hosted-brief architecture: `clickfuzz_web_assemble_site_prompt()` fixed to resolve ALL `*_PLACEHOLDER` tokens before `render_prompt()` (copyright, widget, forms, core all in one pass); unresolved-placeholder validation added (throws RuntimeException → marks generation failed). `clickfuzz_web_core_generation_rules()` extended with PRICE AND DURATION BINDING + BUSINESS HOURS rules. New functions: `clickfuzz_web_generation_brief_url()` and `clickfuzz_web_manus_bootstrap_message()`. Manus cron path now stores full rendered brief in `generation_prompt` then sends only a short bootstrap message to `task.create`; bootstrap references the hosted brief at `pitchsnap/generation_brief/{preview_token}`. New public endpoint `Pitchsnap_runtime::generation_brief()` serves stored `generation_prompt` as no-auth HTML; routes added to both route files. Anthropic path unchanged — still receives full inline prompt.
 

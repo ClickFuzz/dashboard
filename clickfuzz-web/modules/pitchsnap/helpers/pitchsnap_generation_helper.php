@@ -1168,3 +1168,153 @@ PROMPT;
         $prompt
     );
 }
+
+/**
+ * Fetch the homepage HTML from a published Manus site URL.
+ * HTTPS only; 2 MB max; no retry (caller handles on-fail logic).
+ *
+ * @param  string $url  Validated HTTPS manus.space URL
+ * @return array  ['success' => bool, 'html' => string|null, 'error' => string|null]
+ */
+function clickfuzz_web_fetch_manus_html($url)
+{
+    if (strncmp($url, 'https://', 8) !== 0) {
+        return ['success' => false, 'html' => null, 'error' => 'Manus URL is not HTTPS.'];
+    }
+
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_MAXREDIRS      => 5,
+        CURLOPT_TIMEOUT        => 20,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_USERAGENT      => 'Mozilla/5.0 (compatible; ClickFuzz/1.0)',
+        CURLOPT_HTTPHEADER     => ['Accept: text/html,application/xhtml+xml'],
+    ]);
+    $raw  = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err  = curl_error($ch);
+    curl_close($ch);
+
+    if ($err) {
+        return ['success' => false, 'html' => null, 'error' => 'cURL: ' . $err];
+    }
+    if ($code < 200 || $code >= 300) {
+        return ['success' => false, 'html' => null, 'error' => 'HTTP ' . $code . ' from Manus URL.'];
+    }
+    if (empty($raw)) {
+        return ['success' => false, 'html' => null, 'error' => 'Empty response from Manus URL.'];
+    }
+
+    // Cap at 2 MB — the fetched Manus HTML shell is ~370 KB; this leaves plenty of headroom
+    $max_bytes = 2 * 1024 * 1024;
+    if (strlen($raw) > $max_bytes) {
+        $raw = substr($raw, 0, $max_bytes);
+    }
+
+    return ['success' => true, 'html' => (string) $raw, 'error' => null];
+}
+
+/**
+ * Normalize raw Manus-fetched homepage HTML for ClickFuzz hosting.
+ *
+ * Manus generates a React SPA shell — the body is a custom element populated by JS.
+ * The React bundle and CSS are kept (required for rendering) but root-relative asset
+ * URLs are rewritten to absolute Manus origin URLs so they resolve correctly when the
+ * HTML shell is served from clickfuzz.com/previews/{token}/.
+ *
+ * Removed: Manus platform scripts, analytics, any existing ClickFuzz runtime (re-injected
+ * canonically by clickfuzz_web_finalize_generated_html), Manus PWA manifest link,
+ * canonical and og:url meta that would expose manus.space to search engines.
+ *
+ * @param  string $html      Raw HTML from cURL fetch
+ * @param  string $base_url  Published manus.space URL (e.g. https://xxx.manus.space/)
+ * @return string
+ */
+function clickfuzz_web_normalize_manus_html($html, $base_url)
+{
+    $parsed = parse_url($base_url);
+    $origin = ($parsed['scheme'] ?? 'https') . '://' . ($parsed['host'] ?? '');
+
+    // Rewrite root-relative href/src to absolute Manus origin so assets load from
+    // clickfuzz.com-hosted previews. Matches href="/..." and src="/..." but not "//".
+    $html = preg_replace_callback(
+        '/(\s(?:href|src)=["\'])(\/(?!\/)[^"\']*)["\']/',
+        function ($m) use ($origin) {
+            return $m[1] . $origin . $m[2] . '"';
+        },
+        $html
+    );
+
+    // Remove Manus platform scripts (space editor — manuscdn.com CDN)
+    $html = preg_replace(
+        '/<script[^>]+src=["\'][^"\']*manuscdn\.com[^"\']*["\'][^>]*>\s*<\/script>/i',
+        '',
+        $html
+    );
+
+    // Remove third-party analytics (Plausible)
+    $html = preg_replace(
+        '/<script[^>]+src=["\'][^"\']*plausible\.io[^"\']*["\'][^>]*>\s*<\/script>/i',
+        '',
+        $html
+    );
+
+    // Remove any existing ClickFuzz runtime script tag — re-injected canonically by finalize
+    $html = preg_replace(
+        '/<script[^>]+src=["\'][^"\']*pitchsnap\/runtime\.js[^"\']*["\'][^>]*>\s*<\/script>/i',
+        '',
+        $html
+    );
+
+    // Remove Manus PWA manifest link (/__manus/ paths)
+    $html = preg_replace('/<link[^>]+href=["\'][^"\']*\/__manus\/[^"\']*["\'][^>]*>/i', '', $html);
+
+    // Remove canonical link exposing manus.space
+    $html = preg_replace('/<link[^>]+rel=["\']canonical["\'][^>]*>/i', '', $html);
+
+    // Remove og:url meta exposing manus.space URL
+    $html = preg_replace('/<meta[^>]+property=["\']og:url["\'][^>]*>/i', '', $html);
+
+    return $html;
+}
+
+/**
+ * Shared ClickFuzz finalization applied after provider-specific normalization.
+ *
+ * Injects the canonical ClickFuzz runtime widget, validates, and deploys to the
+ * /previews/{token}/ directory. Used by both Anthropic and Manus completion paths.
+ *
+ * @param  string $html           Normalized HTML ready for ClickFuzz hosting
+ * @param  object $website        Redesign record (needs id, lead_id, preview_token)
+ * @param  string $primary_color  Optional hex color extracted from an existing widget tag
+ * @return array  ['success' => bool, 'html' => string|null, 'url' => string|null, 'error' => string|null]
+ */
+function clickfuzz_web_finalize_generated_html($html, $website, $primary_color = '')
+{
+    $ps_site = clickfuzz_web_ensure_site($website->id, $website->lead_id ?? null);
+    $widget  = clickfuzz_web_runtime_script_tag(
+        $website->preview_token,
+        $ps_site ? $ps_site->site_token : '',
+        $primary_color
+    );
+
+    if (stripos($html, '</body>') !== false) {
+        $html = str_ireplace('</body>', $widget . "\n</body>", $html);
+    } else {
+        $html .= "\n" . $widget;
+    }
+
+    $validation_error = clickfuzz_web_validate_html($html);
+    if ($validation_error) {
+        return ['success' => false, 'html' => null, 'url' => null, 'error' => $validation_error];
+    }
+
+    $deploy = clickfuzz_web_deploy_preview($website->preview_token, $html);
+    if (!$deploy['success']) {
+        return ['success' => false, 'html' => null, 'url' => null, 'error' => $deploy['error']];
+    }
+
+    return ['success' => true, 'html' => $html, 'url' => $deploy['url'], 'error' => null];
+}
