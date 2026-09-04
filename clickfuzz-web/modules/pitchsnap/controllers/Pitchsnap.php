@@ -1295,12 +1295,20 @@ class Pitchsnap extends AdminController
         }
         $location_name = $result['data']['location']['name'] ?? $location_id;
         $this->load->model('pitchsnap_ghl_model');
+
+        // Detect location change — if linking a different location, clear the sync log
+        $existing = $this->pitchsnap_ghl_model->get_by_site($site_id);
+        $location_changed = !$existing || ($existing->ghl_location_id !== $location_id);
+        if ($location_changed && $existing) {
+            $this->pitchsnap_ghl_model->clear_sync_log_for_site($site_id);
+        }
+
         $this->pitchsnap_ghl_model->mark_connected($site_id, $location_id, $location_name);
         log_activity('ClickFuzz Web: GHL location linked [Site ID: ' . $site_id . ', Location: ' . $location_id . ']');
 
-        // Trigger A: sync site_data → GHL Location (failure must not fail linkage)
+        // Trigger A: force sync when location changed, normal sync otherwise
         try {
-            $ghl->sync_site_to_location($site_id);
+            $ghl->sync_site_to_location($site_id, $location_changed);
         } catch (Exception $e) {
             log_activity('ClickFuzz Web: GHL account sync error after link [Site ID: ' . $site_id . ']: ' . $e->getMessage());
         }
@@ -2871,6 +2879,18 @@ class Pitchsnap extends AdminController
         $this->load->model('pitchsnap_ghl_model');
         $this->pitchsnap_ghl_model->delete_account_mapping($id);
         return $this->_json(['success' => true, 'csrf_hash' => $this->security->get_csrf_hash()]);
+    }
+
+    public function ghl_force_sync_site($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false]); }
+        $site_id = (int) $id;
+        if (!$site_id) { return $this->_json(['success' => false, 'message' => 'Invalid site.']); }
+        require_once FCPATH . 'modules/pitchsnap/libraries/Pitchsnap_ghl.php';
+        $ghl    = new Pitchsnap_ghl();
+        $result = $ghl->sync_site_to_location($site_id, true);
+        return $this->_json(array_merge($result, ['csrf_hash' => $this->security->get_csrf_hash()]));
     }
 
     // POST pitchsnap/form_save/{site_id}  (create or update)

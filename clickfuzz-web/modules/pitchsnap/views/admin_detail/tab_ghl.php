@@ -76,6 +76,11 @@
                                 onclick="ps_ghl_test(<?php echo (int) $site->id; ?>)">
                             <i class="fa fa-plug"></i> Test Connection
                         </button>
+                        <button class="btn btn-primary btn-xs" id="ps_ghl_sync_btn"
+                                onclick="ps_ghl_force_sync(<?php echo (int) $site->id; ?>)"
+                                style="margin-left:4px;">
+                            <i class="fa fa-refresh"></i> Update GHL Data
+                        </button>
                         <?php endif; ?>
 
                         <div id="ps_ghl_status" style="margin-top:8px; font-size:12px;"></div>
@@ -146,6 +151,36 @@ function ps_ghl_save_tracking(site_id) {
             else { alert_float('danger', r.message || 'Save failed.'); }
         },
         error: function() { alert_float('danger', 'Request failed.'); }
+    });
+}
+
+function ps_ghl_force_sync(site_id) {
+    var btn = $('#ps_ghl_sync_btn');
+    btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Syncing…');
+    $('#ps_ghl_status').html('');
+    $.ajax({
+        url:      admin_url + 'pitchsnap/ghl_force_sync_site/' + site_id,
+        type:     'POST',
+        dataType: 'json',
+        data: {
+            <?php echo $this->security->get_csrf_token_name(); ?>: '<?php echo $this->security->get_csrf_hash(); ?>'
+        },
+        success: function(r) {
+            if (r.success) {
+                var msg = r.synced > 0 ? r.synced + ' field(s) synced to GHL.' : 'Nothing to sync (no site data found).';
+                alert_float('success', msg);
+                $('#ps_ghl_status').html('<span class="text-success">' + msg + '</span>');
+            } else {
+                var err = r.error || 'Sync failed.';
+                $('#ps_ghl_status').html('<span class="text-danger">' + err + '</span>');
+                alert_float('danger', err);
+            }
+            btn.prop('disabled', false).html('<i class="fa fa-refresh"></i> Update GHL Data');
+        },
+        error: function() {
+            $('#ps_ghl_status').html('<span class="text-danger">Request failed.</span>');
+            btn.prop('disabled', false).html('<i class="fa fa-refresh"></i> Update GHL Data');
+        }
     });
 }
 

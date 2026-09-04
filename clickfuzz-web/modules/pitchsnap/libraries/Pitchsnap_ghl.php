@@ -71,20 +71,22 @@ class Pitchsnap_ghl
         return $this->request('PUT', '/locations/' . rawurlencode($location_id), $fields);
     }
 
-    public function sync_site_to_location($site_id)
+    public function sync_site_to_location($site_id, $force = false)
     {
-        if (!$this->is_configured()) { return; }
+        if (!$this->is_configured()) { return ['success' => false, 'error' => 'GHL not configured.']; }
 
         $CI =& get_instance();
         $CI->load->model('pitchsnap_ghl_model');
         $CI->load->model('pitchsnap_model');
 
         $ghl_loc = $CI->pitchsnap_ghl_model->get_by_site($site_id);
-        if (!$ghl_loc || empty($ghl_loc->ghl_location_id)) { return; }
+        if (!$ghl_loc || empty($ghl_loc->ghl_location_id)) {
+            return ['success' => false, 'error' => 'No linked GHL location.'];
+        }
         $location_id = $ghl_loc->ghl_location_id;
 
         $mappings = $CI->pitchsnap_ghl_model->get_account_mappings(true);
-        if (empty($mappings)) { return; }
+        if (empty($mappings)) { return ['success' => true, 'synced' => 0]; }
 
         $site_data_rows = $CI->pitchsnap_model->get_site_data($site_id);
         $site_data = [];
@@ -92,11 +94,10 @@ class Pitchsnap_ghl
             $site_data[$row['data_key']] = $row['value'];
         }
 
-        $sync_log = $CI->pitchsnap_ghl_model->get_account_sync_log_for_site($site_id);
-
-        $payload             = [];
-        $payload_source      = []; // mapping_id => original ClickFuzz value
-        $to_mark_changed     = [];
+        $sync_log        = $force ? [] : $CI->pitchsnap_ghl_model->get_account_sync_log_for_site($site_id);
+        $payload         = [];
+        $payload_source  = []; // mapping_id => original ClickFuzz value
+        $to_mark_changed = [];
 
         foreach ($mappings as $mapping) {
             $mapping_id   = (int) $mapping['id'];
@@ -110,21 +111,23 @@ class Pitchsnap_ghl
             $cfuzz_value = $site_data[$cfuzz_key] ?? null;
             if ($cfuzz_value === null || $cfuzz_value === '') { continue; }
 
-            $log_row = $sync_log[$mapping_id] ?? null;
+            if (!$force) {
+                $log_row = $sync_log[$mapping_id] ?? null;
 
-            if ($log_row === null) {
-                // Never synced — auto-push
-            } elseif ($log_row['sync_status'] === 'synced') {
-                if ($log_row['last_synced_value'] === (string) $cfuzz_value) {
-                    continue; // Unchanged — no-op
+                if ($log_row !== null) {
+                    if ($log_row['sync_status'] === 'synced') {
+                        if ($log_row['last_synced_value'] === (string) $cfuzz_value) {
+                            continue; // Unchanged — no-op
+                        }
+                        // Changed — protect from overwrite
+                        $to_mark_changed[$mapping_id] = $log_row['last_synced_value'];
+                        continue;
+                    } elseif ($log_row['sync_status'] === 'changed') {
+                        continue; // Held
+                    }
+                    // 'error' falls through to retry
                 }
-                // Changed — protect from overwrite
-                $to_mark_changed[$mapping_id] = $log_row['last_synced_value'];
-                continue;
-            } elseif ($log_row['sync_status'] === 'changed') {
-                continue; // Held — admin must re-sync
             }
-            // 'error' falls through to retry
 
             $transformed = $this->_apply_transform($cfuzz_value, $transform);
             if ($transformed === null) {
@@ -135,17 +138,19 @@ class Pitchsnap_ghl
                 continue;
             }
 
-            $payload[$ghl_field]        = $transformed;
+            $payload[$ghl_field]         = $transformed;
             $payload_source[$mapping_id] = (string) $cfuzz_value;
         }
 
-        foreach ($to_mark_changed as $mapping_id => $last_synced_value) {
-            $CI->pitchsnap_ghl_model->upsert_account_sync_log(
-                $site_id, $mapping_id, 'changed', $last_synced_value, null
-            );
+        if (!$force) {
+            foreach ($to_mark_changed as $mapping_id => $last_synced_value) {
+                $CI->pitchsnap_ghl_model->upsert_account_sync_log(
+                    $site_id, $mapping_id, 'changed', $last_synced_value, null
+                );
+            }
         }
 
-        if (empty($payload)) { return; }
+        if (empty($payload)) { return ['success' => true, 'synced' => 0]; }
 
         $result = $this->update_location($location_id, $payload);
 
@@ -155,6 +160,7 @@ class Pitchsnap_ghl
                     $site_id, $mapping_id, 'synced', $cfuzz_value, null
                 );
             }
+            return ['success' => true, 'synced' => count($payload_source)];
         } else {
             $err = isset($result['error']) ? substr($result['error'], 0, 490) : 'Unknown error';
             foreach ($payload_source as $mapping_id => $cfuzz_value) {
@@ -162,6 +168,7 @@ class Pitchsnap_ghl
                     $site_id, $mapping_id, 'error', $cfuzz_value, $err
                 );
             }
+            return ['success' => false, 'error' => $err];
         }
     }
 

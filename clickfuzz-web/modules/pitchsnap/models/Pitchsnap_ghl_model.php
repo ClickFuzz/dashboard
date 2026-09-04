@@ -79,6 +79,11 @@ class Pitchsnap_ghl_model extends CI_Model
         $this->db->where('id', (int) $id)->delete($this->mappings_table);
     }
 
+    public function clear_sync_log_for_site($site_id)
+    {
+        $this->db->where('site_id', (int) $site_id)->delete($this->sync_log_table);
+    }
+
     // -----------------------------------------------------------------------
     // Account Sync Log
     // -----------------------------------------------------------------------

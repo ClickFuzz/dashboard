@@ -494,7 +494,7 @@ class Pitchsnap_runtime extends CI_Controller
             if ($ghl_loc && !empty($ghl_loc->ghl_location_id)) {
                 require_once FCPATH . 'modules/pitchsnap/libraries/Pitchsnap_ghl.php';
                 $ghl = new Pitchsnap_ghl();
-                $ghl->sync_site_to_location($site_id);
+                $ghl->sync_site_to_location($site_id, true);
             }
         } catch (Exception $e) {
             log_activity('ClickFuzz Web: GHL account sync error after onboarding [Site ID: ' . $site_id . ']: ' . $e->getMessage());
