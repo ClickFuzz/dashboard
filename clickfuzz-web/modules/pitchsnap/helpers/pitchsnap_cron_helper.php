@@ -268,8 +268,14 @@ function clickfuzz_web_cron_run()
                     $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus HTML fetch failed: ' . $fetch['error']);
                     log_activity('ClickFuzz Web: Manus HTML fetch failed [Website ID: ' . $website->id . '] ' . $fetch['error']);
                 } else {
-                    $html      = clickfuzz_web_create_manus_iframe_html($manus_url, $fetch['html']);
-                    $finalized = clickfuzz_web_finalize_generated_html($html, $website);
+                    $html = clickfuzz_web_create_manus_iframe_html($manus_url, $fetch['html']);
+                    // Primary brand color stored in generation_prompt as "Primary: #XXXXXX"
+                    $_manus_color = '';
+                    if (!empty($website->generation_prompt) &&
+                        preg_match('/^Primary:\s*(#[0-9A-Fa-f]{3,6})\s*$/im', $website->generation_prompt, $_mc)) {
+                        $_manus_color = trim($_mc[1]);
+                    }
+                    $finalized = clickfuzz_web_finalize_generated_html($html, $website, $_manus_color);
                     if (!$finalized['success']) {
                         $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus finalize failed: ' . $finalized['error']);
                         log_activity('ClickFuzz Web: Manus finalize failed [Website ID: ' . $website->id . '] ' . $finalized['error']);
