@@ -4,6 +4,8 @@ defined('BASEPATH') or exit('No direct script access allowed');
 class Pitchsnap_ghl_model extends CI_Model
 {
     private $table;
+    private $mappings_table;
+    private $sync_log_table;
 
     public function __construct()
     {
