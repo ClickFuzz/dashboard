@@ -177,7 +177,7 @@ function clickfuzz_web_add_menu_items()
 function clickfuzz_web_db_upgrade()
 {
     // Version gate: skip all schema/settings checks once already up to date.
-    if ((int) get_option('pitchsnap_db_version') >= 42) {
+    if ((int) get_option('pitchsnap_db_version') >= 43) {
         return;
     }
 
@@ -1653,11 +1653,33 @@ function clickfuzz_web_db_upgrade()
         }
     }
 
+    // v43: ensure GHL account mappings are seeded (raw SQL — immune to CI query builder quirks)
+    $tm43 = db_prefix() . 'pitchsnap_ghl_account_mappings';
+    if ($CI->db->table_exists($tm43)) {
+        $seed_count = (int) $CI->db->query("SELECT COUNT(*) AS c FROM `{$tm43}`")->row()->c;
+        if ($seed_count === 0) {
+            $now43 = date('Y-m-d H:i:s');
+            $CI->db->query("INSERT INTO `{$tm43}`
+                (clickfuzz_key, ghl_resource, ghl_field, transform, sort_order, active, dateadded, dateupdated) VALUES
+                ('business.friendly_name',       'location', 'name',       NULL,           10, 1, '{$now43}', '{$now43}'),
+                ('business.phone',               'location', 'phone',      'e164',         20, 1, '{$now43}', '{$now43}'),
+                ('business.email',               'location', 'email',      NULL,           30, 1, '{$now43}', '{$now43}'),
+                ('business.website',             'location', 'website',    NULL,           40, 1, '{$now43}', '{$now43}'),
+                ('business.address.street',      'location', 'address',    NULL,           50, 1, '{$now43}', '{$now43}'),
+                ('business.address.city',        'location', 'city',       NULL,           60, 1, '{$now43}', '{$now43}'),
+                ('business.address.state',       'location', 'state',      NULL,           70, 1, '{$now43}', '{$now43}'),
+                ('business.address.postal_code', 'location', 'postalCode', NULL,           80, 1, '{$now43}', '{$now43}'),
+                ('business.address.country',     'location', 'country',    'country_iso2', 90, 1, '{$now43}', '{$now43}'),
+                ('business.timezone',            'location', 'timezone',   'iana_tz',      100, 1, '{$now43}', '{$now43}')
+            ");
+        }
+    }
+
     // Mark schema as current so this function is a no-op on future requests
     if (!get_option('pitchsnap_db_version')) {
-        add_option('pitchsnap_db_version', '42');
+        add_option('pitchsnap_db_version', '43');
     } else {
-        update_option('pitchsnap_db_version', '42');
+        update_option('pitchsnap_db_version', '43');
     }
 }
 
