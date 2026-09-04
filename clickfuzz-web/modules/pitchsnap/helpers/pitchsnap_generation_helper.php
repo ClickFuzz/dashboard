@@ -1277,6 +1277,26 @@ function clickfuzz_web_normalize_manus_html($html, $base_url)
     // Remove og:url meta exposing manus.space URL
     $html = preg_replace('/<meta[^>]+property=["\']og:url["\'][^>]*>/i', '', $html);
 
+    // Remove the inline Manus platform runtime script (id="manus-runtime") — this is the
+    // embedded space-editor bundle that calls back to api.manus.im and is not needed for
+    // static visual preview. The 's' flag allows '.' to span multiple lines.
+    $html = preg_replace(
+        '/<script\b[^>]*\bid=["\']manus-runtime["\'][^>]*>.*?<\/script>/si',
+        '',
+        $html
+    );
+
+    // React Router (BrowserRouter) reads window.location.pathname at init time.
+    // Served at /previews/{token}/, no SPA route matches — the app renders its own 404.
+    // Replacing the history state to "/" before the module script loads makes the router
+    // initialise at the root route.
+    $html = preg_replace(
+        '/(<script\b[^>]*\btype=["\']module["\'][^>]*>)/i',
+        "<script>history.replaceState(null,'','/');</script>\n$1",
+        $html,
+        1
+    );
+
     return $html;
 }
 
