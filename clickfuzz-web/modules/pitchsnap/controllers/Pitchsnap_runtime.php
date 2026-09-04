@@ -485,6 +485,21 @@ class Pitchsnap_runtime extends CI_Controller
             ->update(db_prefix() . 'pitchsnap_onboarding_links', $update_link);
 
         log_activity('PitchSnap: Onboarding submitted [Link ID: ' . $link['id'] . ', Site ID: ' . $site_id . ']');
+
+        // Trigger B: if a GHL location is already linked, sync site_data → Location
+        // GHL failure must NOT make onboarding fail
+        try {
+            $this->load->model('pitchsnap_ghl_model');
+            $ghl_loc = $this->pitchsnap_ghl_model->get_by_site($site_id);
+            if ($ghl_loc && !empty($ghl_loc->ghl_location_id)) {
+                require_once FCPATH . 'modules/pitchsnap/libraries/Pitchsnap_ghl.php';
+                $ghl = new Pitchsnap_ghl();
+                $ghl->sync_site_to_location($site_id);
+            }
+        } catch (Exception $e) {
+            log_activity('ClickFuzz Web: GHL account sync error after onboarding [Site ID: ' . $site_id . ']: ' . $e->getMessage());
+        }
+
         return $this->_json(['success' => true]);
     }
 

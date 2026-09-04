@@ -177,7 +177,7 @@ function clickfuzz_web_add_menu_items()
 function clickfuzz_web_db_upgrade()
 {
     // Version gate: skip all schema/settings checks once already up to date.
-    if ((int) get_option('pitchsnap_db_version') >= 41) {
+    if ((int) get_option('pitchsnap_db_version') >= 42) {
         return;
     }
 
@@ -1577,11 +1577,87 @@ function clickfuzz_web_db_upgrade()
         }
     }
 
+    // v42: GHL account mappings + sync log tables
+    $tm42 = db_prefix() . 'pitchsnap_ghl_account_mappings';
+    $tl42 = db_prefix() . 'pitchsnap_ghl_account_sync_log';
+
+    if (!$CI->db->table_exists($tm42)) {
+        $CI->db->query("
+            CREATE TABLE IF NOT EXISTS `{$tm42}` (
+                `id`            INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
+                `clickfuzz_key` VARCHAR(100) NOT NULL,
+                `ghl_resource`  VARCHAR(50)  NOT NULL DEFAULT 'location',
+                `ghl_field`     VARCHAR(100) NOT NULL,
+                `transform`     VARCHAR(50)  NULL DEFAULT NULL,
+                `sort_order`    INT(11) NOT NULL DEFAULT 0,
+                `active`        TINYINT(1) NOT NULL DEFAULT 1,
+                `dateadded`     DATETIME NOT NULL,
+                `dateupdated`   DATETIME NOT NULL,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_ps_ghl_acct_map` (`clickfuzz_key`(80), `ghl_resource`(40), `ghl_field`(80))
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ");
+    }
+
+    if (!$CI->db->table_exists($tl42)) {
+        $CI->db->query("
+            CREATE TABLE IF NOT EXISTS `{$tl42}` (
+                `id`                INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
+                `site_id`           INT(11) NOT NULL,
+                `mapping_id`        INT(11) UNSIGNED NOT NULL,
+                `last_synced_value` TEXT NULL,
+                `last_synced_at`    DATETIME NULL,
+                `sync_status`       ENUM('synced','changed','error') NOT NULL DEFAULT 'error',
+                `sync_error`        VARCHAR(500) NULL,
+                `updated_at`        DATETIME NOT NULL,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_ps_ghl_sync_log` (`site_id`, `mapping_id`),
+                KEY `idx_ps_ghl_sync_site` (`site_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ");
+    }
+
+    // Seed initial location mappings — idempotent
+    if ($CI->db->table_exists($tm42)) {
+        $now42 = date('Y-m-d H:i:s');
+        $seed_mappings = [
+            ['business.friendly_name',       'location', 'name',       null,           10],
+            ['business.phone',               'location', 'phone',      'e164',         20],
+            ['business.email',               'location', 'email',      null,           30],
+            ['business.website',             'location', 'website',    null,           40],
+            ['business.address.street',      'location', 'address',    null,           50],
+            ['business.address.city',        'location', 'city',       null,           60],
+            ['business.address.state',       'location', 'state',      null,           70],
+            ['business.address.postal_code', 'location', 'postalCode', null,           80],
+            ['business.address.country',     'location', 'country',    'country_iso2', 90],
+            ['business.timezone',            'location', 'timezone',   'iana_tz',      100],
+        ];
+        foreach ($seed_mappings as [$cfuzz_key, $resource, $ghl_field, $transform, $sort]) {
+            $exists = $CI->db
+                ->where('clickfuzz_key', $cfuzz_key)
+                ->where('ghl_resource', $resource)
+                ->where('ghl_field', $ghl_field)
+                ->get($tm42)->row_array();
+            if (!$exists) {
+                $CI->db->insert($tm42, [
+                    'clickfuzz_key' => $cfuzz_key,
+                    'ghl_resource'  => $resource,
+                    'ghl_field'     => $ghl_field,
+                    'transform'     => $transform,
+                    'sort_order'    => $sort,
+                    'active'        => 1,
+                    'dateadded'     => $now42,
+                    'dateupdated'   => $now42,
+                ]);
+            }
+        }
+    }
+
     // Mark schema as current so this function is a no-op on future requests
     if (!get_option('pitchsnap_db_version')) {
-        add_option('pitchsnap_db_version', '41');
+        add_option('pitchsnap_db_version', '42');
     } else {
-        update_option('pitchsnap_db_version', '41');
+        update_option('pitchsnap_db_version', '42');
     }
 }
 
