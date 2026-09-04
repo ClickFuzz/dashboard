@@ -1154,8 +1154,9 @@ DESIGN REQUIREMENTS:
 
 COPYRIGHT_YEAR_PLACEHOLDER
 
-PITCHSNAP WIDGET — NON-NEGOTIABLE REQUIREMENT:
-WIDGET_INSTRUCTION_PLACEHOLDER
+PITCHSNAP WIDGET — DO NOT INCLUDE:
+Do NOT add any chat widget, floating contact button, or pop-up widget to the generated site.
+A ClickFuzz chat widget is injected automatically after generation. Including one in the design will create a duplicate and break the preview.
 
 FORMS_INSTRUCTION_PLACEHOLDER
 
@@ -1163,8 +1164,8 @@ FINAL STEP:
 When the redesign is complete, publish it as a live public website.
 PROMPT;
     return str_replace(
-        ['COPYRIGHT_YEAR_PLACEHOLDER', 'WIDGET_INSTRUCTION_PLACEHOLDER', 'FORMS_INSTRUCTION_PLACEHOLDER'],
-        [clickfuzz_web_copyright_year_instruction(), clickfuzz_web_widget_instruction('{{preview_token}}'), clickfuzz_web_forms_instruction()],
+        ['COPYRIGHT_YEAR_PLACEHOLDER', 'FORMS_INSTRUCTION_PLACEHOLDER'],
+        [clickfuzz_web_copyright_year_instruction(), clickfuzz_web_forms_instruction()],
         $prompt
     );
 }
