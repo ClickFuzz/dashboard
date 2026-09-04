@@ -1281,6 +1281,85 @@ function clickfuzz_web_normalize_manus_html($html, $base_url)
 }
 
 /**
+ * Download Manus-origin assets (JS bundles, CSS) into the preview directory and
+ * rewrite HTML references to local relative paths, eliminating the CORS barrier
+ * that prevents <script type="module"> from executing cross-origin.
+ *
+ * Called before deploy_preview so the assets directory exists alongside index.html.
+ * On any individual asset download failure the original absolute URL is kept so the
+ * browser still attempts to load it rather than getting a 404.
+ *
+ * @param  string $html        Normalized Manus HTML (contains absolute Manus asset URLs)
+ * @param  string $base_url    Published Manus site URL (e.g. https://xxx.manus.space/)
+ * @param  string $preview_dir Absolute filesystem path to the preview token directory
+ * @return string              HTML with Manus asset URLs rewritten to relative local paths
+ */
+function clickfuzz_web_localize_manus_assets($html, $base_url, $preview_dir)
+{
+    $parsed = parse_url($base_url);
+    $origin = ($parsed['scheme'] ?? 'https') . '://' . ($parsed['host'] ?? '');
+    if (!$origin || $origin === '://') {
+        return $html;
+    }
+
+    $assets_dir = $preview_dir . '/assets';
+    if (!is_dir($preview_dir)) {
+        @mkdir($preview_dir, 0755, true);
+    }
+    if (!is_dir($assets_dir)) {
+        @mkdir($assets_dir, 0755, true);
+    }
+
+    $escaped_origin = preg_quote($origin, '/');
+
+    // Rewrite any src/href pointing to the Manus origin to a local relative path
+    $html = preg_replace_callback(
+        '/(\s(?:href|src)=["\'])(' . $escaped_origin . '(\/[^"\']+))(["\'])/',
+        function ($m) use ($assets_dir) {
+            $remote_url = $m[2];
+            $filename   = basename(strtok($m[3], '?#')); // strip query/fragment
+            $local_path = $assets_dir . '/' . $filename;
+            $local_rel  = 'assets/' . $filename;
+
+            if (!file_exists($local_path)) {
+                $ch = curl_init($remote_url);
+                curl_setopt_array($ch, [
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_FOLLOWLOCATION => true,
+                    CURLOPT_MAXREDIRS      => 3,
+                    CURLOPT_TIMEOUT        => 30,
+                    CURLOPT_SSL_VERIFYPEER => true,
+                    CURLOPT_USERAGENT      => 'ClickFuzz-Preview-Builder/1.0',
+                ]);
+                $content   = curl_exec($ch);
+                $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                curl_close($ch);
+
+                if ($content === false || $http_code < 200 || $http_code >= 300) {
+                    return $m[0]; // keep original on failure rather than break the page
+                }
+
+                file_put_contents($local_path, $content);
+            }
+
+            return $m[1] . $local_rel . $m[4];
+        },
+        $html
+    );
+
+    // Remove crossorigin attribute — assets are now same-origin, it's no longer needed
+    $html = preg_replace(
+        '/(<(?:script|link)\b[^>]*?)\s+crossorigin(?:=["\'][^"\']*["\'])?\b/i',
+        '$1',
+        $html
+    );
+
+    return $html;
+}
+
+// -------------------------------------------------------------------------
+
+/**
  * Shared ClickFuzz finalization applied after provider-specific normalization.
  *
  * Injects the canonical ClickFuzz runtime widget, validates, and deploys to the
@@ -1289,9 +1368,10 @@ function clickfuzz_web_normalize_manus_html($html, $base_url)
  * @param  string $html           Normalized HTML ready for ClickFuzz hosting
  * @param  object $website        Redesign record (needs id, lead_id, preview_token)
  * @param  string $primary_color  Optional hex color extracted from an existing widget tag
+ * @param  string $manus_base_url If set, localize Manus cross-origin assets before deploy
  * @return array  ['success' => bool, 'html' => string|null, 'url' => string|null, 'error' => string|null]
  */
-function clickfuzz_web_finalize_generated_html($html, $website, $primary_color = '')
+function clickfuzz_web_finalize_generated_html($html, $website, $primary_color = '', $manus_base_url = '')
 {
     $ps_site = clickfuzz_web_ensure_site($website->id, $website->lead_id ?? null);
     $widget  = clickfuzz_web_runtime_script_tag(
@@ -1304,6 +1384,11 @@ function clickfuzz_web_finalize_generated_html($html, $website, $primary_color =
         $html = str_ireplace('</body>', $widget . "\n</body>", $html);
     } else {
         $html .= "\n" . $widget;
+    }
+
+    if ($manus_base_url) {
+        $preview_dir = dirname(FCPATH) . '/previews/' . $website->preview_token;
+        $html = clickfuzz_web_localize_manus_assets($html, $manus_base_url, $preview_dir);
     }
 
     $validation_error = clickfuzz_web_validate_html($html);
