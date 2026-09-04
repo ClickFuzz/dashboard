@@ -1413,6 +1413,30 @@ function clickfuzz_web_create_manus_iframe_html($manus_url, $raw_html = '')
 </head>
 <body>
   <iframe id="cf-manus-site" src="' . $safe_url . '" allow="scripts"></iframe>
+  <script>
+  (function(){
+    var fr = document.getElementById(\'cf-manus-site\');
+    if (!fr) return;
+    // The iframe captures all pointer events within its bounds, making sibling
+    // elements (e.g. the ClickFuzz widget) unclickable. Disable pointer-events
+    // on the iframe only while the cursor is over a non-iframe sibling so the
+    // widget stays interactive while the site remains scrollable everywhere else.
+    document.addEventListener(\'mousemove\', function(e) {
+      var kids = document.body.children;
+      var overWidget = false;
+      for (var i = 0; i < kids.length; i++) {
+        if (kids[i] === fr) continue;
+        var r = kids[i].getBoundingClientRect();
+        if (e.clientX >= r.left && e.clientX <= r.right &&
+            e.clientY >= r.top  && e.clientY <= r.bottom) {
+          overWidget = true;
+          break;
+        }
+      }
+      fr.style.pointerEvents = overWidget ? \'none\' : \'auto\';
+    });
+  })();
+  </script>
 </body>
 </html>';
 }
