@@ -1152,22 +1152,13 @@ DESIGN REQUIREMENTS:
 - Use the real business branding and color scheme
 - Fast-loading, professional result
 
-COPYRIGHT_YEAR_PLACEHOLDER
-
-PITCHSNAP WIDGET — DO NOT INCLUDE:
-Do NOT add any chat widget, floating contact button, or pop-up widget to the generated site.
-A ClickFuzz chat widget is injected automatically after generation. Including one in the design will create a duplicate and break the preview.
-
-FORMS_INSTRUCTION_PLACEHOLDER
+DO NOT INCLUDE any chat widget, floating contact button, or pop-up widget in the generated site.
+Do NOT add any ClickFuzz, Drift, Intercom, or similar chat/contact widget. A ClickFuzz chat widget is injected automatically after generation.
 
 FINAL STEP:
 When the redesign is complete, publish it as a live public website.
 PROMPT;
-    return str_replace(
-        ['COPYRIGHT_YEAR_PLACEHOLDER', 'FORMS_INSTRUCTION_PLACEHOLDER'],
-        [clickfuzz_web_copyright_year_instruction(), clickfuzz_web_forms_instruction()],
-        $prompt
-    );
+    return $prompt;
 }
 
 /**
