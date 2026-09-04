@@ -268,8 +268,8 @@ function clickfuzz_web_cron_run()
                     $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus HTML fetch failed: ' . $fetch['error']);
                     log_activity('ClickFuzz Web: Manus HTML fetch failed [Website ID: ' . $website->id . '] ' . $fetch['error']);
                 } else {
-                    $html      = clickfuzz_web_normalize_manus_html($fetch['html'], $manus_url);
-                    $finalized = clickfuzz_web_finalize_generated_html($html, $website, '', $manus_url);
+                    $html      = clickfuzz_web_create_manus_iframe_html($manus_url, $fetch['html']);
+                    $finalized = clickfuzz_web_finalize_generated_html($html, $website);
                     if (!$finalized['success']) {
                         $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus finalize failed: ' . $finalized['error']);
                         log_activity('ClickFuzz Web: Manus finalize failed [Website ID: ' . $website->id . '] ' . $finalized['error']);

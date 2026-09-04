@@ -1380,6 +1380,46 @@ function clickfuzz_web_localize_manus_assets($html, $base_url, $preview_dir)
 // -------------------------------------------------------------------------
 
 /**
+ * Build a minimal iframe-wrapper HTML that embeds the published Manus site
+ * full-page. The ClickFuzz widget is injected by finalize_generated_html into
+ * the parent frame and overlays on top via z-index.
+ *
+ * This sidesteps all Manus SPA concerns (React Router, CORS, manus-runtime)
+ * because the iframe loads the site natively from its own origin.
+ *
+ * @param  string $manus_url  Published manus.space URL
+ * @param  string $raw_html   Raw Manus HTML (used only to extract <title>)
+ * @return string
+ */
+function clickfuzz_web_create_manus_iframe_html($manus_url, $raw_html = '')
+{
+    $title = '';
+    if ($raw_html && preg_match('/<title[^>]*>([^<]*)<\/title>/i', $raw_html, $m)) {
+        $title = '<title>' . htmlspecialchars(trim($m[1]), ENT_QUOTES, 'UTF-8') . '</title>' . "\n  ";
+    }
+
+    $safe_url = htmlspecialchars($manus_url, ENT_QUOTES, 'UTF-8');
+
+    return '<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
+  ' . $title . '<style>
+    *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+    html,body{height:100%;overflow:hidden}
+    iframe#cf-manus-site{position:fixed;inset:0;width:100%;height:100%;border:none;display:block}
+  </style>
+</head>
+<body>
+  <iframe id="cf-manus-site" src="' . $safe_url . '" allow="scripts"></iframe>
+</body>
+</html>';
+}
+
+// -------------------------------------------------------------------------
+
+/**
  * Shared ClickFuzz finalization applied after provider-specific normalization.
  *
  * Injects the canonical ClickFuzz runtime widget, validates, and deploys to the
