@@ -179,57 +179,5 @@
                 </div>
                 <?php } ?>
 
-                <?php if (!empty($redesign->provider_project_id) && ($redesign->provider ?? '') === 'manus') { ?>
-                <div class="panel_s" id="cf-ai-modify-panel">
-                    <div class="panel-body">
-                        <h5 class="tw-font-semibold mbot10">AI Modify</h5>
-                        <p class="text-muted" style="font-size:13px; margin-bottom:10px;">
-                            Send a modification instruction to Manus. The site will be regenerated and the preview updated automatically within a few minutes.
-                        </p>
-                        <textarea id="cf-modify-instruction" class="form-control" rows="3"
-                            maxlength="2000" placeholder="e.g. Change the primary color to dark green and make the hero headline larger"></textarea>
-                        <div style="margin-top:8px; display:flex; align-items:center; gap:10px;">
-                            <button type="button" class="btn btn-primary btn-sm" onclick="cfSendModify(<?php echo (int) $redesign->id; ?>)">
-                                <i class="fa fa-magic"></i> Send to AI
-                            </button>
-                            <span id="cf-modify-status" style="font-size:12px;"></span>
-                        </div>
-                    </div>
-                </div>
-                <script>
-                function cfSendModify(websiteId) {
-                    var instruction = document.getElementById('cf-modify-instruction').value.trim();
-                    if (!instruction) {
-                        document.getElementById('cf-modify-status').innerHTML = '<span class="text-danger">Please enter an instruction.</span>';
-                        return;
-                    }
-                    var btn = document.querySelector('#cf-ai-modify-panel .btn-primary');
-                    var status = document.getElementById('cf-modify-status');
-                    btn.disabled = true;
-                    status.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Sending&hellip;';
-                    var data = new FormData();
-                    data.append('instruction', instruction);
-                    <?php echo 'data.append("' . $this->security->get_csrf_token_name() . '", "' . $this->security->get_csrf_hash() . '");'; ?>
-                    fetch('<?php echo admin_url("pitchsnap/modify_generation/" . (int) $redesign->id); ?>', {
-                        method: 'POST',
-                        body: data,
-                    })
-                    .then(function(r){ return r.json(); })
-                    .then(function(resp) {
-                        btn.disabled = false;
-                        if (resp.success) {
-                            status.innerHTML = '<span class="text-success"><i class="fa fa-check"></i> ' + resp.message + '</span>';
-                            document.getElementById('cf-modify-instruction').value = '';
-                        } else {
-                            status.innerHTML = '<span class="text-danger"><i class="fa fa-times"></i> ' + resp.message + '</span>';
-                        }
-                    })
-                    .catch(function() {
-                        btn.disabled = false;
-                        status.innerHTML = '<span class="text-danger">Request failed. Please try again.</span>';
-                    });
-                }
-                </script>
-                <?php } ?>
 
             </div><!-- #tab-overview -->

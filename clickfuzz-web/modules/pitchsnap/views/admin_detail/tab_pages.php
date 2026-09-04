@@ -136,6 +136,15 @@ if (!function_exists('ps_badge')) {
                         <!-- AI Modify panel -->
                         <?php if (!empty($redesign->generation_result)) { ?>
                         <div id="ps_modify_panel" style="display:none; margin-top:12px; padding-top:12px; border-top:1px solid #eee;">
+                        <?php if (($redesign->provider ?? '') === 'manus' && !empty($redesign->provider_project_id)) { ?>
+                            <p class="text-muted" style="font-size:12px; margin-bottom:6px;">Describe the changes to apply. The instruction will be sent to Manus, which will update and republish the site (takes a few minutes).</p>
+                            <textarea id="ps_modify_request" class="form-control" rows="3"
+                                      placeholder="e.g. Change the primary color to dark green and make the hero headline larger"></textarea>
+                            <button class="btn btn-primary btn-sm mtop10" onclick="cfManusModify(<?php echo (int) $redesign->id; ?>)">
+                                <i class="fa fa-magic"></i> Apply Changes
+                            </button>
+                            <span id="ps_modify_status" class="text-muted" style="font-size:12px; margin-left:10px;"></span>
+                        <?php } else { ?>
                             <p class="text-muted" style="font-size:12px; margin-bottom:6px;">Describe the changes to apply. The AI will edit only what you specify and return the full updated HTML.</p>
                             <textarea id="ps_modify_request" class="form-control" rows="3"
                                       placeholder="e.g. Change the hero headline to 'Trusted Local Plumbers'…"></textarea>
@@ -143,8 +152,41 @@ if (!function_exists('ps_badge')) {
                                 <i class="fa fa-magic"></i> Apply Changes
                             </button>
                             <span id="ps_modify_status" class="text-muted" style="font-size:12px; margin-left:10px;"></span>
+                        <?php } ?>
                         </div>
                         <?php } ?>
+<script>
+function cfManusModify(websiteId) {
+    var instruction = document.getElementById('ps_modify_request').value.trim();
+    if (!instruction) { alert_float('warning', 'Please describe the changes you want.'); return; }
+    var btn = event.target;
+    var orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Sending…';
+    document.getElementById('ps_modify_status').innerHTML = '';
+    var data = new FormData();
+    data.append('instruction', instruction);
+    data.append('<?php echo $this->security->get_csrf_token_name(); ?>', '<?php echo $this->security->get_csrf_hash(); ?>');
+    fetch(admin_url + 'pitchsnap/modify_generation/' + websiteId, { method: 'POST', body: data })
+        .then(function(r) { return r.json(); })
+        .then(function(resp) {
+            btn.disabled = false;
+            btn.innerHTML = orig;
+            if (resp.success) {
+                alert_float('success', resp.message);
+                document.getElementById('ps_modify_request').value = '';
+                document.getElementById('ps_modify_status').innerHTML = '';
+            } else {
+                alert_float('danger', resp.message);
+            }
+        })
+        .catch(function() {
+            btn.disabled = false;
+            btn.innerHTML = orig;
+            alert_float('danger', 'Request failed. Please try again.');
+        });
+}
+</script>
 
                         <!-- Rendered prompt (collapsible) -->
                         <?php if (!empty($redesign->generation_prompt)) { ?>
