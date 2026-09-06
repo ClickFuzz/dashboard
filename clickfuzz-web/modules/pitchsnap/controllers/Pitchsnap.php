@@ -175,6 +175,33 @@ class Pitchsnap extends AdminController
         redirect($detail_url);
     }
 
+    public function finalize_design($id = '')
+    {
+        if (!is_admin()) { access_denied('ClickFuzz Web'); }
+        if ($this->input->method() !== 'post') { redirect(admin_url('pitchsnap/websites')); }
+        $id = (int) $id;
+        if (!$id) { set_alert('danger', 'Invalid website ID.'); redirect(admin_url('pitchsnap/websites')); }
+        $website    = $this->pitchsnap_model->get($id);
+        if (!$website) { show_404(); }
+        $detail_url = admin_url('pitchsnap/detail/' . $id) . '#tab-pages';
+
+        if (!in_array($website->status, ['approved', 'sent', 'viewed'])) {
+            set_alert('warning', 'Cannot approve design — status is: ' . $website->status);
+            redirect($detail_url);
+        }
+
+        $html = $website->generation_result ?? '';
+        if (empty($html) || stripos($html, '<html') === false) {
+            set_alert('danger', 'No valid HTML found. Re-generate before approving.');
+            redirect($detail_url);
+        }
+
+        $this->pitchsnap_model->update($id, ['status' => 'ready_to_publish']);
+        log_activity('ClickFuzz Web: Design approved, ready to publish [Website ID: ' . $id . ']');
+        set_alert('success', 'Design approved — site is ready to publish.');
+        redirect($detail_url);
+    }
+
     public function set_primary($id = '')
     {
         if (!is_admin()) { access_denied('ClickFuzz Web'); }
