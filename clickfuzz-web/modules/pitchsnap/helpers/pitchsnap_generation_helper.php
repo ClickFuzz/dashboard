@@ -948,6 +948,17 @@ TECHNICAL REQUIREMENTS
 — All phone numbers wrapped in <a href="tel:..."> links
 — All email addresses wrapped in <a href="mailto:..."> links
 
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+NAVIGATION STRUCTURE — MANDATORY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+These rules are required for downstream menu management. Do not deviate.
+
+— Primary navigation: must be a <nav> element directly inside <header>, containing only <a> tags with real href values (absolute URLs or root-relative paths like /about). No onclick-only links, no JavaScript-driven navigation.
+— Footer navigation: must be a single <nav> or <ul> element inside <footer>. One footer nav block only — do not repeat or duplicate the nav structure within the footer.
+— Every nav link must have a real, meaningful href — not "#" or "javascript:void(0)" as the final value.
+— Do not use <button> elements as navigation links.
+— Mobile nav toggle (hamburger) is allowed using CSS or minimal JS, but the underlying <a> links must still be present in the DOM with real hrefs.
+
 COPYRIGHT_YEAR_PLACEHOLDER
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -1002,6 +1013,14 @@ DESIGN REQUIREMENTS:
 - Clear, prominent calls-to-action (phone number, contact form, quote request)
 - Use the real business branding and color scheme
 - Fast-loading, professional result
+
+NAVIGATION STRUCTURE — MANDATORY:
+These rules are required for downstream menu management. Do not deviate.
+- Primary navigation: must be a <nav> element directly inside <header>, containing only <a> tags with real href values (absolute URLs or root-relative paths like /about). No onclick-only links, no JavaScript-driven navigation.
+- Footer navigation: must be a single <nav> or <ul> element inside <footer>. One footer nav block only — do not repeat or duplicate the nav structure within the footer.
+- Every nav link must have a real, meaningful href — not "#" or "javascript:void(0)" as the final value.
+- Do not use <button> elements as navigation links.
+- Mobile nav toggle (hamburger) is allowed using CSS or minimal JS, but the underlying <a> links must still be present in the DOM with real hrefs.
 
 ANTI-HALLUCINATION RULES — CRITICAL — DO NOT VIOLATE:
 Never invent or add anything not found on the original website, including:

@@ -160,7 +160,7 @@ function clickfuzz_web_add_menu_items()
 function clickfuzz_web_db_upgrade()
 {
     // Version gate: skip all schema/settings checks once already up to date.
-    if ((int) get_option('pitchsnap_db_version') >= 24) {
+    if ((int) get_option('pitchsnap_db_version') >= 25) {
         return;
     }
 
@@ -651,11 +651,104 @@ function clickfuzz_web_db_upgrade()
         $CI->db->query("ALTER TABLE `{$tp24}` ADD COLUMN `published_generation_id` INT(11) NULL DEFAULT NULL");
     }
 
+    // v25: dedicated menus table (replaces per-page menu_primary / menu_footer flags as authoritative source)
+    $tm25 = db_prefix() . 'pitchsnap_menus';
+    if (!$CI->db->table_exists($tm25)) {
+        $CI->db->query("
+            CREATE TABLE IF NOT EXISTS `{$tm25}` (
+                `id`              INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
+                `site_id`         INT(11) NOT NULL,
+                `location`        VARCHAR(20) NOT NULL DEFAULT 'primary',
+                `type`            VARCHAR(20) NOT NULL DEFAULT 'page',
+                `page_id`         INT(11) DEFAULT NULL,
+                `cf_item_id`      VARCHAR(36) NOT NULL,
+                `label`           VARCHAR(255) NOT NULL DEFAULT '',
+                `url`             VARCHAR(500) DEFAULT NULL,
+                `parent_id`       INT(11) DEFAULT NULL,
+                `sort_order`      INT(11) NOT NULL DEFAULT 0,
+                `target_blank`    TINYINT(1) NOT NULL DEFAULT 0,
+                `wp_menu_item_id` INT(11) DEFAULT NULL,
+                `html_element_id` VARCHAR(36) DEFAULT NULL,
+                `dateadded`       DATETIME NOT NULL,
+                `dateupdated`     DATETIME NOT NULL,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_cf_item` (`cf_item_id`),
+                KEY `idx_menu_site_loc` (`site_id`, `location`),
+                KEY `idx_menu_parent` (`parent_id`),
+                KEY `idx_menu_page` (`page_id`),
+                KEY `idx_menu_html` (`html_element_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ");
+
+        // Migrate existing per-page menu data into the new menus table.
+        // For each site that has pages with menu_primary or menu_footer set,
+        // create corresponding menu items so existing sites keep their menus.
+        $tp25 = db_prefix() . 'pitchsnap_pages';
+        if ($CI->db->table_exists($tp25)) {
+            $rows = $CI->db->query("
+                SELECT id, site_id, title, slug, menu_primary, menu_footer,
+                       menu_label, menu_order, wp_primary_menu_item_id, wp_footer_menu_item_id
+                FROM `{$tp25}`
+                WHERE (menu_primary = 1 OR menu_footer = 1) AND status = 'published'
+                ORDER BY menu_order ASC, id ASC
+            ")->result();
+
+            foreach ($rows as $rp) {
+                $label = !empty($rp->menu_label) ? $rp->menu_label : $rp->title;
+                $now   = date('Y-m-d H:i:s');
+                if (!empty($rp->menu_primary)) {
+                    $cf_id = sprintf('%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
+                        mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff),
+                        mt_rand(0, 0x0fff) | 0x4000, mt_rand(0, 0x3fff) | 0x8000,
+                        mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff));
+                    $CI->db->insert($tm25, [
+                        'site_id'         => (int) $rp->site_id,
+                        'location'        => 'primary',
+                        'type'            => 'page',
+                        'page_id'         => (int) $rp->id,
+                        'cf_item_id'      => $cf_id,
+                        'label'           => $label,
+                        'url'             => null,
+                        'parent_id'       => null,
+                        'sort_order'      => (int) $rp->menu_order,
+                        'target_blank'    => 0,
+                        'wp_menu_item_id' => !empty($rp->wp_primary_menu_item_id) ? (int) $rp->wp_primary_menu_item_id : null,
+                        'html_element_id' => null,
+                        'dateadded'       => $now,
+                        'dateupdated'     => $now,
+                    ]);
+                }
+                if (!empty($rp->menu_footer)) {
+                    $cf_id = sprintf('%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
+                        mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff),
+                        mt_rand(0, 0x0fff) | 0x4000, mt_rand(0, 0x3fff) | 0x8000,
+                        mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff));
+                    $CI->db->insert($tm25, [
+                        'site_id'         => (int) $rp->site_id,
+                        'location'        => 'footer',
+                        'type'            => 'page',
+                        'page_id'         => (int) $rp->id,
+                        'cf_item_id'      => $cf_id,
+                        'label'           => $label,
+                        'url'             => null,
+                        'parent_id'       => null,
+                        'sort_order'      => (int) $rp->menu_order,
+                        'target_blank'    => 0,
+                        'wp_menu_item_id' => !empty($rp->wp_footer_menu_item_id) ? (int) $rp->wp_footer_menu_item_id : null,
+                        'html_element_id' => null,
+                        'dateadded'       => $now,
+                        'dateupdated'     => $now,
+                    ]);
+                }
+            }
+        }
+    }
+
     // Mark schema as current so this function is a no-op on future requests
     if (!get_option('pitchsnap_db_version')) {
-        add_option('pitchsnap_db_version', '24');
+        add_option('pitchsnap_db_version', '25');
     } else {
-        update_option('pitchsnap_db_version', '24');
+        update_option('pitchsnap_db_version', '25');
     }
 }
 

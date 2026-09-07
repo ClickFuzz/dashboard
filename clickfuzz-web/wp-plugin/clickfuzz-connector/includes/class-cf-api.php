@@ -85,6 +85,13 @@ class CF_API
             'permission_callback' => [self::class, 'check_key'],
         ]);
 
+        // ── Menu sync ─────────────────────────────────────────────────────────
+        register_rest_route(self::NAMESPACE, '/menus/sync', [
+            'methods'             => WP_REST_Server::CREATABLE,
+            'callback'            => ['CF_Menus', 'sync'],
+            'permission_callback' => [self::class, 'check_key'],
+        ]);
+
         // ── Plugin self-update ────────────────────────────────────────────────
         register_rest_route(self::NAMESPACE, '/plugin/update', [
             'methods'             => WP_REST_Server::CREATABLE,

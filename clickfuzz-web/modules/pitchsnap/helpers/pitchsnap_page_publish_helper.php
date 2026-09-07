@@ -585,24 +585,28 @@ function clickfuzz_web_publish_page_html($page, $site, $gen)
         return ['success' => false, 'url' => null, 'published_path' => null, 'error' => 'Path traversal detected.'];
     }
 
-    // Build nav from published page registry (include the page being published, treat as published)
+    // Build nav — prefer menus table; fall back to per-page flags for sites with no managed menus
     $published_pages = $CI->pitchsnap_model->get_published_pages_for_site($site->id);
-    // Temporarily include the current page in nav if it has menu_primary set
-    $for_nav = $published_pages;
     $in_published = false;
-    foreach ($for_nav as $pp) { if ((int)$pp->id === (int)$page->id) { $in_published = true; break; } }
-    if (!$in_published && $page->menu_primary) {
-        $temp_page = clone $page;
-        $temp_page->status = 'published';
-        $temp_page->published_path = $url_path;
-        $for_nav[] = $temp_page;
-        $nav_pages_indexed = $pages_indexed;
-        $nav_pages_indexed[(int)$temp_page->id] = $temp_page;
-    } else {
-        $nav_pages_indexed = $pages_indexed;
-    }
+    foreach ($published_pages as $pp) { if ((int)$pp->id === (int)$page->id) { $in_published = true; break; } }
 
-    $nav_data = clickfuzz_web_build_nav_items($nav_pages_indexed, $site_base_url);
+    $menu_items = $CI->pitchsnap_model->get_menu_items_for_site($site->id);
+    if (!empty($menu_items)) {
+        if (!function_exists('clickfuzz_web_build_nav_from_menus')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
+        }
+        $nav_data = clickfuzz_web_build_nav_from_menus($menu_items, $pages_indexed, $site_base_url);
+    } else {
+        // Legacy: build from per-page flags
+        $nav_pages_indexed = $pages_indexed;
+        if (!$in_published && !empty($page->menu_primary)) {
+            $temp_page = clone $page;
+            $temp_page->status = 'published';
+            $temp_page->published_path = $url_path;
+            $nav_pages_indexed[(int)$temp_page->id] = $temp_page;
+        }
+        $nav_data = clickfuzz_web_build_nav_items($nav_pages_indexed, $site_base_url);
+    }
     $nav_html = clickfuzz_web_render_primary_nav_html($nav_data['primary'], $site_base_url . '/');
 
     // Canonical URL

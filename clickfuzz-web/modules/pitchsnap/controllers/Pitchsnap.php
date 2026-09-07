@@ -74,9 +74,11 @@ class Pitchsnap extends AdminController
         if ($data['is_published']) {
             $data['pages']      = $this->pitchsnap_model->get_pages_for_site($data['site']->id, true);
             $data['site_media'] = $this->pitchsnap_model->get_media_for_site($data['site']->id);
+            $data['menus']      = $this->pitchsnap_model->get_menu_items_for_site($data['site']->id);
         } else {
             $data['pages']      = [];
             $data['site_media'] = [];
+            $data['menus']      = [];
         }
         $data['custom_domain']   = !empty($data['site']) ? $this->pitchsnap_model->get_custom_domain_for_site($data['site']->id) : null;
         $data['platform_domain'] = !empty($data['site']) ? $this->pitchsnap_model->get_platform_domain_for_site($data['site']->id) : null;
@@ -1302,6 +1304,256 @@ class Pitchsnap extends AdminController
         return $this->_json(['success' => true, 'message' => 'Connection verified. Location: ' . $location_name]);
     }
 
+    // ─── Menu actions ─────────────────────────────────────────────────────────
+
+    /**
+     * Save the entire menu state for one location (primary or footer).
+     * Accepts JSON body: { location, items: [{id, cf_item_id, type, page_id, label, url,
+     *   parent_cf_id, sort_order, target_blank}] }
+     * Triggers HTML/WP sync if site is published.
+     */
+    public function menu_save($site_id = '')
+    {
+        if (!is_admin()) { $this->_json(['success' => false, 'error' => 'Unauthorized']); return; }
+        if ($this->input->method() !== 'post') { $this->_json(['success' => false, 'error' => 'POST required']); return; }
+
+        $site_id = (int) $site_id;
+        $site    = $this->pitchsnap_model->get_site_by_id($site_id);
+        if (!$site || !$this->pitchsnap_model->is_site_published($site)) {
+            $this->_json(['success' => false, 'error' => 'Site not found or not published.']);
+            return;
+        }
+
+        $raw      = file_get_contents('php://input');
+        $payload  = json_decode($raw, true);
+        $location = $payload['location'] ?? '';
+        $items    = $payload['items']    ?? [];
+
+        if (!in_array($location, ['primary', 'footer'], true)) {
+            $this->_json(['success' => false, 'error' => 'Invalid location.']);
+            return;
+        }
+
+        // Load existing items for this location
+        $existing = $this->pitchsnap_model->get_menu_items_for_site($site_id, $location);
+        $existing_by_cf = [];
+        foreach ($existing as $ex) {
+            $existing_by_cf[$ex->cf_item_id] = $ex;
+        }
+
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
+
+        $seen_cf_ids = [];
+        $cf_id_to_db_id = []; // cf_item_id → DB id (for parent resolution)
+
+        // First pass: upsert all items, collect IDs
+        $ordered = array_values($items);
+        foreach ($ordered as $idx => $it) {
+            $cf_id = $it['cf_item_id'] ?? '';
+            $type  = $it['type'] ?? 'custom';
+            if (!in_array($type, ['page', 'custom', 'anchor'], true)) { $type = 'custom'; }
+
+            $label       = trim($it['label'] ?? '');
+            $url         = trim($it['url'] ?? '');
+            $page_id     = !empty($it['page_id']) ? (int) $it['page_id'] : null;
+            $target      = !empty($it['target_blank']) ? 1 : 0;
+            $sort_order  = (int) ($it['sort_order'] ?? $idx);
+
+            if ($label === '') { continue; }
+
+            $fields = [
+                'site_id'      => $site_id,
+                'location'     => $location,
+                'type'         => $type,
+                'page_id'      => $page_id,
+                'label'        => $label,
+                'url'          => $url ?: null,
+                'sort_order'   => $sort_order,
+                'target_blank' => $target,
+                'parent_id'    => null, // resolved in second pass
+            ];
+
+            if ($cf_id && isset($existing_by_cf[$cf_id])) {
+                // Update existing
+                $db_id = (int) $existing_by_cf[$cf_id]->id;
+                $this->pitchsnap_model->update_menu_item($db_id, $fields);
+                $seen_cf_ids[$cf_id] = true;
+                $cf_id_to_db_id[$cf_id] = $db_id;
+            } else {
+                // New item
+                if (!$cf_id) {
+                    $cf_id = clickfuzz_web_generate_uuid();
+                }
+                $fields['cf_item_id'] = $cf_id;
+                $db_id = (int) $this->pitchsnap_model->create_menu_item($fields);
+                $seen_cf_ids[$cf_id] = true;
+                $cf_id_to_db_id[$cf_id] = $db_id;
+            }
+        }
+
+        // Second pass: resolve parent_id from parent_cf_id
+        foreach ($ordered as $it) {
+            $cf_id       = $it['cf_item_id'] ?? '';
+            $parent_cf   = $it['parent_cf_id'] ?? null;
+            if (empty($cf_id) || !isset($cf_id_to_db_id[$cf_id])) { continue; }
+            $db_id = $cf_id_to_db_id[$cf_id];
+            $parent_db_id = null;
+            if ($parent_cf && isset($cf_id_to_db_id[$parent_cf])) {
+                $parent_db_id = $cf_id_to_db_id[$parent_cf];
+            }
+            $this->pitchsnap_model->update_menu_item($db_id, ['parent_id' => $parent_db_id]);
+        }
+
+        // Delete items that were in DB but not in this save payload
+        foreach ($existing_by_cf as $cf_id => $ex) {
+            if (!isset($seen_cf_ids[$cf_id])) {
+                $this->pitchsnap_model->delete_menu_item((int) $ex->id);
+            }
+        }
+
+        // Sync to publishing target
+        $all_menus = $this->pitchsnap_model->get_menu_items_for_site($site_id);
+        $publish_type = $site->publish_type ?? 'html';
+        $sync_errors  = [];
+
+        if ($publish_type === 'html') {
+            $domain_row  = $this->pitchsnap_model->get_platform_domain_for_site($site_id);
+            $base_url    = $domain_row ? 'https://' . $domain_row->hostname : '';
+            if ($base_url) {
+                $html_result = clickfuzz_web_sync_site_html_menus($site, $all_menus, $base_url);
+                if (!$html_result['success']) {
+                    $sync_errors[] = 'HTML sync: ' . $html_result['error'];
+                } else {
+                    // Persist html_element_id updates
+                    foreach ($html_result['id_updates'] as $cf_id => $html_eid) {
+                        $item = $this->pitchsnap_model->get_menu_item_by_cf_id($cf_id);
+                        if ($item) {
+                            $this->pitchsnap_model->update_menu_item((int)$item->id, ['html_element_id' => $html_eid]);
+                        }
+                    }
+                }
+            }
+        } elseif ($publish_type === 'wordpress') {
+            $wp_result = clickfuzz_web_sync_wp_menus($site, $all_menus);
+            if (!$wp_result['success']) {
+                $sync_errors[] = 'WordPress sync: ' . $wp_result['error'];
+            } else {
+                foreach ($wp_result['wp_id_map'] as $cf_id => $wp_item_id) {
+                    $item = $this->pitchsnap_model->get_menu_item_by_cf_id($cf_id);
+                    if ($item) {
+                        $this->pitchsnap_model->update_menu_item((int)$item->id, ['wp_menu_item_id' => $wp_item_id]);
+                    }
+                }
+            }
+        }
+
+        log_activity('ClickFuzz Web: Menu saved [Site ID: ' . $site_id . ', Location: ' . $location . ']');
+        $this->_json([
+            'success' => true,
+            'errors'  => $sync_errors,
+            'message' => empty($sync_errors) ? 'Menu saved.' : 'Menu saved with sync warnings.',
+        ]);
+    }
+
+    /**
+     * Import menu items from the site's existing HTML for a given location.
+     * Safe to call repeatedly — only imports if location has no existing items.
+     */
+    public function menu_import_html($site_id = '')
+    {
+        if (!is_admin()) { $this->_json(['success' => false, 'error' => 'Unauthorized']); return; }
+        if ($this->input->method() !== 'post') { $this->_json(['success' => false, 'error' => 'POST required']); return; }
+
+        $site_id  = (int) $site_id;
+        $site     = $this->pitchsnap_model->get_site_by_id($site_id);
+        if (!$site || !$this->pitchsnap_model->is_site_published($site)) {
+            $this->_json(['success' => false, 'error' => 'Site not found or not published.']);
+            return;
+        }
+
+        $raw      = file_get_contents('php://input');
+        $payload  = json_decode($raw, true);
+        $location = $payload['location'] ?? 'primary';
+        if (!in_array($location, ['primary', 'footer'], true)) {
+            $this->_json(['success' => false, 'error' => 'Invalid location.']);
+            return;
+        }
+
+        // Only import if no items exist for this location
+        $existing = $this->pitchsnap_model->get_menu_items_for_site($site_id, $location);
+        if (!empty($existing)) {
+            $this->_json(['success' => false, 'error' => 'Menu already initialized. Clear it first to reimport.']);
+            return;
+        }
+
+        // Load site HTML
+        $domain    = $site->domain ?? '';
+        $site_slug = ltrim(strstr($domain, '/sites/'), '/sites/');
+        if (!$site_slug) {
+            $this->_json(['success' => false, 'error' => 'Site slug not found.']);
+            return;
+        }
+        $site_dir   = dirname(FCPATH) . '/sites/' . $site_slug;
+        $index_file = $site_dir . '/index.html';
+        $cf_header  = $site_dir . '/_cf/header.html';
+
+        $html = '';
+        if ($location === 'primary') {
+            $html = @file_get_contents(file_exists($cf_header) ? $cf_header : $index_file) ?: '';
+        } else {
+            $cf_footer = $site_dir . '/_cf/footer.html';
+            $html = @file_get_contents(file_exists($cf_footer) ? $cf_footer : $index_file) ?: '';
+        }
+
+        if (!$html) {
+            $this->_json(['success' => false, 'error' => 'Site HTML not found. Publish the site first.']);
+            return;
+        }
+
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
+        $pages_for_site = $this->pitchsnap_model->get_active_pages_for_site($site_id);
+        $result = clickfuzz_web_import_menu_from_html($site_id, $html, $pages_for_site, $location);
+
+        $this->_json([
+            'success' => $result['created'] > 0,
+            'created' => $result['created'],
+            'error'   => $result['error'],
+        ]);
+    }
+
+    /**
+     * Delete a single menu item and re-sync.
+     */
+    public function menu_delete_item($item_id = '')
+    {
+        if (!is_admin()) { $this->_json(['success' => false, 'error' => 'Unauthorized']); return; }
+        if ($this->input->method() !== 'post') { $this->_json(['success' => false, 'error' => 'POST required']); return; }
+
+        $item_id = (int) $item_id;
+        $item    = $this->pitchsnap_model->get_menu_item($item_id);
+        if (!$item) {
+            $this->_json(['success' => false, 'error' => 'Item not found.']);
+            return;
+        }
+
+        $site = $this->pitchsnap_model->get_site_by_id((int) $item->site_id);
+        if (!$site) {
+            $this->_json(['success' => false, 'error' => 'Site not found.']);
+            return;
+        }
+
+        // Un-parent any children
+        $children = $this->pitchsnap_model->get_menu_items_for_site((int)$item->site_id, $item->location);
+        foreach ($children as $child) {
+            if ((int)($child->parent_id ?? 0) === $item_id) {
+                $this->pitchsnap_model->update_menu_item((int)$child->id, ['parent_id' => null]);
+            }
+        }
+
+        $this->pitchsnap_model->delete_menu_item($item_id);
+        $this->_json(['success' => true]);
+    }
+
     // -----------------------------------------------------------------------
     // Phase 3 — Pages
     // -----------------------------------------------------------------------
@@ -1633,10 +1885,6 @@ class Pitchsnap extends AdminController
             'instructions'        => trim($this->input->post('instructions', true)) ?: null,
             'noindex_page'        => $this->input->post('noindex_page') ? 1 : 0,
             'is_home_page'        => ($type === 'homepage') ? 1 : 0,
-            'menu_primary'        => $this->input->post('menu_primary') ? 1 : 0,
-            'menu_footer'         => $this->input->post('menu_footer') ? 1 : 0,
-            'menu_label'          => trim($this->input->post('menu_label', true)) ?: null,
-            'menu_order'          => max(0, (int) $this->input->post('menu_order')),
         ];
 
         $this->pitchsnap_model->update_page($page_id, $fields);
