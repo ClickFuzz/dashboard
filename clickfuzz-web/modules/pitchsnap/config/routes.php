@@ -18,6 +18,9 @@ $route['pitchsnap/track_view/(:any)']                   = 'pitchsnap_runtime/tra
 
 $route['pitchsnap/redesigns']  = 'pitchsnap/websites';
 
+// Final design approval — triggers canonicalization (Manus) or validates (Anthropic)
+$route['pitchsnap/finalize_design/(:num)'] = 'pitchsnap/finalize_design/$1';
+
 // AI Modify — send modification instruction to existing Manus task
 $route['pitchsnap/modify_generation/(:num)'] = 'pitchsnap_generation/modify/$1';
 

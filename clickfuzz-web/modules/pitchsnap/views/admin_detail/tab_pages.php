@@ -96,6 +96,13 @@ if (!function_exists('ps_badge')) {
                         <?php } ?>
 
                         <?php } elseif (in_array($s, ['approved', 'sent', 'viewed'])) { ?>
+                        <form method="POST" action="<?php echo admin_url('pitchsnap/finalize_design/' . (int) $redesign->id); ?>" style="display:inline;">
+                            <input type="hidden" name="<?php echo $this->security->get_csrf_token_name(); ?>" value="<?php echo $this->security->get_csrf_hash(); ?>">
+                            <button type="submit" class="btn btn-success mright5"
+                                    onclick="return confirm('Approve this design for publishing?');">
+                                <i class="fa fa-check-circle"></i> Approve Design
+                            </button>
+                        </form>
                         <a href="<?php echo admin_url('pitchsnap/regenerate/' . (int) $redesign->id); ?>"
                            class="btn btn-default mright5"
                            onclick="return confirm('Create a new version from this one?');">
@@ -109,6 +116,12 @@ if (!function_exists('ps_badge')) {
                             <i class="fa fa-magic"></i> AI Modify
                         </button>
                         <?php } ?>
+
+                        <?php } elseif ($s === 'ready_to_publish') { ?>
+                        <p class="text-success" style="margin-bottom:8px;">
+                            <i class="fa fa-check-circle"></i> <strong>Design approved — ready to publish.</strong>
+                            Go to the <a href="#tab-publishing">Publishing tab</a> to publish or deploy this site.
+                        </p>
 
                         <?php } elseif ($s === 'failed') { ?>
                         <button class="btn btn-primary mright5" onclick="ps_queue_generate(<?php echo (int) $redesign->id; ?>)">
@@ -167,8 +180,14 @@ function cfManusModify(websiteId) {
     var data = new FormData();
     data.append('instruction', instruction);
     data.append('<?php echo $this->security->get_csrf_token_name(); ?>', '<?php echo $this->security->get_csrf_hash(); ?>');
-    fetch(admin_url + 'pitchsnap/modify_generation/' + websiteId, { method: 'POST', body: data })
-        .then(function(r) { return r.json(); })
+    fetch('<?php echo site_url("pitchsnap/modify_generation/" . (int) $redesign->id); ?>', { method: 'POST', body: data })
+        .then(function(r) {
+            var status = r.status;
+            return r.text().then(function(text) {
+                try { return JSON.parse(text); }
+                catch(e) { throw new Error('HTTP ' + status + ': ' + text.substring(0, 300)); }
+            });
+        })
         .then(function(resp) {
             btn.disabled = false;
             btn.innerHTML = orig;
@@ -180,10 +199,10 @@ function cfManusModify(websiteId) {
                 alert_float('danger', resp.message);
             }
         })
-        .catch(function() {
+        .catch(function(e) {
             btn.disabled = false;
             btn.innerHTML = orig;
-            alert_float('danger', 'Request failed. Please try again.');
+            alert_float('danger', 'Error: ' + (e.message || 'unknown'));
         });
 }
 </script>

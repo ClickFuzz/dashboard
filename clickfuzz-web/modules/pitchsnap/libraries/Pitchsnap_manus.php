@@ -156,7 +156,7 @@ class Pitchsnap_manus
             'message' => ['content' => $message],
         ]);
 
-        $resp = $this->_post('task.reply', $body);
+        $resp = $this->_post('task.sendMessage', $body);
 
         if (!$resp['ok']) {
             return ['success' => false, 'error' => $resp['error']];

@@ -113,6 +113,15 @@ function clickfuzz_web_cron_run()
                     : clickfuzz_web_default_prompt();
             }
             $rendered = clickfuzz_web_assemble_site_prompt($template, $prompt_data);
+
+            if ($generator->is_async()) {
+                // Always enforce static HTML requirement in the Manus brief, regardless of
+                // which prompt template is active (DB setting or default function).
+                if (strpos($rendered, 'TECHNICAL OUTPUT REQUIREMENT') === false) {
+                    $rendered .= "\n\n" . clickfuzz_web_manus_static_output_requirement();
+                }
+            }
+
             $CI->pitchsnap_model->save_generation_prompt($website->id, $rendered);
 
             if ($generator->is_async()) {
@@ -165,7 +174,7 @@ function clickfuzz_web_cron_run()
                                 $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus quota; Anthropic fallback validation: ' . $finalized['error']);
                             } else {
                                 $fb_result['result'] = $finalized['html'];
-                                $CI->pitchsnap_model->mark_generation_success($website->id, $fb_result, 'anthropic', $finalized['url']);
+                                $CI->pitchsnap_model->mark_generation_success($website->id, $fb_result, 'anthropic', $finalized['url'], 'anthropic');
                                 log_activity('ClickFuzz Web: Anthropic fallback succeeded [Website ID: ' . $website->id . ']');
                             }
                         } else {
@@ -203,7 +212,7 @@ function clickfuzz_web_cron_run()
                         log_activity('ClickFuzz Web: HTML validation/deploy failed [Website ID: ' . $website->id . '] ' . $finalized['error']);
                     } else {
                         $result['result'] = $finalized['html'];
-                        $CI->pitchsnap_model->mark_generation_success($website->id, $result, 'anthropic', $finalized['url']);
+                        $CI->pitchsnap_model->mark_generation_success($website->id, $result, 'anthropic', $finalized['url'], 'anthropic');
                         log_activity('ClickFuzz Web: Anthropic succeeded [Website ID: ' . $website->id . ', URL: ' . $finalized['url'] . ']');
                     }
                 } else {
@@ -251,7 +260,8 @@ function clickfuzz_web_cron_run()
 
     // -----------------------------------------------------------------------
     // Phase 3: Poll Manus websites that are deploying
-    //          published → store URL, review_required; failed → fail
+    //          published → fetch static HTML → validate → normalize → finalize
+    //          → generation_result → review_required
     // -----------------------------------------------------------------------
 
     $publishing = $CI->pitchsnap_model->get_publishing_manus(5);
@@ -268,21 +278,33 @@ function clickfuzz_web_cron_run()
                     $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus HTML fetch failed: ' . $fetch['error']);
                     log_activity('ClickFuzz Web: Manus HTML fetch failed [Website ID: ' . $website->id . '] ' . $fetch['error']);
                 } else {
-                    $html = clickfuzz_web_create_manus_iframe_html($manus_url, $fetch['html']);
-                    // Primary brand color stored in generation_prompt as "Primary: #XXXXXX"
-                    $_manus_color = '';
-                    if (!empty($website->generation_prompt) &&
-                        preg_match('/^Primary:\s*(#[0-9A-Fa-f]{3,6})\s*$/im', $website->generation_prompt, $_mc)) {
-                        $_manus_color = trim($_mc[1]);
-                    }
-                    $finalized = clickfuzz_web_finalize_generated_html($html, $website, $_manus_color);
-                    if (!$finalized['success']) {
-                        $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus finalize failed: ' . $finalized['error']);
-                        log_activity('ClickFuzz Web: Manus finalize failed [Website ID: ' . $website->id . '] ' . $finalized['error']);
+                    // Strip any preamble text before <!DOCTYPE (AI models sometimes prepend commentary)
+                if (($doctype_pos = stripos($fetch['html'], '<!doctype')) !== false && $doctype_pos > 0) {
+                    $fetch['html'] = substr($fetch['html'], $doctype_pos);
+                }
+                $static_error = clickfuzz_web_validate_manus_static($fetch['html']);
+                    if ($static_error) {
+                        $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus did not produce static HTML: ' . $static_error);
+                        log_activity('ClickFuzz Web: Manus static validation failed [Website ID: ' . $website->id . '] ' . $static_error);
                     } else {
-                        $manus_result = ['result' => $finalized['html'], 'model' => null];
-                        $CI->pitchsnap_model->mark_generation_success($website->id, $manus_result, 'manus', $finalized['url']);
-                        log_activity('ClickFuzz Web: Manus import succeeded [Website ID: ' . $website->id . ', URL: ' . $finalized['url'] . ']');
+                        // Primary brand color stored in generation_prompt as "Primary: #XXXXXX"
+                        $_manus_color = '';
+                        if (!empty($website->generation_prompt) &&
+                            preg_match('/^Primary:\s*(#[0-9A-Fa-f]{3,6})\s*$/im', $website->generation_prompt, $_mc)) {
+                            $_manus_color = trim($_mc[1]);
+                        }
+
+                        $html      = clickfuzz_web_normalize_manus_html($fetch['html'], $manus_url);
+                        $finalized = clickfuzz_web_finalize_generated_html($html, $website, $_manus_color);
+
+                        if (!$finalized['success']) {
+                            $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus finalize failed: ' . $finalized['error']);
+                            log_activity('ClickFuzz Web: Manus finalize failed [Website ID: ' . $website->id . '] ' . $finalized['error']);
+                        } else {
+                            $manus_result = ['result' => $finalized['html'], 'model' => null];
+                            $CI->pitchsnap_model->mark_generation_success($website->id, $manus_result, 'manus', $finalized['url'], 'manus:' . $website->provider_project_id);
+                            log_activity('ClickFuzz Web: Manus generation succeeded [Website ID: ' . $website->id . ', URL: ' . $finalized['url'] . ']');
+                        }
                     }
                 }
             } elseif ($status['status'] === 'failed' || $status['status'] === 'error') {
