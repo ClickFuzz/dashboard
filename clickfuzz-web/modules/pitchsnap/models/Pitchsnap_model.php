@@ -2077,6 +2077,7 @@ class Pitchsnap_model extends App_Model
 
     public function get_menu_items_for_site($site_id, $location = null)
     {
+        if (!$this->db->table_exists('tblpitchsnap_menus')) { return []; }
         $this->db->where('site_id', (int) $site_id);
         if ($location !== null) {
             $this->db->where('location', $location);
@@ -2126,6 +2127,7 @@ class Pitchsnap_model extends App_Model
 
     public function has_managed_menus($site_id)
     {
+        if (!$this->db->table_exists('tblpitchsnap_menus')) { return false; }
         return $this->db->where('site_id', (int) $site_id)->count_all_results('tblpitchsnap_menus') > 0;
     }
 
