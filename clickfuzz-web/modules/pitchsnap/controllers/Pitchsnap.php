@@ -1325,6 +1325,84 @@ class Pitchsnap extends AdminController
 
     // ─── Menu actions ─────────────────────────────────────────────────────────
 
+    public function ghl_account_mappings_json()
+    {
+        if (!is_admin()) { return $this->_json(['success' => false]); }
+        $this->load->model('pitchsnap_ghl_model');
+        $mappings = $this->pitchsnap_ghl_model->get_account_mappings();
+        return $this->_json(['success' => true, 'mappings' => array_values($mappings)]);
+    }
+
+    public function ghl_account_mapping_save()
+    {
+        if (!is_admin()) { return $this->_json(['success' => false]); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false]); }
+        $id           = (int) $this->input->post('id');
+        $cfuzz_key    = trim($this->input->post('clickfuzz_key', true));
+        $ghl_resource = trim($this->input->post('ghl_resource', true)) ?: 'location';
+        $ghl_field    = trim($this->input->post('ghl_field', true));
+        $transform    = trim($this->input->post('transform', true)) ?: null;
+        $sort_order   = (int) $this->input->post('sort_order');
+        $active       = $this->input->post('active') === '0' ? 0 : 1;
+        if ($cfuzz_key === '' || $ghl_field === '') {
+            return $this->_json(['success' => false, 'message' => 'ClickFuzz Key and GHL Field are required.']);
+        }
+        $this->load->model('pitchsnap_ghl_model');
+        $data = [
+            'clickfuzz_key' => $cfuzz_key,
+            'ghl_resource'  => $ghl_resource,
+            'ghl_field'     => $ghl_field,
+            'transform'     => $transform ?: null,
+            'sort_order'    => $sort_order,
+            'active'        => $active,
+        ];
+        if ($id) {
+            $this->pitchsnap_ghl_model->update_account_mapping($id, $data);
+        } else {
+            $id = $this->pitchsnap_ghl_model->create_account_mapping($data);
+        }
+        $mapping = $this->pitchsnap_ghl_model->get_account_mapping($id);
+        return $this->_json(['success' => true, 'mapping' => $mapping, 'csrf_hash' => $this->security->get_csrf_hash()]);
+    }
+
+    public function ghl_account_mapping_delete($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false]); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false]); }
+        $id = (int) $id;
+        if (!$id) { return $this->_json(['success' => false]); }
+        $this->load->model('pitchsnap_ghl_model');
+        $this->pitchsnap_ghl_model->delete_account_mapping($id);
+        return $this->_json(['success' => true, 'csrf_hash' => $this->security->get_csrf_hash()]);
+    }
+
+    public function ghl_force_sync_site($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false]); }
+        $site_id = (int) $id;
+        if (!$site_id) { return $this->_json(['success' => false, 'message' => 'Invalid site.']); }
+        require_once FCPATH . 'modules/pitchsnap/libraries/Pitchsnap_ghl.php';
+        $ghl    = new Pitchsnap_ghl();
+        $result = $ghl->sync_site_to_location($site_id, true);
+        return $this->_json(array_merge($result, ['csrf_hash' => $this->security->get_csrf_hash()]));
+    }
+
+    // POST pitchsnap/save_ghl_tracking_id/{site_id}
+    public function save_ghl_tracking_id($site_id = '')
+    {
+        is_admin() || show_404();
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false], 405); }
+        $site_id     = (int) $site_id;
+        if (!$site_id) { return $this->_json(['success' => false, 'message' => 'Invalid site ID.'], 400); }
+        $tracking_id = trim((string) $this->input->post('tracking_id'));
+        if ($tracking_id !== '' && !preg_match('/^tk_[a-zA-Z0-9_-]+$/', $tracking_id)) {
+            return $this->_json(['success' => false, 'message' => 'Invalid tracking ID — must start with tk_.'], 422);
+        }
+        update_option('pitchsnap_ghl_tracking_id_' . $site_id, $tracking_id);
+        return $this->_json(['success' => true]);
+    }
+
     /**
      * Save the entire menu state for one location (primary or footer).
      * Accepts JSON body: { location, items: [{id, cf_item_id, type, page_id, label, url,

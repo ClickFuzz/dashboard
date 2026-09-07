@@ -177,7 +177,7 @@ function clickfuzz_web_add_menu_items()
 function clickfuzz_web_db_upgrade()
 {
     // Version gate: skip all schema/settings checks once already up to date.
-    if ((int) get_option('pitchsnap_db_version') >= 42) {
+    if ((int) get_option('pitchsnap_db_version') >= 46) {
         return;
     }
 
@@ -1577,9 +1577,124 @@ function clickfuzz_web_db_upgrade()
         }
     }
 
-    // v42: dedicated menus table (replaces per-page menu_primary / menu_footer flags as authoritative source)
-    $tm42 = db_prefix() . 'pitchsnap_menus';
+    // v42: GHL account mappings + sync log tables
+    $tm42 = db_prefix() . 'pitchsnap_ghl_account_mappings';
+    $tl42 = db_prefix() . 'pitchsnap_ghl_account_sync_log';
+
     if (!$CI->db->table_exists($tm42)) {
+        $CI->db->query("
+            CREATE TABLE IF NOT EXISTS `{$tm42}` (
+                `id`            INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
+                `clickfuzz_key` VARCHAR(100) NOT NULL,
+                `ghl_resource`  VARCHAR(50)  NOT NULL DEFAULT 'location',
+                `ghl_field`     VARCHAR(100) NOT NULL,
+                `transform`     VARCHAR(50)  NULL DEFAULT NULL,
+                `sort_order`    INT(11) NOT NULL DEFAULT 0,
+                `active`        TINYINT(1) NOT NULL DEFAULT 1,
+                `dateadded`     DATETIME NOT NULL,
+                `dateupdated`   DATETIME NOT NULL,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_ps_ghl_acct_map` (`clickfuzz_key`(80), `ghl_resource`(40), `ghl_field`(80))
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ");
+    }
+
+    if (!$CI->db->table_exists($tl42)) {
+        $CI->db->query("
+            CREATE TABLE IF NOT EXISTS `{$tl42}` (
+                `id`                INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
+                `site_id`           INT(11) NOT NULL,
+                `mapping_id`        INT(11) UNSIGNED NOT NULL,
+                `last_synced_value` TEXT NULL,
+                `last_synced_at`    DATETIME NULL,
+                `sync_status`       ENUM('synced','changed','error') NOT NULL DEFAULT 'error',
+                `sync_error`        VARCHAR(500) NULL,
+                `updated_at`        DATETIME NOT NULL,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_ps_ghl_sync_log` (`site_id`, `mapping_id`),
+                KEY `idx_ps_ghl_sync_site` (`site_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ");
+    }
+
+    // Seed initial location mappings — idempotent
+    if ($CI->db->table_exists($tm42)) {
+        $now42 = date('Y-m-d H:i:s');
+        $seed_mappings = [
+            ['business.friendly_name',       'location', 'name',       null,           10],
+            ['business.phone',               'location', 'phone',      'e164',         20],
+            ['business.email',               'location', 'email',      null,           30],
+            ['business.website',             'location', 'website',    null,           40],
+            ['business.address.street',      'location', 'address',    null,           50],
+            ['business.address.city',        'location', 'city',       null,           60],
+            ['business.address.state',       'location', 'state',      null,           70],
+            ['business.address.postal_code', 'location', 'postalCode', null,           80],
+            ['business.address.country',     'location', 'country',    'country_iso2', 90],
+            ['business.timezone',            'location', 'timezone',   'iana_tz',      100],
+        ];
+        foreach ($seed_mappings as [$cfuzz_key, $resource, $ghl_field, $transform, $sort]) {
+            $exists = $CI->db
+                ->where('clickfuzz_key', $cfuzz_key)
+                ->where('ghl_resource', $resource)
+                ->where('ghl_field', $ghl_field)
+                ->get($tm42)->row_array();
+            if (!$exists) {
+                $CI->db->insert($tm46, [
+                    'clickfuzz_key' => $cfuzz_key,
+                    'ghl_resource'  => $resource,
+                    'ghl_field'     => $ghl_field,
+                    'transform'     => $transform,
+                    'sort_order'    => $sort,
+                    'active'        => 1,
+                    'dateadded'     => $now42,
+                    'dateupdated'   => $now42,
+                ]);
+            }
+        }
+    }
+
+    // v43: ensure GHL account mappings are seeded (raw SQL — immune to CI query builder quirks)
+    $tm43 = db_prefix() . 'pitchsnap_ghl_account_mappings';
+    if ($CI->db->table_exists($tm43)) {
+        $seed_count = (int) $CI->db->query("SELECT COUNT(*) AS c FROM `{$tm43}`")->row()->c;
+        if ($seed_count === 0) {
+            $now43 = date('Y-m-d H:i:s');
+            $CI->db->query("INSERT INTO `{$tm43}`
+                (clickfuzz_key, ghl_resource, ghl_field, transform, sort_order, active, dateadded, dateupdated) VALUES
+                ('business.friendly_name',       'location', 'name',       NULL,           10, 1, '{$now43}', '{$now43}'),
+                ('business.phone',               'location', 'phone',      'e164',         20, 1, '{$now43}', '{$now43}'),
+                ('business.email',               'location', 'email',      NULL,           30, 1, '{$now43}', '{$now43}'),
+                ('business.website',             'location', 'website',    NULL,           40, 1, '{$now43}', '{$now43}'),
+                ('business.address.street',      'location', 'address',    NULL,           50, 1, '{$now43}', '{$now43}'),
+                ('business.address.city',        'location', 'city',       NULL,           60, 1, '{$now43}', '{$now43}'),
+                ('business.address.state',       'location', 'state',      NULL,           70, 1, '{$now43}', '{$now43}'),
+                ('business.address.postal_code', 'location', 'postalCode', NULL,           80, 1, '{$now43}', '{$now43}'),
+                ('business.address.country',     'location', 'country',    'country_iso2', 90, 1, '{$now43}', '{$now43}'),
+                ('business.timezone',            'location', 'timezone',   'iana_tz',      100, 1, '{$now43}', '{$now43}')
+            ");
+        }
+    }
+
+    // v45: runtime config columns on GHL locations table
+    $tg = db_prefix() . 'pitchsnap_ghl_locations';
+    if ($CI->db->table_exists($tg)) {
+        if (!$CI->db->field_exists('lc_phone_number', $tg)) {
+            $CI->db->query("ALTER TABLE `{$tg}` ADD COLUMN `lc_phone_number` VARCHAR(30) DEFAULT NULL AFTER `ghl_location_name`");
+        }
+        if (!$CI->db->field_exists('ghl_tracking_id', $tg)) {
+            $CI->db->query("ALTER TABLE `{$tg}` ADD COLUMN `ghl_tracking_id` VARCHAR(100) DEFAULT NULL AFTER `lc_phone_number`");
+        }
+        if (!$CI->db->field_exists('chat_widget_id', $tg)) {
+            $CI->db->query("ALTER TABLE `{$tg}` ADD COLUMN `chat_widget_id` VARCHAR(200) DEFAULT NULL AFTER `ghl_tracking_id`");
+        }
+        if (!$CI->db->field_exists('chat_widget_enabled', $tg)) {
+            $CI->db->query("ALTER TABLE `{$tg}` ADD COLUMN `chat_widget_enabled` TINYINT(1) NOT NULL DEFAULT 0 AFTER `chat_widget_id`");
+        }
+    }
+
+    // v46: dedicated menus table (replaces per-page menu_primary / menu_footer flags as authoritative source)
+    $tm46 = db_prefix() . 'pitchsnap_menus';
+    if (!$CI->db->table_exists($tm46)) {
         $CI->db->query("
             CREATE TABLE IF NOT EXISTS `{$tm42}` (
                 `id`              INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -1606,12 +1721,12 @@ function clickfuzz_web_db_upgrade()
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         ");
 
-        $tp42 = db_prefix() . 'pitchsnap_pages';
-        if ($CI->db->table_exists($tp42)) {
+        $tp46 = db_prefix() . 'pitchsnap_pages';
+        if ($CI->db->table_exists($tp46)) {
             $rows = $CI->db->query("
                 SELECT id, site_id, title, slug, menu_primary, menu_footer,
                        menu_label, menu_order, wp_primary_menu_item_id, wp_footer_menu_item_id
-                FROM `{$tp42}`
+                FROM `{$tp46}`
                 WHERE (menu_primary = 1 OR menu_footer = 1) AND status = 'published'
                 ORDER BY menu_order ASC, id ASC
             ")->result();
@@ -1624,7 +1739,7 @@ function clickfuzz_web_db_upgrade()
                         mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff),
                         mt_rand(0, 0x0fff) | 0x4000, mt_rand(0, 0x3fff) | 0x8000,
                         mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff));
-                    $CI->db->insert($tm42, [
+                    $CI->db->insert($tm46, [
                         'site_id'         => (int) $rp->site_id,
                         'location'        => 'primary',
                         'type'            => 'page',
@@ -1646,7 +1761,7 @@ function clickfuzz_web_db_upgrade()
                         mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff),
                         mt_rand(0, 0x0fff) | 0x4000, mt_rand(0, 0x3fff) | 0x8000,
                         mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff));
-                    $CI->db->insert($tm42, [
+                    $CI->db->insert($tm46, [
                         'site_id'         => (int) $rp->site_id,
                         'location'        => 'footer',
                         'type'            => 'page',
@@ -1669,9 +1784,9 @@ function clickfuzz_web_db_upgrade()
 
     // Mark schema as current so this function is a no-op on future requests
     if (!get_option('pitchsnap_db_version')) {
-        add_option('pitchsnap_db_version', '42');
+        add_option('pitchsnap_db_version', '46');
     } else {
-        update_option('pitchsnap_db_version', '42');
+        update_option('pitchsnap_db_version', '46');
     }
 }
 
