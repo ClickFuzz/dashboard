@@ -850,6 +850,66 @@ class Pitchsnap_runtime extends CI_Controller
         }
     }
 
+    // -----------------------------------------------------------------------
+    // GET /pitchsnap/site_script/{site_token}
+    // Serves per-site published runtime JS (phone replacement, tracking, widget)
+    // -----------------------------------------------------------------------
+
+    public function site_script($site_token = '')
+    {
+        $site_token = trim($site_token);
+        if (!$site_token || !preg_match('/^[a-f0-9]{64}$/', $site_token)) {
+            $this->output->set_status_header(404)->set_output('');
+            return;
+        }
+
+        $this->_load_model();
+        $site = $this->pitchsnap_model->get_site_by_token($site_token);
+        if (!$site) {
+            $this->output->set_status_header(404)->set_output('');
+            return;
+        }
+
+        // Original phone from the source lead
+        $original_phone = '';
+        if (!empty($site->source_lead_id)) {
+            $lead = $this->db
+                ->select('phonenumber')
+                ->where('id', (int) $site->source_lead_id)
+                ->get(db_prefix() . 'leads')
+                ->row();
+            $original_phone = $lead ? (string) $lead->phonenumber : '';
+        }
+
+        // GHL runtime config
+        $this->_load_ghl_model();
+        $ghl_config          = $this->pitchsnap_ghl_model->get_by_site((int) $site->id);
+        $lc_phone            = $ghl_config ? (string) ($ghl_config->lc_phone_number ?? '') : '';
+        $tracking_id         = $ghl_config ? (string) ($ghl_config->ghl_tracking_id  ?? '') : '';
+        $chat_widget_id      = $ghl_config ? (string) ($ghl_config->chat_widget_id   ?? '') : '';
+        $chat_widget_enabled = $ghl_config && !empty($ghl_config->chat_widget_enabled);
+
+        ob_start();
+        include FCPATH . 'modules/pitchsnap/views/site_runtime_js.php';
+        $js = ob_get_clean();
+
+        $this->output
+            ->set_content_type('application/javascript')
+            ->set_header('Cache-Control: public, max-age=300')
+            ->set_header('X-Content-Type-Options: nosniff')
+            ->set_output($js);
+    }
+
+    private function _load_ghl_model()
+    {
+        if (!class_exists('Pitchsnap_ghl_model')) {
+            require_once FCPATH . 'modules/pitchsnap/models/Pitchsnap_ghl_model.php';
+            $this->pitchsnap_ghl_model = new Pitchsnap_ghl_model();
+        } elseif (!isset($this->pitchsnap_ghl_model)) {
+            $this->pitchsnap_ghl_model = new Pitchsnap_ghl_model();
+        }
+    }
+
     private function _cors()
     {
         $this->output

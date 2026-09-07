@@ -16,6 +16,23 @@ class Pitchsnap_ghl_model extends CI_Model
         return $this->db->where('site_id', (int) $site_id)->get($this->table)->row();
     }
 
+    public function save_runtime_config($site_id, $data)
+    {
+        $now      = date('Y-m-d H:i:s');
+        $existing = $this->get_by_site($site_id);
+        if ($existing) {
+            $data['updated_at'] = $now;
+            $this->db->where('site_id', (int) $site_id)->update($this->table, $data);
+        } else {
+            $data['site_id']         = (int) $site_id;
+            $data['ghl_location_id'] = '';
+            $data['status']          = 'pending';
+            $data['created_at']      = $now;
+            $data['updated_at']      = $now;
+            $this->db->insert($this->table, $data);
+        }
+    }
+
     public function mark_connected($site_id, $location_id, $location_name)
     {
         $now      = date('Y-m-d H:i:s');

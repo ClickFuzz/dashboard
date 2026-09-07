@@ -13,5 +13,6 @@ $route['pitchsnap/agreement/(:any)'] = 'pitchsnap_runtime/agreement/$1';
 $route['pitchsnap/accept_agreement']             = 'pitchsnap_runtime/accept_agreement';
 $route['pitchsnap/subscription_complete/(:any)'] = 'pitchsnap_runtime/subscription_complete/$1';
 $route['pitchsnap/track_view/(:any)']            = 'pitchsnap_runtime/track_view/$1';
+$route['pitchsnap/site_script/(:any)']           = 'pitchsnap_runtime/site_script/$1';
 
 $route['pitchsnap/redesigns']  = 'pitchsnap/websites';

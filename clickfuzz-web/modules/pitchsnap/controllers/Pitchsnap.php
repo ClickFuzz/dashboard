@@ -656,6 +656,33 @@ class Pitchsnap extends AdminController
         return $this->_json(['success' => true, 'message' => 'Connection verified. Location: ' . $location_name]);
     }
 
+    public function ghl_save_runtime_config($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        if (!$this->input->post()) { return $this->_json(['success' => false, 'message' => 'Invalid request.']); }
+        $site_id = (int) $id;
+        if (!$site_id) { return $this->_json(['success' => false, 'message' => 'Invalid site ID.']); }
+
+        $site = $this->pitchsnap_model->get_site_by_id($site_id);
+        if (!$site) { return $this->_json(['success' => false, 'message' => 'Site not found.']); }
+
+        $lc_phone            = trim((string) $this->input->post('lc_phone_number',   true));
+        $tracking_id         = trim((string) $this->input->post('ghl_tracking_id',   true));
+        $chat_widget_id      = trim((string) $this->input->post('chat_widget_id',    true));
+        $chat_widget_enabled = $this->input->post('chat_widget_enabled') ? 1 : 0;
+
+        $this->load->model('pitchsnap_ghl_model');
+        $this->pitchsnap_ghl_model->save_runtime_config($site_id, [
+            'lc_phone_number'    => $lc_phone       !== '' ? $lc_phone       : null,
+            'ghl_tracking_id'    => $tracking_id    !== '' ? $tracking_id    : null,
+            'chat_widget_id'     => $chat_widget_id !== '' ? $chat_widget_id : null,
+            'chat_widget_enabled' => $chat_widget_enabled,
+        ]);
+
+        log_activity('ClickFuzz Web: GHL runtime config saved [Site ID: ' . $site_id . ']');
+        return $this->_json(['success' => true, 'message' => 'Runtime configuration saved.']);
+    }
+
     private function _json($data)
     {
         $this->output

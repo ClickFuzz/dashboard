@@ -160,7 +160,7 @@ function clickfuzz_web_add_menu_items()
 function clickfuzz_web_db_upgrade()
 {
     // Version gate: skip all schema/settings checks once already up to date.
-    if ((int) get_option('pitchsnap_db_version') >= 14) {
+    if ((int) get_option('pitchsnap_db_version') >= 15) {
         return;
     }
 
@@ -431,11 +431,28 @@ function clickfuzz_web_db_upgrade()
         add_option('pitchsnap_ghl_api_key', '');
     }
 
+    // v15: runtime config columns on GHL locations table
+    $tg = db_prefix() . 'pitchsnap_ghl_locations';
+    if ($CI->db->table_exists($tg)) {
+        if (!$CI->db->field_exists('lc_phone_number', $tg)) {
+            $CI->db->query("ALTER TABLE `{$tg}` ADD COLUMN `lc_phone_number` VARCHAR(30) DEFAULT NULL AFTER `ghl_location_name`");
+        }
+        if (!$CI->db->field_exists('ghl_tracking_id', $tg)) {
+            $CI->db->query("ALTER TABLE `{$tg}` ADD COLUMN `ghl_tracking_id` VARCHAR(100) DEFAULT NULL AFTER `lc_phone_number`");
+        }
+        if (!$CI->db->field_exists('chat_widget_id', $tg)) {
+            $CI->db->query("ALTER TABLE `{$tg}` ADD COLUMN `chat_widget_id` VARCHAR(200) DEFAULT NULL AFTER `ghl_tracking_id`");
+        }
+        if (!$CI->db->field_exists('chat_widget_enabled', $tg)) {
+            $CI->db->query("ALTER TABLE `{$tg}` ADD COLUMN `chat_widget_enabled` TINYINT(1) NOT NULL DEFAULT 0 AFTER `chat_widget_id`");
+        }
+    }
+
     // Mark schema as current so this function is a no-op on future requests
     if (!get_option('pitchsnap_db_version')) {
-        add_option('pitchsnap_db_version', '14');
+        add_option('pitchsnap_db_version', '15');
     } else {
-        update_option('pitchsnap_db_version', '14');
+        update_option('pitchsnap_db_version', '15');
     }
 }
 
