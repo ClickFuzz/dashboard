@@ -279,6 +279,12 @@ class Pitchsnap extends AdminController
             set_alert('danger', 'No site record found. Trigger a generation first so ClickFuzz Web can create the site record.');
             redirect($detail_url);
         }
+        $website = $this->pitchsnap_model->get($id);
+        if (!$website || $website->status !== 'ready_to_publish') {
+            set_alert('warning', 'Approve the design before publishing.');
+            redirect($detail_url);
+        }
+
         if (!function_exists('clickfuzz_web_publish_site')) {
             require_once FCPATH . 'modules/pitchsnap/pitchsnap.php';
         }
@@ -287,7 +293,6 @@ class Pitchsnap extends AdminController
             if (!function_exists('clickfuzz_web_cleanup_generation_history')) {
                 require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
             }
-            $website = $this->pitchsnap_model->get($id);
             if ($website) { clickfuzz_web_cleanup_generation_history((int) $website->lead_id); }
             log_activity('ClickFuzz Web: Site published [Site ID: ' . $site->id . ', URL: ' . $result['url'] . ']');
             set_alert('success', 'Site published at <a href="' . $result['url'] . '" target="_blank">' . $result['url'] . '</a>');
@@ -305,6 +310,10 @@ class Pitchsnap extends AdminController
         if (!$id) { set_alert('danger', 'Invalid website ID.'); redirect(admin_url('pitchsnap/websites')); }
         $detail_url = admin_url('pitchsnap/detail/' . $id) . '#tab-publishing';
         $site = $this->pitchsnap_model->get_site_by_website_id($id);
+        if (!$site) {
+            $entry = $this->pitchsnap_model->get($id);
+            if ($entry && $entry->lead_id) { $site = $this->pitchsnap_model->get_site_by_lead_id($entry->lead_id); }
+        }
         if (!$site) { set_alert('danger', 'No site record found.'); redirect($detail_url); }
         if ($this->pitchsnap_model->is_site_published($site)) { set_alert('danger', 'Publishing method is locked after a successful publish.'); redirect($detail_url); }
         $type = $this->input->post('publish_type', true);
@@ -321,6 +330,10 @@ class Pitchsnap extends AdminController
         if (!$id) { set_alert('danger', 'Invalid website ID.'); redirect(admin_url('pitchsnap/websites')); }
         $detail_url = admin_url('pitchsnap/detail/' . $id) . '#tab-publishing';
         $site = $this->pitchsnap_model->get_site_by_website_id($id);
+        if (!$site) {
+            $entry = $this->pitchsnap_model->get($id);
+            if ($entry && $entry->lead_id) { $site = $this->pitchsnap_model->get_site_by_lead_id($entry->lead_id); }
+        }
         if (!$site) { set_alert('danger', 'No site record found.'); redirect($detail_url); }
 
         $wp_url = rtrim(trim((string) $this->input->post('wp_site_url', true)), '/');
@@ -351,7 +364,16 @@ class Pitchsnap extends AdminController
         if (!$id) { set_alert('danger', 'Invalid website ID.'); redirect(admin_url('pitchsnap/websites')); }
         $detail_url = admin_url('pitchsnap/detail/' . $id) . '#tab-publishing';
         $site = $this->pitchsnap_model->get_site_by_website_id($id);
+        if (!$site) {
+            $entry = $this->pitchsnap_model->get($id);
+            if ($entry && $entry->lead_id) { $site = $this->pitchsnap_model->get_site_by_lead_id($entry->lead_id); }
+        }
         if (!$site) { set_alert('danger', 'No site record found.'); redirect($detail_url); }
+        $website = $this->pitchsnap_model->get($id);
+        if (!$website || $website->status !== 'ready_to_publish') {
+            set_alert('warning', 'Approve the design before deploying.');
+            redirect($detail_url);
+        }
         if (!function_exists('clickfuzz_web_publish_site_wp')) {
             require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
         }
@@ -360,7 +382,6 @@ class Pitchsnap extends AdminController
             if (!function_exists('clickfuzz_web_cleanup_generation_history')) {
                 require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
             }
-            $website = $this->pitchsnap_model->get($id);
             if ($website) { clickfuzz_web_cleanup_generation_history((int) $website->lead_id); }
             log_activity('ClickFuzz Web: Site published to WordPress [Site ID: ' . $site->id . ', URL: ' . $result['url'] . ']');
             set_alert('success', 'Site published to WordPress at <a href="' . e($result['url']) . '" target="_blank">' . e($result['url']) . '</a>');
@@ -1182,29 +1203,37 @@ class Pitchsnap extends AdminController
                 if (stripos($html, '</head>') !== false) { $html = str_ireplace('</head>', $meta . "\n</head>", $html); }
             }
 
-            if (!function_exists('clickfuzz_web_runtime_script_tag')) { require_once FCPATH . 'modules/pitchsnap/pitchsnap.php'; }
-            if (stripos($html, 'pitchsnap/runtime.js') === false) {
-                $site   = $this->pitchsnap_model->get_site_by_website_id($id);
-                $widget = clickfuzz_web_runtime_script_tag($website->preview_token, $site ? $site->site_token : '');
-                if (stripos($html, '</body>') !== false) { $html = str_ireplace('</body>', $widget . "\n</body>", $html); }
-                else { $html .= "\n" . $widget; }
+            // Create N+1 version; the new row gets a fresh preview_token
+            $new_id = $this->pitchsnap_model->create_version_from($id);
+            if (!$new_id) {
+                set_alert('danger', 'Could not create new version. HTML not saved.');
+                redirect(admin_url('pitchsnap/detail/' . $id) . '#tab-pages');
             }
+            $new_website = $this->pitchsnap_model->get($new_id);
 
-            $this->pitchsnap_model->save_html($id, $html);
-            if (in_array($website->status, ['approved', 'sent', 'viewed'])) {
-                $this->pitchsnap_model->update($id, ['status' => 'review_required']);
-            }
+            if (!function_exists('clickfuzz_web_runtime_script_tag')) { require_once FCPATH . 'modules/pitchsnap/pitchsnap.php'; }
+            // Strip existing runtime tag (carries old preview_token) and re-inject with N+1 token
+            $html = preg_replace('/<script[^>]+pitchsnap\/runtime\.js[^>]*>\s*<\/script>/i', '', $html);
+            $site   = $this->pitchsnap_model->get_site_by_website_id($id);
+            $widget = clickfuzz_web_runtime_script_tag($new_website->preview_token, $site ? $site->site_token : '');
+            if (stripos($html, '</body>') !== false) { $html = str_ireplace('</body>', $widget . "\n</body>", $html); }
+            else { $html .= "\n" . $widget; }
+
+            $this->pitchsnap_model->save_html($new_id, $html, 'html_edit');
+            $this->pitchsnap_model->update($new_id, ['status' => 'review_required']);
+            $this->pitchsnap_model->set_primary_version($new_id, $website->lead_id);
+
             if (!function_exists('clickfuzz_web_deploy_preview')) { require_once FCPATH . 'modules/pitchsnap/pitchsnap.php'; }
-            $deploy = clickfuzz_web_deploy_preview($website->preview_token, $html);
+            $deploy = clickfuzz_web_deploy_preview($new_website->preview_token, $html);
             if ($deploy['success']) {
-                if (($website->preview_url ?? '') !== $deploy['url']) { $this->pitchsnap_model->set_preview_url($id, $deploy['url']); }
-                log_activity('ClickFuzz Web: HTML edited and redeployed [Website ID: ' . $id . ']');
-                set_alert('success', 'HTML saved and preview updated.');
+                $this->pitchsnap_model->set_preview_url($new_id, $deploy['url']);
+                log_activity('ClickFuzz Web: HTML edited — new version created [Website ID: ' . $new_id . ', from: ' . $id . ']');
+                set_alert('success', 'HTML saved as new version and preview updated.');
             } else {
-                log_activity('ClickFuzz Web: HTML edited but deploy failed [Website ID: ' . $id . '] ' . $deploy['error']);
+                log_activity('ClickFuzz Web: HTML edited but deploy failed [Website ID: ' . $new_id . '] ' . $deploy['error']);
                 set_alert('warning', 'HTML saved to database but preview deploy failed: ' . $deploy['error']);
             }
-            redirect(admin_url('pitchsnap/detail/' . $id) . '#tab-pages');
+            redirect(admin_url('pitchsnap/detail/' . $new_id) . '#tab-pages');
         }
 
         $this->load->model('leads_model');
@@ -1261,7 +1290,15 @@ class Pitchsnap extends AdminController
         $html = $result['result'];
         if (preg_match('/^```(?:html)?\s*([\s\S]+?)\s*```$/i', trim($html), $m)) { $html = $m[1]; }
 
-        // Strip all external scripts, re-inject canonical ClickFuzz Web widget with site_token
+        // Create N+1 version; N remains primary while we work
+        $new_id = $this->pitchsnap_model->create_version_from($id);
+        if (!$new_id) {
+            $this->pitchsnap_model->unlock_modification($id);
+            return $this->_json(['success' => false, 'message' => 'Could not create new version row.']);
+        }
+        $new_website = $this->pitchsnap_model->get($new_id);
+
+        // Strip all external scripts, re-inject canonical ClickFuzz Web widget with N+1 token
         $_ps_color = '';
         if (preg_match('/<script[^>]+pitchsnap\/runtime\.js[^>]*\bdata-primary-color=["\']([ -~]{1,20})["\'"][^>]*>/i', $html, $_m)) {
             $_c = trim($_m[1]);
@@ -1270,7 +1307,7 @@ class Pitchsnap extends AdminController
         $html = preg_replace('/<script[^>]+src=["\'][^"\']*["\'][^>]*>\s*<\/script>/i', '', $html);
         if (!function_exists('clickfuzz_web_runtime_script_tag')) { require_once FCPATH . 'modules/pitchsnap/pitchsnap.php'; }
         $site   = $this->pitchsnap_model->get_site_by_website_id($id);
-        $widget = clickfuzz_web_runtime_script_tag($website->preview_token, $site ? $site->site_token : '', $_ps_color);
+        $widget = clickfuzz_web_runtime_script_tag($new_website->preview_token, $site ? $site->site_token : '', $_ps_color);
         if (stripos($html, '</body>') !== false) { $html = str_ireplace('</body>', $widget . "\n</body>", $html); }
         else { $html .= "\n" . $widget; }
 
@@ -1284,21 +1321,21 @@ class Pitchsnap extends AdminController
             return $this->_json(['success' => false, 'message' => 'AI returned an incomplete or invalid HTML document.']);
         }
 
-        $this->pitchsnap_model->save_html($id, $html);
-        if (in_array($website->status, ['approved', 'sent', 'viewed'])) {
-            $this->pitchsnap_model->update($id, ['status' => 'review_required']);
-        }
+        $this->pitchsnap_model->save_html($new_id, $html, 'anthropic_modify');
+        $this->pitchsnap_model->update($new_id, ['status' => 'review_required']);
+        $this->pitchsnap_model->set_primary_version($new_id, $website->lead_id);
+
         if (!function_exists('clickfuzz_web_deploy_preview')) { require_once FCPATH . 'modules/pitchsnap/pitchsnap.php'; }
-        $deploy = clickfuzz_web_deploy_preview($website->preview_token, $html);
-        if ($deploy['success'] && ($website->preview_url ?? '') !== $deploy['url']) { $this->pitchsnap_model->set_preview_url($id, $deploy['url']); }
+        $deploy = clickfuzz_web_deploy_preview($new_website->preview_token, $html);
+        if ($deploy['success']) { $this->pitchsnap_model->set_preview_url($new_id, $deploy['url']); }
         $this->pitchsnap_model->unlock_modification($id);
 
         if (!$deploy['success']) {
-            log_activity('ClickFuzz Web: Modification saved but deploy failed [Website ID: ' . $id . '] ' . $deploy['error']);
+            log_activity('ClickFuzz Web: Modification saved but deploy failed [Website ID: ' . $new_id . '] ' . $deploy['error']);
             return $this->_json(['success' => true, 'message' => 'Changes saved but preview could not be redeployed: ' . $deploy['error']]);
         }
 
-        log_activity('ClickFuzz Web: HTML modification applied [Website ID: ' . $id . ']');
+        log_activity('ClickFuzz Web: HTML modification applied — new version [Website ID: ' . $new_id . ', from: ' . $id . ']');
         return $this->_json(['success' => true, 'message' => 'Changes applied and preview updated.']);
     }
 

@@ -123,6 +123,64 @@ class Pitchsnap_model extends App_Model
         return false;
     }
 
+    /**
+     * Clone a redesign row into a new N+1 version. Copies lead/intake/provider
+     * fields from the source; generation result, task IDs, and preview are blank.
+     * The new row starts as non-primary with status 'new'.
+     */
+    public function create_version_from($source_id)
+    {
+        $source = $this->db->where('id', (int) $source_id)->get($this->table)->row();
+        if (!$source) { return false; }
+
+        $data = [
+            'lead_id'              => $source->lead_id,
+            'original_url'         => $source->original_url      ?? null,
+            'vertical'             => $source->vertical           ?? 'Local Business',
+            'provider'             => $source->provider           ?? null,
+            'parent_redesign_id'   => (int) $source_id,
+            'intake_role'          => $source->intake_role        ?? null,
+            'intake_company_size'  => $source->intake_company_size ?? null,
+            'intake_improvement'   => $source->intake_improvement  ?? null,
+            'is_primary'           => 0,
+            'status'               => 'new',
+            'preview_token'        => $this->generate_token(),
+            'dateadded'            => date('Y-m-d H:i:s'),
+        ];
+
+        $this->db->set('dateupdated', 'NOW()', false);
+        $this->db->insert($this->table, $data);
+        $new_id = $this->db->insert_id();
+
+        if ($new_id) {
+            // Clone the parent site record so all publishing functions work on the new version row
+            $parent_site = $this->get_site_by_website_id((int) $source_id);
+            if (!$parent_site && $source->lead_id) {
+                $parent_site = $this->get_site_by_lead_id($source->lead_id);
+            }
+            if ($parent_site) {
+                $this->create_site([
+                    'client_id'        => $parent_site->client_id       ?? null,
+                    'source_website_id'=> $new_id,
+                    'source_lead_id'   => $source->lead_id              ?? null,
+                    'site_token'       => $this->generate_token(),
+                    'status'           => 'preview',
+                    'invoice_id'       => $parent_site->invoice_id      ?? null,
+                    'subscription_id'  => $parent_site->subscription_id ?? null,
+                    'publish_type'     => $parent_site->publish_type    ?? 'html',
+                    'wp_site_url'      => $parent_site->wp_site_url     ?? null,
+                    'wp_username'      => $parent_site->wp_username     ?? null,
+                    'wp_app_password'  => $parent_site->wp_app_password ?? null,
+                    'wp_page_id'       => $parent_site->wp_page_id      ?? null,
+                ]);
+            }
+            log_activity('ClickFuzz Web: Version created from Website ID ' . (int) $source_id . ' → new Website ID ' . $new_id);
+            return $new_id;
+        }
+
+        return false;
+    }
+
     // -----------------------------------------------------------------------
     // Generation lifecycle — Phase 1: Start new generation
     // -----------------------------------------------------------------------
@@ -195,6 +253,24 @@ class Pitchsnap_model extends App_Model
             ]);
     }
 
+    /**
+     * Reset a completed Manus site back to 'generating' so the cron re-polls
+     * the task after a modification message has been sent. Clears the old
+     * provider_website_id so Phase 2 re-publishes and Phase 3 re-fetches.
+     */
+    public function reset_for_modify($id)
+    {
+        $this->db
+            ->set('dateupdated', 'NOW()', false)
+            ->where('id', (int) $id)
+            ->update($this->table, [
+                'status'              => 'generating',
+                'generation_error'    => null,
+                'generated_at'        => null,
+                'provider_website_id' => null,
+            ]);
+    }
+
     // -----------------------------------------------------------------------
     // Generation lifecycle — Phase 3: Poll publish status
     // -----------------------------------------------------------------------
@@ -232,7 +308,7 @@ class Pitchsnap_model extends App_Model
     // Generation lifecycle — Anthropic (synchronous)
     // -----------------------------------------------------------------------
 
-    public function mark_generation_success($id, array $result, $provider_name = 'anthropic', $preview_url = null)
+    public function mark_generation_success($id, array $result, $provider_name = 'anthropic', $preview_url = null, $generation_source = null)
     {
         $fields = [
             'status'            => 'review_required',
@@ -244,6 +320,9 @@ class Pitchsnap_model extends App_Model
 
         if ($preview_url !== null) {
             $fields['preview_url'] = $preview_url;
+        }
+        if ($generation_source !== null) {
+            $fields['generation_source'] = $generation_source;
         }
 
         $this->db
@@ -410,12 +489,16 @@ class Pitchsnap_model extends App_Model
             ->update($this->table, ['preview_url' => $url]);
     }
 
-    public function save_html($id, $html)
+    public function save_html($id, $html, $generation_source = null)
     {
+        $fields = ['generation_result' => $html];
+        if ($generation_source !== null) {
+            $fields['generation_source'] = $generation_source;
+        }
         $this->db
             ->set('dateupdated', 'NOW()', false)
             ->where('id', (int) $id)
-            ->update($this->table, ['generation_result' => $html]);
+            ->update($this->table, $fields);
     }
 
     public function lock_for_modification($id)
@@ -479,6 +562,16 @@ class Pitchsnap_model extends App_Model
             ->where('dateupdated < DATE_SUB(NOW(), INTERVAL 10 MINUTE)', null, false)
             ->set('dateupdated', 'NOW()', false)
             ->update($this->table, ['status' => 'review_required']);
+
+        // Rescue any records stuck in 'finalizing' from the retired canonicalization flow.
+        $this->db
+            ->where('status', 'finalizing')
+            ->where('dateupdated < DATE_SUB(NOW(), INTERVAL 30 MINUTE)', null, false)
+            ->set('dateupdated', 'NOW()', false)
+            ->update($this->table, [
+                'status'           => 'sent',
+                'generation_error' => 'Finalization path retired; retry Approve Design.',
+            ]);
     }
 
     // -----------------------------------------------------------------------
@@ -535,11 +628,22 @@ class Pitchsnap_model extends App_Model
 
     public function get_site_by_website_id($website_id)
     {
-        return $this->db
+        $site = $this->db
             ->where('source_website_id', (int) $website_id)
             ->limit(1)
             ->get($this->site_table)
             ->row();
+
+        if (!$site) {
+            // Fallback for N+1 version rows whose site record points to the parent.
+            // Covers existing versions created before site-record cloning was introduced.
+            $entry = $this->db->where('id', (int) $website_id)->get($this->table)->row();
+            if ($entry && $entry->lead_id) {
+                $site = $this->get_site_by_lead_id($entry->lead_id);
+            }
+        }
+
+        return $site;
     }
 
     public function get_site_by_lead_id($lead_id)

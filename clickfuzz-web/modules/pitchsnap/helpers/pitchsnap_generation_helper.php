@@ -870,6 +870,42 @@ Replace #XXXXXX with a single hex color (#RRGGBB or #RGB) that visually fits the
 ' . $tag;
 }
 
+function clickfuzz_web_html_output_requirements()
+{
+    return <<<'REQ'
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+HTML OUTPUT REQUIREMENTS — MANDATORY
+These requirements apply to every ClickFuzz-generated website regardless of provider.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+DOCUMENT:
+The output must be a complete, single-file HTML document starting with <!DOCTYPE html>.
+Include valid <html>, <head>, and <body> elements.
+
+SEMANTIC LAYOUT — use these exact elements with no exceptions:
+— <header> element (not a div) as a direct child of <body>, containing the site logo/name and primary navigation.
+— Inside <header>, navigation links MUST be wrapped in a <nav> element (not a ul or div). Example: <header><nav>…</nav></header>.
+— <main> element containing the primary page content, sections, and hero areas.
+— <footer> element (not a div) as a direct child of <body> (or its outermost wrapper), containing contact info, links, and copyright.
+— Do NOT wrap the entire page in an arbitrary container div (e.g. .site-shell, .page-wrapper). <header>, <main>, and <footer> must be the top-level structural children of <body>.
+
+CSS — embed all styles:
+— Place all CSS inside a <style> tag in <head>.
+— Do not link external CSS frameworks (Bootstrap CDN, Tailwind CDN, etc.).
+— Google Fonts may be loaded via <link rel="preconnect"> + <link rel="stylesheet"> in <head>.
+
+RESPONSIVE DESIGN:
+— Mobile-first: single-column layout on small screens, multi-column on desktop (≥768px).
+— Use one CSS media query at 768px for desktop layout changes.
+— Navigation must collapse gracefully on mobile (hamburger or stacked menu).
+— All tap targets (buttons, links) must be large enough for touch use.
+
+LINKS:
+— Wrap every phone number in an <a href="tel:PHONENUMBER"> link (include country code).
+— Wrap every email address in an <a href="mailto:ADDRESS"> link.
+REQ;
+}
+
 function clickfuzz_web_core_generation_rules()
 {
     return <<<'RULES'
@@ -957,18 +993,22 @@ RULES;
 function clickfuzz_web_assemble_site_prompt($template, array $data)
 {
     $has_core      = strpos($template, 'CORE_GENERATION_RULES_PLACEHOLDER') !== false;
+    $has_html_reqs = strpos($template, 'HTML_OUTPUT_RULES_PLACEHOLDER') !== false;
     $preview_token = $data['preview_token'] ?? '';
     $template = str_replace(
-        ['COPYRIGHT_YEAR_PLACEHOLDER', 'WIDGET_INSTRUCTION_PLACEHOLDER', 'FORMS_INSTRUCTION_PLACEHOLDER', 'CORE_GENERATION_RULES_PLACEHOLDER'],
-        [clickfuzz_web_copyright_year_instruction(), clickfuzz_web_widget_instruction($preview_token), clickfuzz_web_forms_instruction(), clickfuzz_web_core_generation_rules()],
+        ['HTML_OUTPUT_RULES_PLACEHOLDER', 'COPYRIGHT_YEAR_PLACEHOLDER', 'WIDGET_INSTRUCTION_PLACEHOLDER', 'FORMS_INSTRUCTION_PLACEHOLDER', 'CORE_GENERATION_RULES_PLACEHOLDER'],
+        [clickfuzz_web_html_output_requirements(), clickfuzz_web_copyright_year_instruction(), clickfuzz_web_widget_instruction($preview_token), clickfuzz_web_forms_instruction(), clickfuzz_web_core_generation_rules()],
         $template
     );
     $rendered = clickfuzz_web_render_prompt($template, $data);
     if (!$has_core) {
         $rendered .= "\n\n" . clickfuzz_web_core_generation_rules();
     }
+    if (!$has_html_reqs) {
+        $rendered .= "\n\n" . clickfuzz_web_html_output_requirements();
+    }
     $unresolved = [];
-    foreach (['COPYRIGHT_YEAR_PLACEHOLDER', 'WIDGET_INSTRUCTION_PLACEHOLDER', 'FORMS_INSTRUCTION_PLACEHOLDER', 'CORE_GENERATION_RULES_PLACEHOLDER'] as $_token) {
+    foreach (['HTML_OUTPUT_RULES_PLACEHOLDER', 'COPYRIGHT_YEAR_PLACEHOLDER', 'WIDGET_INSTRUCTION_PLACEHOLDER', 'FORMS_INSTRUCTION_PLACEHOLDER', 'CORE_GENERATION_RULES_PLACEHOLDER'] as $_token) {
         if (strpos($rendered, $_token) !== false) {
             $unresolved[] = $_token;
         }
@@ -1092,15 +1132,7 @@ Real Imagery:
 — Never use random placeholder services
 — If source content shows "COMPANY LOGO: unavailable", do not fabricate a logo URL
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-TECHNICAL REQUIREMENTS
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-— Complete single-file HTML with all CSS in a <style> tag in <head>
-— Google Fonts loaded via <link rel="preconnect"> + <link rel="stylesheet">
-— No external CSS frameworks (no Bootstrap, Tailwind, etc.)
-— Valid semantic HTML5 (header, nav, main, section, footer)
-— All phone numbers wrapped in <a href="tel:..."> links
-— All email addresses wrapped in <a href="mailto:..."> links
+HTML_OUTPUT_RULES_PLACEHOLDER
 
 COPYRIGHT_YEAR_PLACEHOLDER
 
@@ -1120,6 +1152,24 @@ PROMPT;
         [clickfuzz_web_copyright_year_instruction(), clickfuzz_web_widget_instruction('{{preview_token}}'), clickfuzz_web_forms_instruction()],
         $prompt
     );
+}
+
+function clickfuzz_web_manus_static_output_requirement()
+{
+    return <<<'REQ'
+TECHNICAL OUTPUT REQUIREMENT — MANUS PLATFORM
+
+The website must be built as fully pre-rendered static HTML. Do not use a JavaScript framework that defers content to the browser:
+— Do not use React, Vue, Next.js, Vite, or another framework/build runtime.
+— All visible page content must exist directly in the HTML — no client-side rendering.
+— Do not use an iframe as the main page container.
+— Lightweight JavaScript is allowed only for interactions (mobile nav, accordions, sliders, animations).
+— Images and fonts may use absolute HTTPS URLs.
+— The finished site must work when hosted independently outside Manus.
+— Do not include Manus editor scripts, analytics, or runtime dependencies in the website.
+
+This requirement affects implementation only. It must NOT reduce design freedom, visual quality, or creative direction.
+REQ;
 }
 
 function clickfuzz_web_manus_default_prompt()
@@ -1147,24 +1197,224 @@ IMPROVEMENT GOALS:
 
 DESIGN REQUIREMENTS:
 - Clean, modern layout optimized for {{vertical}} businesses
-- Mobile-responsive design
-- Clear, prominent calls-to-action (phone number, contact form, quote request)
+- Prominent calls-to-action — include the phone number in the header and in at least one CTA section
 - Use the real business branding and color scheme
 - Fast-loading, professional result
 
+HTML_OUTPUT_RULES_PLACEHOLDER
+
 COPYRIGHT_YEAR_PLACEHOLDER
 
-PITCHSNAP WIDGET — NON-NEGOTIABLE REQUIREMENT:
-WIDGET_INSTRUCTION_PLACEHOLDER
-
 FORMS_INSTRUCTION_PLACEHOLDER
+
+DO NOT INCLUDE any chat widget, floating contact button, or pop-up widget in the generated site.
+Do NOT add any ClickFuzz, Drift, Intercom, or similar chat/contact widget. A ClickFuzz chat widget is injected automatically after generation.
 
 FINAL STEP:
 When the redesign is complete, publish it as a live public website.
 PROMPT;
-    return str_replace(
-        ['COPYRIGHT_YEAR_PLACEHOLDER', 'WIDGET_INSTRUCTION_PLACEHOLDER', 'FORMS_INSTRUCTION_PLACEHOLDER'],
-        [clickfuzz_web_copyright_year_instruction(), clickfuzz_web_widget_instruction('{{preview_token}}'), clickfuzz_web_forms_instruction()],
-        $prompt
+    return $prompt . "\n\n" . clickfuzz_web_manus_static_output_requirement();
+}
+
+/**
+ * Fetch the homepage HTML from a published Manus site URL.
+ * HTTPS only; 2 MB max; no retry (caller handles on-fail logic).
+ *
+ * @param  string $url  Validated HTTPS manus.space URL
+ * @return array  ['success' => bool, 'html' => string|null, 'error' => string|null]
+ */
+function clickfuzz_web_fetch_manus_html($url)
+{
+    if (strncmp($url, 'https://', 8) !== 0) {
+        return ['success' => false, 'html' => null, 'error' => 'Manus URL is not HTTPS.'];
+    }
+
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_MAXREDIRS      => 5,
+        CURLOPT_TIMEOUT        => 20,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_USERAGENT      => 'Mozilla/5.0 (compatible; ClickFuzz/1.0)',
+        CURLOPT_HTTPHEADER     => ['Accept: text/html,application/xhtml+xml'],
+    ]);
+    $raw  = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err  = curl_error($ch);
+    curl_close($ch);
+
+    if ($err) {
+        return ['success' => false, 'html' => null, 'error' => 'cURL: ' . $err];
+    }
+    if ($code < 200 || $code >= 300) {
+        return ['success' => false, 'html' => null, 'error' => 'HTTP ' . $code . ' from Manus URL.'];
+    }
+    if (empty($raw)) {
+        return ['success' => false, 'html' => null, 'error' => 'Empty response from Manus URL.'];
+    }
+
+    // Cap at 2 MB — the fetched Manus HTML shell is ~370 KB; this leaves plenty of headroom
+    $max_bytes = 2 * 1024 * 1024;
+    if (strlen($raw) > $max_bytes) {
+        $raw = substr($raw, 0, $max_bytes);
+    }
+
+    return ['success' => true, 'html' => (string) $raw, 'error' => null];
+}
+
+/**
+ * Strip Manus platform artifacts from fetched static HTML.
+ *
+ * Removes Manus editor scripts, analytics, ClickFuzz runtime (re-injected by
+ * clickfuzz_web_finalize_generated_html), PWA manifest, and platform meta tags
+ * (canonical, og:url) that would expose manus.space to search engines.
+ * Rewrites any root-relative asset paths to absolute Manus origin URLs as a
+ * defensive measure in case Manus includes any relative paths.
+ *
+ * @param  string $html      Raw HTML from cURL fetch
+ * @param  string $base_url  Published manus.space URL (e.g. https://xxx.manus.space/)
+ * @return string
+ */
+function clickfuzz_web_normalize_manus_html($html, $base_url)
+{
+    $parsed = parse_url($base_url);
+    $origin = ($parsed['scheme'] ?? 'https') . '://' . ($parsed['host'] ?? '');
+
+    // Rewrite root-relative href/src to absolute Manus origin so assets load from
+    // clickfuzz.com-hosted previews. Matches href="/..." and src="/..." but not "//".
+    $html = preg_replace_callback(
+        '/(\s(?:href|src)=["\'])(\/(?!\/)[^"\']*)["\']/',
+        function ($m) use ($origin) {
+            return $m[1] . $origin . $m[2] . '"';
+        },
+        $html
     );
+
+    // Remove Manus platform scripts (space editor — manuscdn.com CDN)
+    $html = preg_replace(
+        '/<script[^>]+src=["\'][^"\']*manuscdn\.com[^"\']*["\'][^>]*>\s*<\/script>/i',
+        '',
+        $html
+    );
+
+    // Remove third-party analytics (Plausible)
+    $html = preg_replace(
+        '/<script[^>]+src=["\'][^"\']*plausible\.io[^"\']*["\'][^>]*>\s*<\/script>/i',
+        '',
+        $html
+    );
+
+    // Remove any existing ClickFuzz runtime script tag — re-injected canonically by finalize
+    $html = preg_replace(
+        '/<script[^>]+src=["\'][^"\']*pitchsnap\/runtime\.js[^"\']*["\'][^>]*>\s*<\/script>/i',
+        '',
+        $html
+    );
+
+    // Remove Manus PWA manifest link (/__manus/ paths)
+    $html = preg_replace('/<link[^>]+href=["\'][^"\']*\/__manus\/[^"\']*["\'][^>]*>/i', '', $html);
+
+    // Remove canonical link exposing manus.space
+    $html = preg_replace('/<link[^>]+rel=["\']canonical["\'][^>]*>/i', '', $html);
+
+    // Remove og:url meta exposing manus.space URL
+    $html = preg_replace('/<meta[^>]+property=["\']og:url["\'][^>]*>/i', '', $html);
+
+    // Remove the inline Manus platform runtime script (id="manus-runtime") — this is the
+    // embedded space-editor bundle that calls back to api.manus.im and is not needed for
+    // static visual preview. The 's' flag allows '.' to span multiple lines.
+    $html = preg_replace(
+        '/<script\b[^>]*\bid=["\']manus-runtime["\'][^>]*>.*?<\/script>/si',
+        '',
+        $html
+    );
+
+    return $html;
+}
+
+// -------------------------------------------------------------------------
+
+/**
+ * Reject obvious SPA shells that lack real visible content in the HTML.
+ * Returns an error string on failure, empty string on pass.
+ *
+ * @param  string $html  Fetched Manus HTML
+ * @return string  Error description, or '' if valid static HTML
+ */
+function clickfuzz_web_validate_manus_static($html)
+{
+    if (strlen($html) < 2000) {
+        return 'Manus HTML is too short to be a complete website (' . strlen($html) . ' bytes).';
+    }
+
+    if (stripos($html, '<html') === false || stripos($html, '<body') === false) {
+        return 'Manus HTML is missing required <html>/<body> structure.';
+    }
+
+    // Reject obvious React/Vite SPA shells: a lone <div id="root"> with a module script
+    // but no substantial visible text content in the HTML itself.
+    $has_root_div  = (bool) preg_match('/<div\s[^>]*\bid=["\']root["\'][^>]*>\s*<\/div>/i', $html);
+    $has_module_js = (bool) preg_match('/<script[^>]+\btype=["\']module["\'][^>]*\bsrc=[^>]+>/i', $html);
+    if ($has_root_div && $has_module_js) {
+        // Strip all tags and check whether substantial text content remains
+        $text = trim(strip_tags($html));
+        if (strlen($text) < 200) {
+            return 'Manus produced a React/Vite SPA shell — visible content depends on JS rendering. Static HTML is required.';
+        }
+    }
+
+    // Reject iframe-as-site pattern
+    if (preg_match('/<iframe[^>]+\bid=["\']cf-manus-site["\'][^>]*>/i', $html)) {
+        return 'Manus HTML contains an iframe wrapper instead of standalone static content.';
+    }
+
+    // Require meaningful visible text content directly in the HTML
+    $text_content = trim(strip_tags($html));
+    if (strlen($text_content) < 300) {
+        return 'Manus HTML has insufficient visible text content (' . strlen($text_content) . ' chars). Static output required.';
+    }
+
+    return '';
+}
+
+// -------------------------------------------------------------------------
+
+/**
+ * Shared ClickFuzz finalization applied after provider-specific normalization.
+ *
+ * Injects the canonical ClickFuzz runtime widget, validates, and deploys to the
+ * /previews/{token}/ directory. Used by both Anthropic and Manus completion paths.
+ *
+ * @param  string $html           Normalized HTML ready for ClickFuzz hosting
+ * @param  object $website        Redesign record (needs id, lead_id, preview_token)
+ * @param  string $primary_color  Optional hex color extracted from an existing widget tag
+ * @return array  ['success' => bool, 'html' => string|null, 'url' => string|null, 'error' => string|null]
+ */
+function clickfuzz_web_finalize_generated_html($html, $website, $primary_color = '')
+{
+    $ps_site = clickfuzz_web_ensure_site($website->id, $website->lead_id ?? null);
+    $widget  = clickfuzz_web_runtime_script_tag(
+        $website->preview_token,
+        $ps_site ? $ps_site->site_token : '',
+        $primary_color
+    );
+
+    if (stripos($html, '</body>') !== false) {
+        $html = str_ireplace('</body>', $widget . "\n</body>", $html);
+    } else {
+        $html .= "\n" . $widget;
+    }
+
+    $validation_error = clickfuzz_web_validate_html($html);
+    if ($validation_error) {
+        return ['success' => false, 'html' => null, 'url' => null, 'error' => $validation_error];
+    }
+
+    $deploy = clickfuzz_web_deploy_preview($website->preview_token, $html);
+    if (!$deploy['success']) {
+        return ['success' => false, 'html' => null, 'url' => null, 'error' => $deploy['error']];
+    }
+
+    return ['success' => true, 'html' => $html, 'url' => $deploy['url'], 'error' => null];
 }

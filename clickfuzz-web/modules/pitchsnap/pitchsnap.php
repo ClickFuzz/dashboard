@@ -177,7 +177,7 @@ function clickfuzz_web_add_menu_items()
 function clickfuzz_web_db_upgrade()
 {
     // Version gate: skip all schema/settings checks once already up to date.
-    if ((int) get_option('pitchsnap_db_version') >= 43) {
+    if ((int) get_option('pitchsnap_db_version') >= 44) {
         return;
     }
 
@@ -209,6 +209,7 @@ function clickfuzz_web_db_upgrade()
         'model_used'          => "ALTER TABLE `{$t}` ADD COLUMN `model_used` VARCHAR(100) DEFAULT NULL AFTER `provider`",
         'provider_website_id' => "ALTER TABLE `{$t}` ADD COLUMN `provider_website_id` VARCHAR(255) DEFAULT NULL AFTER `provider_project_id`",
         'generation_result'   => "ALTER TABLE `{$t}` ADD COLUMN `generation_result` LONGTEXT DEFAULT NULL AFTER `generation_error`",
+        'generation_source'   => "ALTER TABLE `{$t}` ADD COLUMN `generation_source` VARCHAR(255) DEFAULT NULL AFTER `generation_result`",
     ];
 
     foreach ($cols as $col => $sql) {
@@ -1677,9 +1678,9 @@ function clickfuzz_web_db_upgrade()
 
     // Mark schema as current so this function is a no-op on future requests
     if (!get_option('pitchsnap_db_version')) {
-        add_option('pitchsnap_db_version', '43');
+        add_option('pitchsnap_db_version', '44');
     } else {
-        update_option('pitchsnap_db_version', '43');
+        update_option('pitchsnap_db_version', '44');
     }
 }
 

@@ -1199,6 +1199,14 @@ CSS;
         return _cfw_wp_err('Could not write page.php.');
     }
 
+    // ── front-page.php ───────────────────────────────────────────────────────
+    // WordPress uses front-page.php in preference to page.php for the static front page.
+    // Baking main_html in here is the only way to render homepage body content without
+    // requiring the WP plugin to set post meta after import.
+    if (!_cfw_wp_write_file($theme_dir . '/front-page.php', _cfw_wp_tpl_front_page($parts['main_html'] ?? ''))) {
+        return _cfw_wp_err('Could not write front-page.php.');
+    }
+
     // ── 404.php ──────────────────────────────────────────────────────────────
     if (!_cfw_wp_write_file($theme_dir . '/404.php', _cfw_wp_tpl_404())) {
         return _cfw_wp_err('Could not write 404.php.');
@@ -1442,6 +1450,25 @@ function _cfw_wp_tpl_404()
 PHP;
 }
 
+/**
+ * Build front-page.php with the homepage main content baked in.
+ *
+ * WordPress uses front-page.php over page.php for the static front page, so this
+ * is the only reliable way to render the homepage body content from the generated HTML.
+ * The shared header/footer come from get_header() / get_footer() as usual.
+ */
+function _cfw_wp_tpl_front_page($main_html)
+{
+    $safe = str_replace(['<?php', '<?=', '<?', '?>'], '', (string) $main_html);
+    return '<?php' . "\n"
+         . 'defined(\'ABSPATH\') or exit;' . "\n"
+         . 'get_header();' . "\n"
+         . '?>' . "\n"
+         . $safe . "\n"
+         . '<?php' . "\n"
+         . 'get_footer();' . "\n";
+}
+
 // ---------------------------------------------------------------------------
 // WXR generation
 // ---------------------------------------------------------------------------
@@ -1648,7 +1675,7 @@ function _cfw_wp_validate($theme_dir, $theme_slug)
     $warnings = [];
 
     // Required files
-    $required = ['style.css', 'index.php', 'functions.php', 'header.php', 'footer.php', 'page.php'];
+    $required = ['style.css', 'index.php', 'functions.php', 'header.php', 'footer.php', 'page.php', 'front-page.php'];
     foreach ($required as $f) {
         if (!file_exists($theme_dir . '/' . $f)) {
             return ['success' => false, 'error' => 'Required file missing: ' . $f, 'warnings' => $warnings];

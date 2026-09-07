@@ -346,8 +346,11 @@ function clickfuzz_web_extract_site_chrome($homepage_html)
     } elseif (preg_match('/<\/nav>/i', $body, $nm, PREG_OFFSET_CAPTURE)) {
         // Strategy 2: end of first </nav> tag
         $result['header'] = substr($body, 0, $nm[0][1] + 6); // strlen('</nav>') = 6
+    } elseif (preg_match('/<\/header>/i', $body, $hm, PREG_OFFSET_CAPTURE)) {
+        // Strategy 3: end of </header> — fallback when no <nav> is present
+        $result['header'] = substr($body, 0, $hm[0][1] + strlen('</header>'));
     }
-    // else: no nav found — $result['header'] remains ''
+    // else: no recognisable header found — $result['header'] remains ''
 
     // --- Footer block: from last site-footer signal to end of body ---
     // Strategy 1: CF footer nav marker
