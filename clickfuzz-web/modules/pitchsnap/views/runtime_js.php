@@ -7,6 +7,7 @@
     var CHAT_URL      = '<?php echo addslashes($chat_url); ?>';
     var PURCHASE_URL  = '<?php echo addslashes($purchase_url); ?>';
     var VIDEO_URL     = '<?php echo addslashes($video_embed_url); ?>';
+    var PRICE_DISPLAY = '<?php echo addslashes($price_display); ?>';
     var OPEN_DELAY    = 20000; // ms before auto-open
 
     // ── Locate this script tag ──────────────────────────────────────────────
@@ -381,7 +382,7 @@
         var priceLeft = el('div');
         var priceAmount = el('div');
         priceAmount.setAttribute('style', css({ fontSize: '32px', fontWeight: '800', color: brandSolid(), lineHeight: '1' }));
-        priceAmount.textContent = '$295';
+        priceAmount.textContent = PRICE_DISPLAY;
         var pricePer = el('div');
         pricePer.setAttribute('style', css({ fontSize: '13px', color: '#888', marginTop: '4px' }));
         pricePer.textContent = 'per month · 12-month agreement';
@@ -564,4 +565,226 @@
         if (panel.style.opacity === '1') { closePanel(); } else { openPanel(); }
     }
 
+}());
+
+// ── ClickFuzz Forms runtime ────────────────────────────────────────────────
+(function () {
+    'use strict';
+
+    // Registered synchronously so it runs before the GHL External Tracking script
+    // (injected below after form load). Aggregates fields marked data-cf-dest="multiple"
+    // into the hidden quote_content textarea so GHL reads the assembled value.
+    document.addEventListener('submit', function (e) {
+        if (!e.target || !e.target.classList.contains('cf-form')) { return; }
+        var form  = e.target;
+        var lines = [];
+        var mFields = form.querySelectorAll('[data-cf-dest="multiple"]');
+        for (var i = 0; i < mFields.length; i++) {
+            var fEl   = mFields[i];
+            var lbl   = fEl.getAttribute('data-cf-label') || '';
+            var val   = '';
+            if (fEl.tagName === 'DIV') {
+                var opts = fEl.querySelectorAll('.cf-ms-opt:checked');
+                var vs = [];
+                for (var j = 0; j < opts.length; j++) { vs.push(opts[j].value); }
+                val = vs.join(', ');
+            } else if (fEl.type === 'checkbox') {
+                val = fEl.checked ? (fEl.value || 'yes') : '';
+            } else {
+                val = (fEl.value || '').trim();
+            }
+            if (val !== '') { lines.push(lbl ? lbl + ': ' + val : val); }
+        }
+        var qcEl = form.querySelector('[name="quote_content"]');
+        if (qcEl) { qcEl.value = lines.join('\n'); }
+    }, true);
+
+    var BASE_URL = '<?php echo addslashes(rtrim(base_url("pitchsnap"), "/")); ?>/';
+
+    var FORM_CSS = [
+        '.cf-form { font-family: inherit; }',
+        '.cf-field { margin-bottom: 14px; }',
+        '.cf-field label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 4px; }',
+        '.cf-field input:not([type="checkbox"]), .cf-field select, .cf-field textarea { width: 100%; box-sizing: border-box;',
+        '  padding: 9px 12px; border: 1px solid #ccc; border-radius: 4px; font-size: 15px; font-family: inherit; }',
+        '.cf-field select { appearance: auto; }',
+        '.cf-field textarea { resize: vertical; }',
+        '.cf-required { color: #e74c3c; margin-left: 2px; }',
+        '.cf-submit { display: inline-block; padding: 11px 28px; background: #2563eb; color: #fff;',
+        '  border: none; border-radius: 4px; font-size: 15px; font-weight: 600; cursor: pointer; }',
+        '.cf-submit:hover { background: #1d4ed8; }',
+        '.cf-submit:disabled { opacity: 0.6; cursor: default; }',
+        '.cf-msg { margin-top: 10px; font-size: 14px; padding: 9px 12px; border-radius: 4px; }',
+        '.cf-msg.cf-success { background: #d1fae5; color: #065f46; }',
+        '.cf-msg.cf-error   { background: #fee2e2; color: #991b1b; }',
+        '.cf-popup-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 99998;',
+        '  display: flex; align-items: center; justify-content: center; }',
+        '.cf-popup-box { background: #fff; border-radius: 8px; padding: 28px; max-width: 480px;',
+        '  width: 90%; position: relative; max-height: 90vh; overflow-y: auto; }',
+        '.cf-popup-close { position: absolute; top: 10px; right: 14px; background: none; border: none;',
+        '  font-size: 22px; cursor: pointer; color: #666; line-height: 1; }',
+    ].join('\n');
+
+    function injectStyles() {
+        if (document.getElementById('cf-forms-css')) { return; }
+        var s = document.createElement('style');
+        s.id = 'cf-forms-css';
+        s.textContent = FORM_CSS;
+        document.head.appendChild(s);
+    }
+
+    function getSiteToken() {
+        var sc = document.querySelector('script[data-redesign-token]');
+        return sc ? (sc.getAttribute('data-redesign-token') || '') : '';
+    }
+
+    var _ghlInjected = false;
+
+    function _injectGhlTracking(trackingId) {
+        if (_ghlInjected || !trackingId) { return; }
+        _ghlInjected = true;
+        var s = document.createElement('script');
+        s.src = 'https://go.clickfuzz.com/js/external-tracking.js';
+        s.setAttribute('data-tracking-id', trackingId);
+        document.head.appendChild(s);
+    }
+
+    function fetchForm(formId, callback) {
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', BASE_URL + 'form_render/' + formId, true);
+        xhr.onreadystatechange = function () {
+            if (xhr.readyState !== 4) { return; }
+            try {
+                var data = JSON.parse(xhr.responseText);
+                if (data.success) {
+                    if (data.ghl_tracking_id) { _injectGhlTracking(data.ghl_tracking_id); }
+                    callback(data.html);
+                }
+            } catch (e) {}
+        };
+        xhr.send();
+    }
+
+    function submitForm(formEl) {
+        var formId    = formEl.getAttribute('data-form-id');
+        var siteToken = getSiteToken();
+        var fields    = {};
+
+        // Collect regular inputs by data-cf-idx (semantic names no longer break collection)
+        var inputs = formEl.querySelectorAll('input[data-cf-idx], textarea[data-cf-idx], select[data-cf-idx]');
+        for (var i = 0; i < inputs.length; i++) {
+            var inp = inputs[i];
+            var idx = inp.getAttribute('data-cf-idx');
+            if (inp.type === 'checkbox') {
+                fields[idx] = inp.checked ? (inp.value || 'yes') : '';
+            } else {
+                fields[idx] = inp.value;
+            }
+        }
+
+        // Collect multi-select groups (div containers with data-cf-idx)
+        var multiGroups = formEl.querySelectorAll('div[data-cf-idx]');
+        for (var j = 0; j < multiGroups.length; j++) {
+            var group    = multiGroups[j];
+            var fieldIdx = group.getAttribute('data-cf-idx');
+            var checked  = group.querySelectorAll('.cf-ms-opt:checked');
+            var vals     = [];
+            for (var k = 0; k < checked.length; k++) { vals.push(checked[k].value); }
+            fields[fieldIdx] = vals.join(', ');
+        }
+
+        var submitBtn = formEl.querySelector('.cf-submit');
+        var msgEl     = formEl.querySelector('.cf-msg');
+        if (submitBtn) { submitBtn.disabled = true; }
+        if (msgEl)     { msgEl.style.display = 'none'; msgEl.className = 'cf-msg'; }
+
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', BASE_URL + 'form_submit', true);
+        xhr.setRequestHeader('Content-Type', 'application/json');
+        xhr.onreadystatechange = function () {
+            if (xhr.readyState !== 4) { return; }
+            if (submitBtn) { submitBtn.disabled = false; }
+            try {
+                var data = JSON.parse(xhr.responseText);
+                if (msgEl) {
+                    msgEl.style.display = 'block';
+                    if (data.success) {
+                        msgEl.className   = 'cf-msg cf-success';
+                        msgEl.textContent = data.message || 'Thank you!';
+                        formEl.reset();
+                    } else {
+                        msgEl.className   = 'cf-msg cf-error';
+                        msgEl.textContent = data.error || 'Something went wrong. Please try again.';
+                    }
+                }
+            } catch (e) {
+                if (msgEl) { msgEl.className = 'cf-msg cf-error'; msgEl.textContent = 'Something went wrong.'; msgEl.style.display = 'block'; }
+            }
+        };
+        xhr.send(JSON.stringify({ form_id: parseInt(formId, 10), site_token: siteToken, fields: fields }));
+    }
+
+    function openPopup(formId) {
+        var overlay = document.createElement('div');
+        overlay.className = 'cf-popup-overlay';
+
+        var box = document.createElement('div');
+        box.className = 'cf-popup-box';
+
+        var closeBtn = document.createElement('button');
+        closeBtn.className   = 'cf-popup-close';
+        closeBtn.textContent = '×';
+        closeBtn.setAttribute('aria-label', 'Close');
+        closeBtn.onclick = function () { document.body.removeChild(overlay); };
+        overlay.onclick  = function (e) { if (e.target === overlay) { document.body.removeChild(overlay); } };
+
+        box.appendChild(closeBtn);
+        var placeholder = document.createElement('p');
+        placeholder.textContent = 'Loading…';
+        placeholder.style.padding = '20px 0';
+        box.appendChild(placeholder);
+        overlay.appendChild(box);
+        document.body.appendChild(overlay);
+
+        fetchForm(formId, function (html) {
+            box.innerHTML = '';
+            box.appendChild(closeBtn);
+            box.insertAdjacentHTML('beforeend', html);
+        });
+    }
+
+    function init() {
+        injectStyles();
+
+        // Replace inline form markers
+        var markers = document.querySelectorAll('[data-cf-form]');
+        for (var i = 0; i < markers.length; i++) {
+            (function (el) {
+                fetchForm(el.getAttribute('data-cf-form'), function (html) {
+                    el.outerHTML = html;
+                });
+            }(markers[i]));
+        }
+
+        // Popup triggers
+        document.body.addEventListener('click', function (e) {
+            var btn = e.target && e.target.closest && e.target.closest('[data-cf-popup-form]');
+            if (!btn) { return; }
+            e.preventDefault();
+            openPopup(btn.getAttribute('data-cf-popup-form'));
+        });
+
+        // Form submission (delegated)
+        document.body.addEventListener('submit', function (e) {
+            if (!e.target || !e.target.classList.contains('cf-form')) { return; }
+            e.preventDefault();
+            submitForm(e.target);
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
+    }
 }());

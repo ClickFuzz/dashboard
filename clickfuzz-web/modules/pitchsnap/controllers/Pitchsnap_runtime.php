@@ -22,6 +22,7 @@ class Pitchsnap_runtime extends CI_Controller
         $purchase_url = rtrim(base_url('pitchsnap/purchase'), '/');
         $raw_video = get_option('pitchsnap_video_demo_url') ?: '';
         $video_embed_url = $raw_video ? $this->_normalize_video_url($raw_video) : '';
+        $price_display = '$' . number_format((float)(get_option('pitchsnap_price') ?: '295.00'), 0, '.', ',');
         ob_start();
         include FCPATH . 'modules/pitchsnap/views/runtime_js.php';
         $js = ob_get_clean();
@@ -30,6 +31,38 @@ class Pitchsnap_runtime extends CI_Controller
             ->set_header('Cache-Control: public, max-age=3600')
             ->set_header('X-Content-Type-Options: nosniff')
             ->set_output($js);
+    }
+
+    public function generation_brief($token)
+    {
+        if (!preg_match('/^[a-f0-9]{64}$/', (string) $token)) {
+            show_404();
+        }
+
+        $this->_load_model();
+        $redesign = $this->pitchsnap_model->get_by_token($token);
+
+        if (!$redesign || empty($redesign->generation_prompt)) {
+            show_404();
+        }
+
+        $brief = $redesign->generation_prompt;
+
+        $html = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            . '<meta name="robots" content="noindex,nofollow">'
+            . '<title>ClickFuzz Generation Brief</title>'
+            . '<style>body{font-family:monospace;margin:2rem auto;max-width:900px;padding:0 1rem}'
+            . 'pre{white-space:pre-wrap;word-wrap:break-word;line-height:1.5}</style>'
+            . '</head><body><pre>'
+            . htmlspecialchars($brief, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
+            . '</pre></body></html>';
+
+        $this->output
+            ->set_content_type('text/html; charset=utf-8')
+            ->set_header('Cache-Control: no-store, no-cache, must-revalidate')
+            ->set_header('X-Content-Type-Options: nosniff')
+            ->set_header('X-Robots-Tag: noindex, nofollow')
+            ->set_output($html);
     }
 
     public function chat()
@@ -249,6 +282,474 @@ class Pitchsnap_runtime extends CI_Controller
             ->set_output($html);
     }
 
+    public function onboarding($token = '')
+    {
+        $token = trim($token);
+        if (!$token || !preg_match('/^[a-f0-9]{64}$/', $token)) {
+            show_404();
+            return;
+        }
+        $this->_load_model();
+        $link = $this->pitchsnap_model->get_onboarding_link_by_token($token);
+        if (!$link || !in_array($link['status'], ['active', 'completed'], true)) {
+            show_404();
+            return;
+        }
+        $flow = $this->pitchsnap_model->get_flow($link['flow_id']);
+        if (!$flow) {
+            show_404();
+            return;
+        }
+        $sections = $this->pitchsnap_model->get_sections_for_flow((int) $link['flow_id']);
+        foreach ($sections as &$sec) {
+            $sec['questions'] = $this->pitchsnap_model->get_questions_for_section((int) $sec['id']);
+        }
+        unset($sec);
+
+        $_existing_data = [];
+        foreach ($this->pitchsnap_model->get_site_data((int) $link['site_id']) as $_r) {
+            $_existing_data[$_r['data_key']] = $_r['value'];
+        }
+
+        ob_start();
+        include FCPATH . 'modules/pitchsnap/views/onboarding_wizard.php';
+        $html = ob_get_clean();
+        $this->output
+            ->set_content_type('text/html')
+            ->set_header('X-Robots-Tag: noindex, nofollow')
+            ->set_output($html);
+    }
+
+    public function onboarding_embed()
+    {
+        $token = trim($this->input->get('token') ?? '');
+        if (!$token || !preg_match('/^[a-f0-9]{64}$/', $token)) {
+            show_404();
+            return;
+        }
+        $this->_load_model();
+        $link = $this->pitchsnap_model->get_onboarding_link_by_token($token);
+        if (!$link) {
+            show_404();
+            return;
+        }
+        if (!in_array($link['status'], ['active', 'completed'], true)) {
+            $this->output
+                ->set_content_type('text/html')
+                ->set_header('X-Robots-Tag: noindex, nofollow')
+                ->set_header('X-Frame-Options: SAMEORIGIN')
+                ->set_output($this->_ob_status_page('This onboarding link is no longer active.'));
+            return;
+        }
+        $flow = $this->pitchsnap_model->get_flow($link['flow_id']);
+        if (!$flow) {
+            show_404();
+            return;
+        }
+        $sections = $this->pitchsnap_model->get_sections_for_flow((int) $link['flow_id']);
+        foreach ($sections as &$sec) {
+            $sec['questions'] = $this->pitchsnap_model->get_questions_for_section((int) $sec['id']);
+        }
+        unset($sec);
+
+        $_existing_data = [];
+        foreach ($this->pitchsnap_model->get_site_data((int) $link['site_id']) as $_r) {
+            $_existing_data[$_r['data_key']] = $_r['value'];
+        }
+
+        ob_start();
+        include FCPATH . 'modules/pitchsnap/views/onboarding_wizard.php';
+        $html = ob_get_clean();
+        $this->output
+            ->set_content_type('text/html')
+            ->set_header('X-Robots-Tag: noindex, nofollow')
+            ->set_header('X-Frame-Options: SAMEORIGIN')
+            ->set_output($html);
+    }
+
+    public function onboarding_loader_js()
+    {
+        $embed_url = rtrim(base_url('pitchsnap/onboarding_embed'), '/');
+        ob_start();
+        include FCPATH . 'modules/pitchsnap/views/onboarding_loader_js.php';
+        $js = ob_get_clean();
+        $this->output
+            ->set_content_type('application/javascript')
+            ->set_header('Cache-Control: public, max-age=3600')
+            ->set_header('X-Content-Type-Options: nosniff')
+            ->set_output($js);
+    }
+
+    public function onboarding_submit()
+    {
+        if ($this->input->server('REQUEST_METHOD') !== 'POST') {
+            return $this->_json(['success' => false, 'error' => 'Method not allowed.'], 405);
+        }
+        $body = json_decode(file_get_contents('php://input'), true);
+        if (!is_array($body)) {
+            return $this->_json(['success' => false, 'error' => 'Invalid request body.'], 400);
+        }
+        $token = trim((string) ($body['token'] ?? ''));
+        if (!$token || !preg_match('/^[a-f0-9]{64}$/', $token)) {
+            return $this->_json(['success' => false, 'error' => 'Invalid token.'], 400);
+        }
+        $this->_load_model();
+        $link = $this->pitchsnap_model->get_onboarding_link_by_token($token);
+        if (!$link || !in_array($link['status'], ['active', 'completed'], true)) {
+            return $this->_json(['success' => false, 'error' => 'This onboarding link is no longer active.'], 403);
+        }
+        $site_id = (int) $link['site_id'];
+        $flow_id = (int) $link['flow_id'];
+
+        // Load all questions server-side
+        $sections = $this->pitchsnap_model->get_sections_for_flow($flow_id);
+        $all_questions = [];
+        foreach ($sections as $sec) {
+            $qs = $this->pitchsnap_model->get_questions_for_section((int) $sec['id']);
+            foreach ($qs as $q) {
+                $all_questions[(int) $q['id']] = $q;
+            }
+        }
+
+        // Map submitted answers (keys like "q_123")
+        $submitted = [];
+        $answers = is_array($body['answers'] ?? null) ? $body['answers'] : [];
+        foreach ($answers as $key => $value) {
+            if (preg_match('/^q_(\d+)$/', (string) $key, $m)) {
+                $submitted[(int) $m[1]] = $value;
+            }
+        }
+
+        // Evaluate visibility using same logic as the wizard JS
+        $visible = [];
+        foreach ($all_questions as $qid => $q) {
+            if (empty($q['condition_question_id'])) {
+                $visible[$qid] = true;
+                continue;
+            }
+            $ctrl_id  = (int) $q['condition_question_id'];
+            $op       = (string) ($q['condition_operator'] ?? '');
+            $expected = (string) ($q['condition_value'] ?? '');
+            $raw      = $submitted[$ctrl_id] ?? null;
+            $ctrl_val = is_array($raw) ? implode(',', array_map('strval', $raw)) : (string) ($raw ?? '');
+            $show = false;
+            if ($op === 'equals')     { $show = $ctrl_val === $expected; }
+            if ($op === 'not_equals') { $show = $ctrl_val !== $expected; }
+            if ($op === 'contains')   { $show = strpos($ctrl_val, $expected) !== false; }
+            $visible[$qid] = $show;
+        }
+
+        // Required-field validation (visible questions only)
+        foreach ($all_questions as $qid => $q) {
+            if (!($visible[$qid] ?? false)) { continue; }
+            if (!$q['required']) { continue; }
+            if ($q['field_type'] === 'file') {
+                // File questions are saved via onboarding_file_upload; check site_data directly
+                $data_key = trim((string) ($q['data_key'] ?? ''));
+                if ($data_key !== '') {
+                    $row = $this->db->get_where(db_prefix() . 'pitchsnap_site_data',
+                        ['site_id' => $site_id, 'data_key' => $data_key])->row_array();
+                    $ref = ($row && $row['value']) ? @json_decode($row['value'], true) : null;
+                    if (!is_array($ref) || ($ref['_type'] ?? '') !== 'ob_file' || empty($ref['filename'])) {
+                        $label = $q['label'] ?: 'A required field';
+                        return $this->_json(['success' => false, 'error' => $label . ' is required.'], 422);
+                    }
+                }
+                continue;
+            }
+            $raw = $submitted[$qid] ?? null;
+            $str = is_array($raw)
+                ? implode('', array_map('strval', $raw))
+                : trim((string) ($raw ?? ''));
+            if ($str === '') {
+                $label = $q['label'] ?: 'A required field';
+                return $this->_json(['success' => false, 'error' => $label . ' is required.'], 422);
+            }
+        }
+
+        // Save answers for visible questions that have a data_key
+        foreach ($all_questions as $qid => $q) {
+            if (!($visible[$qid] ?? false)) { continue; }
+            $data_key = trim((string) ($q['data_key'] ?? ''));
+            if ($data_key === '') { continue; }
+            $value = $this->_ob_normalize_value($q, $submitted[$qid] ?? null);
+            if ($value === null) { continue; } // file questions saved via upload endpoint
+            $this->pitchsnap_model->upsert_site_data($site_id, $data_key, $value);
+        }
+
+        $update_link = ['status' => 'completed'];
+        if (empty($link['completed_at'])) {
+            $update_link['completed_at'] = date('Y-m-d H:i:s');
+        }
+        $this->db->where('id', (int) $link['id'])
+            ->update(db_prefix() . 'pitchsnap_onboarding_links', $update_link);
+
+        log_activity('PitchSnap: Onboarding submitted [Link ID: ' . $link['id'] . ', Site ID: ' . $site_id . ']');
+
+        // Trigger B: if a GHL location is already linked, sync site_data → Location
+        // GHL failure must NOT make onboarding fail
+        try {
+            $this->load->model('pitchsnap_ghl_model');
+            $ghl_loc = $this->pitchsnap_ghl_model->get_by_site($site_id);
+            if ($ghl_loc && !empty($ghl_loc->ghl_location_id)) {
+                require_once FCPATH . 'modules/pitchsnap/libraries/Pitchsnap_ghl.php';
+                $ghl = new Pitchsnap_ghl();
+                $ghl->sync_site_to_location($site_id, true);
+            }
+        } catch (Exception $e) {
+            log_activity('ClickFuzz Web: GHL account sync error after onboarding [Site ID: ' . $site_id . ']: ' . $e->getMessage());
+        }
+
+        return $this->_json(['success' => true]);
+    }
+
+    public function onboarding_save_progress()
+    {
+        if ($this->input->server('REQUEST_METHOD') !== 'POST') {
+            return $this->_json(['success' => false, 'error' => 'Method not allowed.'], 405);
+        }
+        $body = json_decode(file_get_contents('php://input'), true);
+        if (!is_array($body)) {
+            return $this->_json(['success' => false, 'error' => 'Invalid request body.'], 400);
+        }
+        $token = trim((string) ($body['token'] ?? ''));
+        if (!$token || !preg_match('/^[a-f0-9]{64}$/', $token)) {
+            return $this->_json(['success' => false, 'error' => 'Invalid token.'], 400);
+        }
+        $this->_load_model();
+        $link = $this->pitchsnap_model->get_onboarding_link_by_token($token);
+        if (!$link || !in_array($link['status'], ['active', 'completed'], true)) {
+            return $this->_json(['success' => false, 'error' => 'This onboarding link is no longer active.'], 403);
+        }
+        $site_id = (int) $link['site_id'];
+        $flow_id = (int) $link['flow_id'];
+
+        // Load questions server-side to validate submitted q_ids belong to this flow
+        $sections = $this->pitchsnap_model->get_sections_for_flow($flow_id);
+        $all_questions = [];
+        foreach ($sections as $sec) {
+            $qs = $this->pitchsnap_model->get_questions_for_section((int) $sec['id']);
+            foreach ($qs as $q) {
+                $all_questions[(int) $q['id']] = $q;
+            }
+        }
+
+        // Upsert only submitted visible answers; skip unknown q_ids; no required-field check
+        $answers = is_array($body['answers'] ?? null) ? $body['answers'] : [];
+        foreach ($answers as $key => $raw) {
+            if (!preg_match('/^q_(\d+)$/', (string) $key, $m)) { continue; }
+            $qid = (int) $m[1];
+            if (!isset($all_questions[$qid])) { continue; }
+            $data_key = trim((string) ($all_questions[$qid]['data_key'] ?? ''));
+            if ($data_key === '') { continue; }
+            $value = $this->_ob_normalize_value($all_questions[$qid], $raw);
+            if ($value === null) { continue; } // file questions saved via upload endpoint
+            $this->pitchsnap_model->upsert_site_data($site_id, $data_key, $value);
+        }
+
+        return $this->_json(['success' => true]);
+    }
+
+    public function onboarding_file_upload()
+    {
+        // No CSRF — this endpoint is added to $app_csrf_exclude_uris on production
+        if ($this->input->server('REQUEST_METHOD') !== 'POST') {
+            return $this->_json(['success' => false, 'error' => 'Method not allowed.'], 405);
+        }
+
+        $token       = trim((string) ($this->input->post('token') ?? ''));
+        $question_id = (int) $this->input->post('question_id');
+
+        if (!$token || !preg_match('/^[a-f0-9]{64}$/', $token)) {
+            return $this->_json(['success' => false, 'error' => 'Invalid token.'], 400);
+        }
+        if (!$question_id) {
+            return $this->_json(['success' => false, 'error' => 'Invalid question.'], 400);
+        }
+
+        $this->_load_model();
+        $link = $this->pitchsnap_model->get_onboarding_link_by_token($token);
+        if (!$link || !in_array($link['status'], ['active', 'completed'], true)) {
+            return $this->_json(['success' => false, 'error' => 'This onboarding link is no longer active.'], 403);
+        }
+
+        $site_id = (int) $link['site_id'];
+        $flow_id = (int) $link['flow_id'];
+
+        // Verify the question belongs to this flow and is of type 'file'
+        $sections = $this->pitchsnap_model->get_sections_for_flow($flow_id);
+        $question  = null;
+        foreach ($sections as $sec) {
+            $qs = $this->pitchsnap_model->get_questions_for_section((int) $sec['id']);
+            foreach ($qs as $q) {
+                if ((int) $q['id'] === $question_id) {
+                    $question = $q;
+                    break 2;
+                }
+            }
+        }
+        if (!$question) {
+            return $this->_json(['success' => false, 'error' => 'Invalid question.'], 400);
+        }
+        if ($question['field_type'] !== 'file') {
+            return $this->_json(['success' => false, 'error' => 'This question does not accept file uploads.'], 400);
+        }
+
+        $data_key = trim((string) ($question['data_key'] ?? ''));
+        if ($data_key === '') {
+            return $this->_json(['success' => false, 'error' => 'Question has no data key.'], 400);
+        }
+
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_media_helper.php';
+        $result = clickfuzz_web_upload_ob_doc($site_id);
+        if (!$result['success']) {
+            return $this->_json(['success' => false, 'error' => $result['error']], 422);
+        }
+
+        $ref = json_encode([
+            '_type'         => 'ob_file',
+            'filename'      => $result['filename'],
+            'original_name' => $result['original_name'],
+            'mime_type'     => $result['mime_type'],
+            'size'          => $result['size'],
+        ]);
+
+        $this->pitchsnap_model->upsert_site_data($site_id, $data_key, $ref);
+
+        // Extraction: if this question has extraction mappings, attempt document AI extraction
+        $extraction_response = null;
+        $extraction_map = !empty($question['extraction_map_json'])
+            ? json_decode($question['extraction_map_json'], true)
+            : null;
+
+        if (is_array($extraction_map) && !empty($extraction_map)) {
+            // Collect which extraction fields are requested and build field→data_key map
+            $field_to_dk = [];
+            foreach ($extraction_map as $row) {
+                $ef = $row['extraction_field'] ?? '';
+                $dk = $row['data_key']         ?? '';
+                if ($ef && $dk) { $field_to_dk[$ef] = $dk; }
+            }
+
+            if (!empty($field_to_dk)) {
+                $file_path = clickfuzz_web_ob_doc_dir($site_id) . '/' . $result['filename'];
+                $this->load->library('pitchsnap_anthropic');
+                $ex = $this->pitchsnap_anthropic->extract_document(
+                    $file_path,
+                    $result['mime_type'],
+                    array_keys($field_to_dk)
+                );
+
+                if ($ex['success'] && is_array($ex['extracted'])) {
+                    $populated = [];
+                    foreach ($field_to_dk as $ef => $target_dk) {
+                        $val = $ex['extracted'][$ef] ?? null;
+                        if ($val === null || $val === '') { continue; }
+                        // Only write if target is currently empty — do not overwrite customer edits
+                        $existing_row = $this->pitchsnap_model->get_site_data_value($site_id, $target_dk);
+                        $existing_val = $existing_row ? ($existing_row['value'] ?? '') : '';
+                        if ($existing_val !== '' && $existing_val !== null) { continue; }
+                        $this->pitchsnap_model->upsert_site_data($site_id, $target_dk, $val);
+                        $populated[$target_dk] = $val;
+                    }
+                    $extraction_response = ['success' => true, 'populated' => $populated];
+                } else {
+                    $extraction_response = ['success' => false, 'error' => $ex['error'] ?? 'Extraction failed.'];
+                }
+            }
+        }
+
+        $resp = ['success' => true];
+        if ($extraction_response !== null) {
+            $resp['extraction'] = $extraction_response;
+        }
+        return $this->_json($resp);
+    }
+
+    public function onboarding_phone_search()
+    {
+        // No CSRF — added to $app_csrf_exclude_uris on production
+        if ($this->input->server('REQUEST_METHOD') !== 'POST') {
+            return $this->_json(['success' => false, 'error' => 'Method not allowed.'], 405);
+        }
+
+        $body = json_decode(file_get_contents('php://input'), true);
+        if (!is_array($body)) {
+            return $this->_json(['success' => false, 'error' => 'Invalid request body.'], 400);
+        }
+
+        $token  = trim((string) ($body['token']  ?? ''));
+        $search = trim((string) ($body['search'] ?? ''));
+
+        if (!$token || !preg_match('/^[a-f0-9]{64}$/', $token)) {
+            return $this->_json(['success' => false, 'error' => 'Invalid token.'], 400);
+        }
+
+        $this->_load_model();
+        $link = $this->pitchsnap_model->get_onboarding_link_by_token($token);
+        if (!$link || !in_array($link['status'], ['active', 'completed'], true)) {
+            return $this->_json(['success' => false, 'error' => 'This onboarding link is no longer active.'], 403);
+        }
+
+        $location_id = trim((string) get_option('pitchsnap_agency_location_id'));
+        if ($location_id === '') {
+            return $this->_json(['success' => false, 'unavailable' => true,
+                'error' => 'Phone number search is temporarily unavailable. You can enter your preferred number manually, or skip this step and provide it later.']);
+        }
+
+        $this->load->library('pitchsnap_ghl');
+        $result = $this->pitchsnap_ghl->search_available_numbers($location_id, $search);
+
+        if (!$result['success']) {
+            return $this->_json(['success' => false, 'error' => $result['error'] ?? 'Search failed.']);
+        }
+
+        return $this->_json(['success' => true, 'numbers' => $result['numbers']]);
+    }
+
+    private function _ob_normalize_value($q, $raw)
+    {
+        $ft = (string) ($q['field_type'] ?? 'text');
+        if ($ft === 'file') {
+            return null; // file questions are saved via onboarding_file_upload; skip here
+        }
+        if ($ft === 'phone_number_picker') {
+            $val = trim((string) ($raw ?? ''));
+            if ($val === '') { return null; }
+            $digits = preg_replace('/[^0-9]/', '', $val);
+            if (strlen($digits) === 10) { $digits = '1' . $digits; }
+            if (!preg_match('/^1[2-9]\d{9}$/', $digits)) { return null; }
+            return '+' . $digits;
+        }
+        if ($ft === 'checkbox') {
+            if (is_array($raw)) {
+                return json_encode(array_values(array_map('strval', $raw)));
+            } elseif (is_string($raw) && $raw !== '') {
+                $arr = json_decode($raw, true);
+                return is_array($arr) ? json_encode(array_values(array_map('strval', $arr))) : json_encode([]);
+            }
+            return json_encode([]);
+        }
+        if ($ft === 'question_builder') {
+            $arr = is_string($raw) ? json_decode($raw, true) : null;
+            if (!is_array($arr)) { $arr = []; }
+            $allowed_types = ['text','textarea','number','email','phone','select','radio','checkbox','yes_no'];
+            $normalized = [];
+            foreach ($arr as $item) {
+                if (!is_array($item)) { continue; }
+                $normalized[] = [
+                    'label'   => mb_substr(strip_tags((string) ($item['label'] ?? '')), 0, 500),
+                    'type'    => in_array($item['type'] ?? '', $allowed_types, true) ? $item['type'] : 'text',
+                    'options' => is_array($item['options'] ?? null)
+                        ? array_values(array_map(function ($o) { return mb_substr(strip_tags((string) $o), 0, 200); }, $item['options']))
+                        : [],
+                ];
+            }
+            return json_encode($normalized);
+        }
+        return mb_substr(strip_tags((string) ($raw ?? '')), 0, 2000);
+    }
+
     public function accept_agreement()
     {
         $this->_cors();
@@ -466,6 +967,7 @@ class Pitchsnap_runtime extends CI_Controller
                                 $ps_site = $this->db->where('subscription_id', (int) $db_sub->id)->get(db_prefix() . 'pitchsnap_sites')->row();
                                 if ($ps_site) {
                                     $this->db->where('id', (int) $ps_site->id)->update(db_prefix() . 'pitchsnap_sites', ['status' => 'subscriber']);
+                                    $this->_trigger_onboarding((int) $ps_site->id, (int) $db_sub->clientid);
                                 }
                                 if (!empty($stripe_sub->customer) && !empty($db_sub->clientid)) {
                                     $client = $this->db->select('stripe_id')->where('userid', (int) $db_sub->clientid)->get(db_prefix() . 'clients')->row();
@@ -491,6 +993,95 @@ class Pitchsnap_runtime extends CI_Controller
             ->set_output($html);
     }
 
+    public function payment_complete($invoice_id = 0, $invoice_hash = '')
+    {
+        $invoice_id   = (int) $invoice_id;
+        $invoice_hash = trim((string) $invoice_hash);
+
+        if (!$invoice_id || !$invoice_hash) {
+            show_404();
+            return;
+        }
+
+        $invoice = $this->db
+            ->select('id, hash, total, currency, clientid')
+            ->where('id', $invoice_id)
+            ->where('hash', $invoice_hash)
+            ->get(db_prefix() . 'invoices')
+            ->row();
+
+        if (!$invoice) {
+            show_404();
+            return;
+        }
+
+        $session_id = trim($this->input->get('session_id', true) ?? '');
+
+        if ($session_id) {
+            try {
+                if (!class_exists('\Stripe\Stripe')) {
+                    require_once APPPATH . 'vendor/autoload.php';
+                }
+                $this->load->library('encryption');
+                $secret_key = trim($this->encryption->decrypt(get_option('paymentmethod_stripe_api_secret_key')));
+                if ($secret_key) {
+                    \Stripe\Stripe::setApiKey($secret_key);
+                    $session = \Stripe\Checkout\Session::retrieve($session_id);
+
+                    if ($session && $session->payment_status === 'paid' && $session->payment_intent) {
+                        $pi_id = is_string($session->payment_intent)
+                            ? $session->payment_intent
+                            : $session->payment_intent->id;
+
+                        $this->load->model('payments_model');
+
+                        if (!$this->payments_model->transaction_exists($pi_id, $invoice_id)) {
+                            $cur    = $this->db->select('name')->where('id', (int) $invoice->currency)->get(db_prefix() . 'currencies')->row();
+                            $is_jpy = $cur && strcasecmp($cur->name, 'JPY') === 0;
+                            $amount = $is_jpy ? (int) $session->amount_total : round($session->amount_total / 100, 2);
+
+                            $this->payments_model->add([
+                                'invoiceid'     => $invoice_id,
+                                'amount'        => $amount,
+                                'paymentmode'   => 'stripe',
+                                'transactionid' => $pi_id,
+                            ]);
+
+                            $this->_log('stripe_checkout', 'Payment recorded via payment_complete', [
+                                'invoice_id'     => $invoice_id,
+                                'payment_intent' => $pi_id,
+                                'amount'         => $amount,
+                            ]);
+                            log_activity('PitchSnap: Invoice #' . $invoice_id . ' payment recorded [PI: ' . $pi_id . ']');
+
+                            // Trigger automatic onboarding link + email for one-time payment
+                            $ps_site_ot = $this->db->select('id')->where('invoice_id', $invoice_id)
+                                ->get(db_prefix() . 'pitchsnap_sites')->row();
+                            if ($ps_site_ot) {
+                                $this->_trigger_onboarding((int) $ps_site_ot->id, (int) $invoice->clientid);
+                            }
+                        }
+                    } else {
+                        $this->_log('stripe_checkout', 'payment_complete: session not paid or missing payment_intent', [
+                            'invoice_id'     => $invoice_id,
+                            'session_id'     => $session_id,
+                            'payment_status' => $session->payment_status ?? null,
+                        ]);
+                    }
+                }
+            } catch (\Throwable $e) {
+                $this->_log('stripe_checkout', 'payment_complete error: ' . $e->getMessage(), [
+                    'invoice_id' => $invoice_id,
+                    'session_id' => $session_id,
+                ]);
+                log_activity('PitchSnap: payment_complete error: ' . $e->getMessage());
+            }
+        }
+
+        set_alert('success', _l('online_payment_recorded_success'));
+        redirect(site_url('invoice/' . $invoice_id . '/' . $invoice_hash));
+    }
+
     // -----------------------------------------------------------------------
     // Private helpers
     // -----------------------------------------------------------------------
@@ -508,6 +1099,10 @@ class Pitchsnap_runtime extends CI_Controller
         if (!get_option('pitchsnap_logging_enabled')) {
             return;
         }
+        $category = $this->_log_category($context);
+        if ($category !== null && !get_option('pitchsnap_log_' . $category)) {
+            return;
+        }
         try {
             $this->db->insert(db_prefix() . 'pitchsnap_logs', [
                 'context'    => substr((string) $context, 0, 50),
@@ -518,6 +1113,20 @@ class Pitchsnap_runtime extends CI_Controller
         } catch (\Throwable $e) {
             // intentional no-op
         }
+    }
+
+    private function _log_category($context)
+    {
+        static $map = [
+            'stripe_checkout'     => 'stripe',
+            'stripe_sub'          => 'stripe',
+            'invoice_url'         => 'stripe',
+            'create_subscription' => 'stripe',
+            'purchase'            => 'sales',
+            'accept_agreement'    => 'sales',
+            'ghl_form'            => 'ghl',
+        ];
+        return $map[$context] ?? null;
     }
 
     private function _find_existing_pitchsnap_invoice($client_id)
@@ -644,7 +1253,7 @@ class Pitchsnap_runtime extends CI_Controller
                     'quantity' => 1,
                 ],
             ],
-            'success_url'         => site_url('gateways/stripe/success/' . $invoice->id . '/' . $invoice->hash),
+            'success_url'         => site_url('pitchsnap/payment_complete/' . $invoice->id . '/' . $invoice->hash . '?session_id={CHECKOUT_SESSION_ID}'),
             'cancel_url'          => site_url('invoice/' . $invoice->id . '/' . $invoice->hash),
             'payment_intent_data' => [
                 'description' => $description,
@@ -916,6 +1525,415 @@ class Pitchsnap_runtime extends CI_Controller
             ->set_header('Access-Control-Allow-Origin: *')
             ->set_header('Access-Control-Allow-Methods: POST, OPTIONS')
             ->set_header('Access-Control-Allow-Headers: Content-Type');
+    }
+
+    // ── WordPress Connector callback (public, no admin auth) ──────────────────
+    // WP plugin POSTs {token, site_url} here after the user enters their token.
+
+    public function wp_pair_callback()
+    {
+        if ($this->input->server('REQUEST_METHOD') !== 'POST') {
+            $this->_json(['success' => false, 'error' => 'POST required.'], 405);
+            return;
+        }
+
+        $raw  = file_get_contents('php://input');
+        $body = json_decode($raw, true);
+
+        $token    = isset($body['token'])    ? trim((string) $body['token'])    : '';
+        $site_url = isset($body['site_url']) ? trim((string) $body['site_url']) : '';
+
+        if (!$token || !$site_url) {
+            $this->_json(['success' => false, 'error' => 'token and site_url are required.'], 400);
+            return;
+        }
+
+        if (!filter_var($site_url, FILTER_VALIDATE_URL)) {
+            $this->_json(['success' => false, 'error' => 'Invalid site_url.'], 400);
+            return;
+        }
+
+        if (!class_exists('Pitchsnap_model')) {
+            require_once FCPATH . 'modules/pitchsnap/models/Pitchsnap_model.php';
+        }
+        if (!isset($this->pitchsnap_model)) {
+            $this->pitchsnap_model = new Pitchsnap_model();
+        }
+
+        $site = $this->pitchsnap_model->find_site_by_pairing_token($token);
+        if (!$site) {
+            $this->_json(['success' => false, 'error' => 'Invalid or expired token.'], 403);
+            return;
+        }
+
+        $this->load->library('encryption');
+        $encrypted = $this->encryption->encrypt($token);
+
+        $this->pitchsnap_model->confirm_wp_connection(
+            $site->id,
+            rtrim($site_url, '/'),
+            $encrypted
+        );
+
+        log_activity('ClickFuzz Web: WordPress connector connected [Site ID: ' . $site->id . ', URL: ' . $site_url . ']');
+        $this->_json(['success' => true, 'message' => 'Connected to ClickFuzz Web.'], 200);
+    }
+
+    /**
+     * Serve a theme ZIP via a one-time signed token generated by the deploy flow.
+     * Token stored in /tmp as cf_td_{token} containing the ZIP path + expiry.
+     * Expires after 15 minutes or after first use.
+     */
+    public function wp_theme_download($token = '')
+    {
+        $token = preg_replace('/[^a-f0-9]/', '', strtolower((string) $token));
+        if (strlen($token) !== 32) {
+            $this->output->set_status_header(404);
+            return;
+        }
+
+        $meta_file = sys_get_temp_dir() . '/cf_td_' . $token . '.meta';
+        if (!is_file($meta_file)) {
+            $this->output->set_status_header(404);
+            return;
+        }
+
+        $meta    = json_decode(file_get_contents($meta_file), true);
+        $zip     = $meta['zip'] ?? '';
+        $expiry  = $meta['expiry'] ?? 0;
+
+        @unlink($meta_file);
+
+        if (time() > $expiry || !is_file($zip)) {
+            $this->output->set_status_header(410);
+            return;
+        }
+
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="clickfuzz-theme.zip"');
+        header('Content-Length: ' . filesize($zip));
+        readfile($zip);
+        exit;
+    }
+
+    // ── Forms — public endpoints ──────────────────────────────────────────────
+
+    /**
+     * GET pitchsnap/form_render/{form_id}
+     * Returns rendered form HTML for the given form.
+     */
+    public function form_render($form_id = 0)
+    {
+        $this->_cors();
+        if ($this->input->server('REQUEST_METHOD') === 'OPTIONS') {
+            $this->output->set_status_header(204)->set_output('');
+            return;
+        }
+
+        $form_id = (int) $form_id;
+        if (!$form_id) {
+            return $this->_json(['success' => false, 'error' => 'Invalid form ID.'], 400);
+        }
+
+        $this->_load_model();
+        $form = $this->pitchsnap_model->get_form($form_id);
+        if (!$form) {
+            return $this->_json(['success' => false, 'error' => 'Form not found.'], 404);
+        }
+
+        $fields   = json_decode($form->fields ?? '[]', true) ?: [];
+        $settings = json_decode($form->settings ?? '{}', true) ?: [];
+        $submit_label = htmlspecialchars($settings['submit_label'] ?? 'Submit', ENT_QUOTES, 'UTF-8');
+
+        // Standard GHL contact field name map (ghl_field value → semantic HTML name)
+        $std_name_map = [
+            'first_name' => 'first_name',
+            'firstName'  => 'first_name',
+            'last_name'  => 'last_name',
+            'lastName'   => 'last_name',
+            'email'      => 'email',
+            'phone'      => 'phone',
+        ];
+
+        $html  = '<form class="cf-form" data-form-id="' . $form_id . '" novalidate>';
+        $html .= '<input type="text" name="cf_trap" style="display:none!important" tabindex="-1" autocomplete="off">';
+
+        $allowed_types = ['text','email','phone','textarea','number','select','multi_select','date','checkbox'];
+        foreach ($fields as $idx => $field) {
+            $label     = htmlspecialchars($field['label'] ?? '', ENT_QUOTES, 'UTF-8');
+            $type      = in_array($field['type'] ?? '', $allowed_types, true) ? $field['type'] : 'text';
+            $required  = !empty($field['required']);
+            $req_attr  = $required ? ' required' : '';
+            $req_mark  = $required ? ' <span class="cf-required">*</span>' : '';
+            $options   = is_array($field['options'] ?? null) ? $field['options'] : [];
+            $ghl_key   = trim((string) ($field['ghl_field']    ?? ''));
+            $dest_mode = trim((string) ($field['ghl_dest_mode'] ?? ''));
+
+            // Stable HTML name for GHL External Tracking
+            if ($dest_mode === 'single' && isset($std_name_map[$ghl_key])) {
+                $field_name = $std_name_map[$ghl_key];
+            } elseif ($dest_mode === 'single' && $ghl_key !== '') {
+                $field_name = $ghl_key;
+            } else {
+                $field_name = 'cf_field[' . $idx . ']';
+            }
+
+            $data_idx   = ' data-cf-idx="' . $idx . '"';
+            $data_dest  = ($dest_mode === 'multiple') ? ' data-cf-dest="multiple"' : '';
+            $data_label = ($dest_mode === 'multiple') ? ' data-cf-label="' . $label . '"' : '';
+
+            $html .= '<div class="cf-field">';
+
+            if ($type === 'checkbox') {
+                $html .= '<label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;">';
+                $html .= '<input type="checkbox" name="' . $field_name . '" value="yes"' . $req_attr . $data_idx . $data_dest . $data_label . ' style="width:auto;margin:0;">';
+                $html .= ' ' . $label . $req_mark;
+                $html .= '</label>';
+            } elseif ($type === 'textarea') {
+                $html .= '<label>' . $label . $req_mark . '</label>';
+                $html .= '<textarea name="' . $field_name . '" rows="4"' . $req_attr . $data_idx . $data_dest . $data_label . '></textarea>';
+            } elseif ($type === 'select') {
+                $html .= '<label>' . $label . $req_mark . '</label>';
+                $html .= '<select name="' . $field_name . '"' . $req_attr . $data_idx . $data_dest . $data_label . '>';
+                $html .= '<option value="">— Select —</option>';
+                foreach ($options as $opt) {
+                    $os = htmlspecialchars((string) $opt, ENT_QUOTES, 'UTF-8');
+                    $html .= '<option value="' . $os . '">' . $os . '</option>';
+                }
+                $html .= '</select>';
+            } elseif ($type === 'multi_select') {
+                $html .= '<label>' . $label . $req_mark . '</label>';
+                $html .= '<div class="cf-multi-select" data-cf-idx="' . $idx . '"' . $data_dest . $data_label . ' style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">';
+                foreach ($options as $opt) {
+                    $os = htmlspecialchars((string) $opt, ENT_QUOTES, 'UTF-8');
+                    $html .= '<label style="display:flex;align-items:center;gap:8px;font-weight:normal;cursor:pointer;margin:0;">';
+                    $html .= '<input type="checkbox" class="cf-ms-opt" value="' . $os . '" style="width:auto;margin:0;">';
+                    $html .= ' ' . $os;
+                    $html .= '</label>';
+                }
+                $html .= '</div>';
+            } else {
+                $html_type = ($type === 'phone') ? 'tel' : $type;
+                $html .= '<label>' . $label . $req_mark . '</label>';
+                $html .= '<input type="' . $html_type . '" name="' . $field_name . '"' . $req_attr . $data_idx . $data_dest . $data_label . '>';
+            }
+
+            $html .= '</div>';
+        }
+
+        // Hidden textarea populated by the document capture listener before GHL reads the form
+        $html .= '<textarea name="quote_content" style="display:none!important" aria-hidden="true" tabindex="-1"></textarea>';
+        $html .= '<div class="cf-field"><button type="submit" class="cf-submit">' . $submit_label . '</button></div>';
+        $html .= '<div class="cf-msg" style="display:none"></div>';
+        $html .= '</form>';
+
+        $ghl_tracking_id = (string) (get_option('pitchsnap_ghl_tracking_id_' . (int) $form->site_id) ?: '');
+
+        return $this->_json(['success' => true, 'html' => $html, 'form_id' => $form_id, 'ghl_tracking_id' => $ghl_tracking_id]);
+    }
+
+    /**
+     * POST pitchsnap/form_submit
+     * Validates and routes a form submission to GHL.
+     * Body: JSON { form_id, site_token, fields: {ghl_field: value, ...} }
+     */
+    public function form_submit()
+    {
+        $this->_cors();
+        if ($this->input->server('REQUEST_METHOD') === 'OPTIONS') {
+            $this->output->set_status_header(204)->set_output('');
+            return;
+        }
+        if ($this->input->server('REQUEST_METHOD') !== 'POST') {
+            return $this->_json(['success' => false, 'error' => 'Method not allowed.'], 405);
+        }
+
+        $body = json_decode(file_get_contents('php://input'), true);
+        if (!is_array($body)) {
+            return $this->_json(['success' => false, 'error' => 'Invalid request body.'], 400);
+        }
+
+        $form_id    = (int)    ($body['form_id']    ?? 0);
+        $site_token = trim((string) ($body['site_token'] ?? ''));
+        $fields     = is_array($body['fields'] ?? null) ? $body['fields'] : [];
+
+        if (!$form_id) {
+            return $this->_json(['success' => false, 'error' => 'Missing form_id.'], 400);
+        }
+
+        // Honeypot check
+        if (!empty($body['cf_trap'])) {
+            return $this->_json(['success' => true]); // silent discard
+        }
+
+        $this->_load_model();
+        $form = $this->pitchsnap_model->get_form($form_id);
+        if (!$form) {
+            return $this->_json(['success' => false, 'error' => 'Form not found.'], 404);
+        }
+
+        // Validate required fields (indexed by form field position)
+        $form_fields = json_decode($form->fields ?? '[]', true) ?: [];
+        foreach ($form_fields as $idx => $ff) {
+            if (!empty($ff['required'])) {
+                $raw = $fields[$idx] ?? ($fields[(string)$idx] ?? null);
+                $str = is_array($raw) ? implode('', array_map('strval', $raw)) : trim((string)($raw ?? ''));
+                if ($str === '') {
+                    $label = $ff['label'] ?? 'Field';
+                    return $this->_json(['success' => false, 'error' => $label . ' is required.'], 422);
+                }
+            }
+        }
+
+        // Sanitize field values (keys are field indexes — numeric strings)
+        $clean = [];
+        foreach ($fields as $k => $v) {
+            $idx = (int) $k;
+            if (is_array($v)) {
+                $clean[$idx] = array_values(array_map(function ($s) { return mb_substr(strip_tags((string) $s), 0, 500); }, $v));
+            } else {
+                $clean[$idx] = mb_substr(strip_tags((string) $v), 0, 500);
+            }
+        }
+
+        // Resolve site for GHL lookup
+        $site = null;
+        if ($site_token !== '') {
+            $site = $this->pitchsnap_model->get_site_by_token($site_token);
+        }
+        if (!$site) {
+            $site = $this->pitchsnap_model->get_site_by_id((int) $form->site_id);
+        }
+
+        $ghl_contact_id = null;
+        $site_id        = $site ? (int) $site->id : (int) $form->site_id;
+
+        // Lead delivery is via GHL External Tracking (client-side). Webhook remains available.
+        if ($site) {
+            $webhook_url = get_option('pitchsnap_ghl_form_webhook_url');
+            if ($webhook_url) {
+                $this->_post_webhook($webhook_url, [
+                    'form_id'      => $form_id,
+                    'form_name'    => $form->name,
+                    'site_id'      => $site_id,
+                    'fields'       => $clean,
+                    'submitted_at' => date('c'),
+                ]);
+            }
+        }
+
+        $this->pitchsnap_model->log_form_submission([
+            'form_id'        => $form_id,
+            'site_id'        => $site_id,
+            'ghl_contact_id' => $ghl_contact_id,
+            'submitted_at'   => date('Y-m-d H:i:s'),
+        ]);
+
+        $settings        = json_decode($form->settings ?? '{}', true) ?: [];
+        $success_message = $settings['success_message'] ?? 'Thank you! We\'ll be in touch soon.';
+
+        return $this->_json(['success' => true, 'message' => $success_message]);
+    }
+
+    private function _post_webhook($url, array $data)
+    {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 5,
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => json_encode($data),
+            CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
+            CURLOPT_SSL_VERIFYPEER => true,
+        ]);
+        curl_exec($ch);
+        curl_close($ch);
+    }
+
+    private function _ob_status_page($message)
+    {
+        $msg = htmlspecialchars($message, ENT_QUOTES, 'UTF-8');
+        return '<!DOCTYPE html><html lang="en"><head>'
+            . '<meta charset="UTF-8">'
+            . '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
+            . '<meta name="robots" content="noindex, nofollow">'
+            . '<style>'
+            . '*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }'
+            . 'html, body { background: transparent; }'
+            . 'body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;'
+            . '       font-size: 15px; line-height: 1.6; color: #fff; padding: 10px 16px 56px; }'
+            . '.wiz-page { max-width: 620px; margin: 0 auto; text-align: center; padding: 48px 16px; }'
+            . '.wiz-icon { font-size: 40px; margin-bottom: 16px; color: #e0392b; }'
+            . '.wiz-msg  { color: rgba(255,255,255,.75); font-size: 14px; }'
+            . '</style>'
+            . '</head><body>'
+            . '<div class="wiz-page">'
+            . '<div class="wiz-icon">&#10003;</div>'
+            . '<p class="wiz-msg">' . $msg . '</p>'
+            . '</div>'
+            . '</body></html>';
+    }
+
+    private function _trigger_onboarding($site_id, $client_id)
+    {
+        $site_id   = (int) $site_id;
+        $client_id = (int) $client_id;
+        if (!$site_id || !$client_id) { return; }
+
+        // Idempotency: skip if an auto-link was already created for this site
+        $site_row = $this->db->select('onboarding_link_id')->where('id', $site_id)
+            ->get(db_prefix() . 'pitchsnap_sites')->row();
+        if ($site_row && !empty($site_row->onboarding_link_id)) { return; }
+
+        // Configured flow
+        $flow_id = (int) get_option('pitchsnap_onboarding_flow_id');
+        if (!$flow_id) {
+            log_activity('ClickFuzz Web: Onboarding skipped — no flow configured [site_id: ' . $site_id . ']');
+            return;
+        }
+        $this->_load_model();
+        $flow = $this->pitchsnap_model->get_flow($flow_id);
+        if (!$flow || $flow['status'] !== 'active') {
+            log_activity('ClickFuzz Web: Onboarding skipped — flow not active [flow_id: ' . $flow_id . ', site_id: ' . $site_id . ']');
+            return;
+        }
+
+        // Create onboarding link (uses cryptographically secure token)
+        $token = $this->pitchsnap_model->create_onboarding_link($site_id, $flow_id);
+        if (!$token) {
+            log_activity('ClickFuzz Web: Onboarding link creation failed [site_id: ' . $site_id . ']');
+            return;
+        }
+
+        // Store link reference on site record (idempotency marker for subsequent calls)
+        $link_row = $this->db->select('id')->where('token', $token)
+            ->get(db_prefix() . 'pitchsnap_onboarding_links')->row();
+        if ($link_row) {
+            $this->pitchsnap_model->update_site($site_id, ['onboarding_link_id' => (int) $link_row->id]);
+        }
+
+        // Build public onboarding URL
+        $ob_page = !empty($flow['page_url']) ? $flow['page_url'] : get_option('pitchsnap_onboarding_page_url');
+        $ob_url  = $ob_page
+            ? rtrim($ob_page, '/') . '/?token=' . $token
+            : base_url('pitchsnap/onboarding_embed') . '?token=' . $token;
+
+        // Resolve primary contact email
+        $contact = $this->db->select('email, firstname')
+            ->where('userid', $client_id)
+            ->where('is_primary', 1)
+            ->get(db_prefix() . 'contacts')
+            ->row();
+        if (!$contact || empty($contact->email)) {
+            log_activity('ClickFuzz Web: Onboarding email skipped — no primary contact [client_id: ' . $client_id . ', site_id: ' . $site_id . ']');
+            return;
+        }
+
+        $this->load->helper('pitchsnap_cron');
+        clickfuzz_web_send_mail('pitchsnap-onboarding', $contact->email, [
+            '{{contact_firstname}}' => !empty($contact->firstname) ? $contact->firstname : 'there',
+            '{{onboarding-link}}'   => $ob_url,
+        ]);
     }
 
     private function _json($data, $status = 200)

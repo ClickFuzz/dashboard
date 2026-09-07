@@ -15,6 +15,7 @@ function clickfuzz_web_render_prompt($template, array $data)
         '{{preview_token}}'       => $data['preview_token']       ?? '',
         '{{source_content}}'      => $data['source_content']      ?? '',
         '{{site_token}}'          => $data['site_token']          ?? '',
+        '{{available_forms}}'     => $data['available_forms']     ?? '',
     ];
 
     return str_replace(array_keys($map), array_values($map), $template);
@@ -205,7 +206,11 @@ function clickfuzz_web_ensure_site($website_id, $lead_id = null)
         'dateadded'         => date('Y-m-d H:i:s'),
     ]);
 
-    return $id ? $CI->pitchsnap_model->get_site_by_id($id) : false;
+    $site = $id ? $CI->pitchsnap_model->get_site_by_id($id) : false;
+    if ($site) {
+        $CI->pitchsnap_model->seed_default_forms($site->id);
+    }
+    return $site;
 }
 
 /**
@@ -290,6 +295,129 @@ function clickfuzz_web_generate_platform_hostname($site_id, $lead_id = null)
 }
 
 /**
+ * Upload $content to {pitchsnap_publish_ftp_base}/{relative_path} on the hosted-sites server.
+ * Credentials read from tbloptions (pitchsnap_publish_ftp_*).
+ * Returns ['success'=>bool, 'error'=>string|null].
+ */
+function clickfuzz_web_remote_put(string $relative_path, string $content): array
+{
+    $host = get_option('pitchsnap_publish_ftp_host');
+    $user = get_option('pitchsnap_publish_ftp_user');
+    $pass = get_option('pitchsnap_publish_ftp_pass');
+    $base = get_option('pitchsnap_publish_ftp_base');
+
+    if (!$host || !$user || !$pass || !$base) {
+        return ['success' => false, 'error' => 'Remote publish not configured (set pitchsnap_publish_ftp_* options).'];
+    }
+
+    // Base is an absolute server path (e.g. /home/xqsfhrlj/.../sites).
+    // Keeping the leading '/' produces a double-slash after the host in the URL,
+    // which tells cURL to treat the path as absolute (not relative to FTP root).
+    // ftp:// with CURLUSESSL_ALL = Explicit FTPS (AUTH TLS on port 21).
+    // ftps:// would be Implicit FTPS on port 990, which DirectAdmin does not use.
+    $url = 'ftp://' . rtrim($host, '/') . '/' . rtrim($base, '/') . '/' . ltrim($relative_path, '/');
+
+    $fp = fopen('php://temp', 'r+');
+    if ($fp === false) {
+        return ['success' => false, 'error' => 'Could not open in-memory stream for upload.'];
+    }
+    fwrite($fp, $content);
+    rewind($fp);
+
+    $ch = curl_init();
+    curl_setopt_array($ch, [
+        CURLOPT_URL                     => $url,
+        CURLOPT_USERPWD                 => $user . ':' . $pass,
+        CURLOPT_UPLOAD                  => true,
+        CURLOPT_INFILE                  => $fp,
+        CURLOPT_INFILESIZE              => strlen($content),
+        CURLOPT_FTP_CREATE_MISSING_DIRS => 2,   // CURLFTP_CREATE_DIR_RETRY
+        CURLOPT_USE_SSL                 => CURLUSESSL_ALL,  // require TLS — no plaintext fallback
+        CURLOPT_SSL_VERIFYPEER          => false,
+        CURLOPT_SSL_VERIFYHOST          => 0,
+        CURLOPT_FTPSSLAUTH              => CURLFTPAUTH_TLS,
+        CURLOPT_FTP_USE_EPSV            => false,
+        CURLOPT_TIMEOUT                 => 30,
+        CURLOPT_RETURNTRANSFER          => true,
+    ]);
+
+    curl_exec($ch);
+    $curl_err = curl_error($ch);
+    $errno    = curl_errno($ch);
+    curl_close($ch);
+    fclose($fp);
+
+    if ($errno !== 0) {
+        return ['success' => false, 'error' => 'FTPS upload failed: ' . ($curl_err ?: 'errno ' . $errno)];
+    }
+
+    return ['success' => true, 'error' => null];
+}
+
+/**
+ * Writes $content to sites/{slug}/{relative_path}: always locally (page builder
+ * infrastructure), and also via FTP when credentials are configured.
+ * Creates intermediate directories as needed.
+ * Returns ['success'=>bool, 'error'=>string|null].
+ */
+function clickfuzz_web_site_put(string $slug, string $relative_path, string $content): array
+{
+    $local_path = dirname(FCPATH) . '/sites/' . $slug . '/' . ltrim($relative_path, '/');
+    $local_dir  = dirname($local_path);
+    if (!is_dir($local_dir) && !@mkdir($local_dir, 0755, true)) {
+        return ['success' => false, 'error' => 'Could not create directory for: ' . $relative_path];
+    }
+    if (file_put_contents($local_path, $content) === false) {
+        return ['success' => false, 'error' => 'Could not write: ' . $relative_path];
+    }
+    if (get_option('pitchsnap_publish_ftp_host')) {
+        return clickfuzz_web_remote_put($slug . '/' . ltrim($relative_path, '/'), $content);
+    }
+    return ['success' => true, 'error' => null];
+}
+
+/**
+ * Separates published site HTML into chrome partials and shared stylesheet,
+ * then persists them locally and pushes to the hosted server.
+ * Writes: _cf/header.html, _cf/footer.html, _cf/head.html, assets/style.css
+ * Non-blocking — errors are returned but do not fail the calling publish.
+ * Returns ['success'=>bool, 'errors'=>string[]].
+ */
+function clickfuzz_web_write_site_chrome(string $slug, string $html): array
+{
+    if (!function_exists('clickfuzz_web_extract_site_chrome')) {
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
+    }
+
+    $css = '';
+    if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $html, $m)) {
+        $css = trim(implode("\n", $m[1]));
+    }
+
+    $chrome = clickfuzz_web_extract_site_chrome($html);
+    $errors = [];
+
+    if ($css) {
+        $r = clickfuzz_web_site_put($slug, 'assets/style.css', $css);
+        if (!$r['success']) { $errors[] = $r['error']; }
+    }
+
+    $partials = [
+        'header'     => '_cf/header.html',
+        'footer'     => '_cf/footer.html',
+        'head_inner' => '_cf/head.html',
+    ];
+    foreach ($partials as $key => $path) {
+        if (!empty($chrome[$key])) {
+            $r = clickfuzz_web_site_put($slug, $path, $chrome[$key]);
+            if (!$r['success']) { $errors[] = $r['error']; }
+        }
+    }
+
+    return ['success' => empty($errors), 'errors' => $errors];
+}
+
+/**
  * Publish a site: copy the latest preview HTML to sites/{slug}/index.html.
  * Returns ['success'=>bool, 'url'=>string|null, 'error'=>string|null].
  */
@@ -306,7 +434,21 @@ function clickfuzz_web_publish_site($site_id)
         return ['success' => false, 'url' => null, 'error' => 'Site not found.'];
     }
 
-    $website = $CI->pitchsnap_model->get($site->source_website_id);
+    // Enforce publish_type lock before any I/O: if already published via WordPress, refuse.
+    if ($site->status === 'published' && isset($site->publish_type) && $site->publish_type === 'wordpress') {
+        return ['success' => false, 'url' => null, 'error' => 'This site was published via WordPress. Change the publishing method before switching.'];
+    }
+
+    // Resolve the website version to publish: prefer the lead's current primary version.
+    $source_website = $CI->pitchsnap_model->get($site->source_website_id);
+    $lead_id = $source_website ? ($source_website->lead_id ?? null) : null;
+    if ($lead_id) {
+        $primary = $CI->pitchsnap_model->get_primary_for_lead($lead_id);
+        $website = ($primary && !empty($primary->preview_token)) ? $primary : $source_website;
+    } else {
+        $website = $source_website;
+    }
+
     if (!$website || !$website->preview_token) {
         return ['success' => false, 'url' => null, 'error' => 'No preview available for this site.'];
     }
@@ -321,21 +463,24 @@ function clickfuzz_web_publish_site($site_id)
         return ['success' => false, 'url' => null, 'error' => 'Could not read preview file.'];
     }
 
-    // Derive slug from domain field (clickfuzz.com/sites/{slug})
+    // Derive slug from domain field (clickfuzz.com/sites/{slug}).
+    // substr() used for prefix removal — ltrim()'s second argument is a character mask,
+    // not a string prefix, which would silently strip extra leading chars.
     $domain = $site->domain ?? '';
-    $slug   = ltrim(strstr($domain, '/sites/'), '/sites/');
+    $after  = strstr($domain, '/sites/');
+    $slug   = ($after !== false) ? substr($after, strlen('/sites/')) : '';
+
     if (!$slug || !preg_match('/^[a-z0-9\-]+$/', $slug)) {
-        return ['success' => false, 'url' => null, 'error' => 'Invalid site slug.'];
-    }
-
-    $sites_base = dirname(FCPATH) . '/sites';
-    $site_dir   = $sites_base . '/' . $slug;
-
-    if (!is_dir($sites_base) && !mkdir($sites_base, 0755, true)) {
-        return ['success' => false, 'url' => null, 'error' => 'Could not create sites directory.'];
-    }
-    if (!is_dir($site_dir) && !mkdir($site_dir, 0755, true)) {
-        return ['success' => false, 'url' => null, 'error' => 'Could not create site directory.'];
+        // Legacy record: domain was never set (created before slug system).
+        // Generate, validate, and persist a slug before attempting FTPS.
+        $slug = clickfuzz_web_generate_site_slug((int) $site->source_website_id);
+        if (!$slug || !preg_match('/^[a-z0-9\-]+$/', $slug)) {
+            return ['success' => false, 'url' => null, 'error' => 'Could not generate a valid site slug.'];
+        }
+        $CI->pitchsnap_model->update_site($site_id, ['domain' => 'clickfuzz.com/sites/' . $slug]);
+        if ($CI->db->affected_rows() < 1) {
+            return ['success' => false, 'url' => null, 'error' => 'Failed to persist generated site slug.'];
+        }
     }
 
     // Remove noindex, strip all external scripts, re-inject canonical widget
@@ -355,14 +500,27 @@ function clickfuzz_web_publish_site($site_id)
         ? str_ireplace('</body>', $widget . "\n</body>", $html)
         : $html . "\n" . $widget;
 
-    if (file_put_contents($site_dir . '/index.html', $html) === false) {
-        return ['success' => false, 'url' => null, 'error' => 'Failed to write site HTML file.'];
+    // Write index.html locally (page builder infrastructure) and push to FTP when configured.
+    $index_result = clickfuzz_web_site_put($slug, 'index.html', $html);
+    if (!$index_result['success']) {
+        return ['success' => false, 'url' => null, 'error' => $index_result['error']];
     }
+    // Separate chrome into partials (_cf/) and stylesheet (assets/style.css); push alongside index.html.
+    clickfuzz_web_write_site_chrome($slug, $html);
 
     $CI->pitchsnap_model->update_site($site_id, [
-        'status'      => 'published',
-        'dateupdated' => date('Y-m-d H:i:s'),
+        'status'       => 'published',
+        'publish_type' => 'html',
+        'dateupdated'  => date('Y-m-d H:i:s'),
     ]);
+
+    // Mark the published redesign version as published and keep source_website_id current.
+    $CI->pitchsnap_model->update((int) $website->id, ['status' => 'published']);
+    if ((int) $website->id !== (int) $site->source_website_id) {
+        $CI->pitchsnap_model->update_site($site_id, ['source_website_id' => (int) $website->id]);
+    }
+
+    clickfuzz_web_ensure_homepage_page($CI, $site_id);
 
     // Resolve platform hostname: reuse existing mapping or generate a new one.
     // Use $website->lead_id (always populated on the redesign row) as the
@@ -404,6 +562,265 @@ function clickfuzz_web_publish_site($site_id)
     return ['success' => true, 'url' => $pub_url, 'error' => null];
 }
 
+// ---------------------------------------------------------------------------
+// WordPress REST API publishing (Phase 1)
+// ---------------------------------------------------------------------------
+
+/**
+ * Publish the generated HTML as a WordPress page via WP REST API.
+ * Two-phase: (1) create/update the page, (2) assign as front page via Settings API.
+ * Site is marked published ONLY after both phases succeed.
+ *
+ * Requires the WP Application Password user to have administrator-level
+ * permissions (manage_options capability) for front-page assignment.
+ *
+ * @return array ['success' => bool, 'url' => string|null, 'error' => string|null]
+ */
+function clickfuzz_web_publish_site_wp($site_id)
+{
+    $CI =& get_instance();
+    if (!isset($CI->pitchsnap_model)) {
+        require_once(FCPATH . 'modules/pitchsnap/models/Pitchsnap_model.php');
+        $CI->pitchsnap_model = new Pitchsnap_model();
+    }
+
+    $site = $CI->pitchsnap_model->get_site_by_id($site_id);
+    if (!$site) {
+        return ['success' => false, 'url' => null, 'error' => 'Site not found.'];
+    }
+
+    // Enforce publish_type lock before any I/O: if already published via HTML, refuse.
+    if ($site->status === 'published' && isset($site->publish_type) && $site->publish_type === 'html') {
+        return ['success' => false, 'url' => null, 'error' => 'This site was published via HTML. Change the publishing method before switching.'];
+    }
+
+    if (empty($site->wp_site_url)) {
+        return ['success' => false, 'url' => null, 'error' => 'WordPress site URL not configured.'];
+    }
+    if (empty($site->wp_username) || empty($site->wp_app_password)) {
+        return ['success' => false, 'url' => null, 'error' => 'WordPress credentials not configured.'];
+    }
+
+    $website = $CI->pitchsnap_model->get($site->source_website_id);
+    if (!$website || !$website->preview_token) {
+        return ['success' => false, 'url' => null, 'error' => 'No preview available for this site.'];
+    }
+
+    $preview_file = dirname(FCPATH) . '/previews/' . $website->preview_token . '/index.html';
+    if (!file_exists($preview_file)) {
+        return ['success' => false, 'url' => null, 'error' => 'Preview file not found on disk.'];
+    }
+
+    $html = file_get_contents($preview_file);
+    if ($html === false) {
+        return ['success' => false, 'url' => null, 'error' => 'Could not read preview file.'];
+    }
+
+    // Strip noindex and normalize copyright year for the live WP page
+    $html = preg_replace('/<meta[^>]+noindex[^>]*>/i', '', $html);
+    $html = clickfuzz_web_normalize_copyright_year($html);
+    // Remove the pitchsnap preview widget — WP sites use their own session handling
+    $html = preg_replace('/<script[^>]+\bsrc=[^>]*pitchsnap[^>]*>\s*<\/script>/i', '', $html);
+
+    // Always write HTML version to the hosted server so the page builder has a preview host.
+    // Resolve or generate a slug (WP sites may not have one yet).
+    $wp_html_slug = '';
+    $wp_domain    = $site->domain ?? '';
+    if ($wp_domain) {
+        $wp_after = strstr($wp_domain, '/sites/');
+        $wp_cand  = ($wp_after !== false) ? substr($wp_after, strlen('/sites/')) : '';
+        if (preg_match('/^[a-z0-9\-]+$/', $wp_cand)) { $wp_html_slug = $wp_cand; }
+    }
+    if (!$wp_html_slug) {
+        $wp_html_slug = clickfuzz_web_generate_site_slug((int) $site->source_website_id);
+        if ($wp_html_slug && preg_match('/^[a-z0-9\-]+$/', $wp_html_slug)) {
+            $CI->pitchsnap_model->update_site($site_id, ['domain' => 'clickfuzz.com/sites/' . $wp_html_slug]);
+        } else {
+            $wp_html_slug = '';
+        }
+    }
+    if ($wp_html_slug) {
+        clickfuzz_web_site_put($wp_html_slug, 'index.html', $html);
+        clickfuzz_web_write_site_chrome($wp_html_slug, $html);
+    }
+
+    $wp_url      = rtrim($site->wp_site_url, '/');
+    $credentials = base64_encode($site->wp_username . ':' . $site->wp_app_password);
+    $headers     = [
+        'Authorization: Basic ' . $credentials,
+        'Content-Type: application/json',
+        'User-Agent: ClickFuzz-Web/1.0',
+    ];
+
+    if (!function_exists('curl_init')) {
+        return ['success' => false, 'url' => null, 'error' => 'cURL is not available on this server.'];
+    }
+
+    // Phase 1: create or update the WordPress page
+    $page_data = json_encode([
+        'title'   => ['raw' => 'Home'],
+        'content' => ['raw' => $html],
+        'status'  => 'publish',
+        'slug'    => 'clickfuzz-homepage',
+    ]);
+
+    $existing_page_id = !empty($site->wp_page_id) ? (int) $site->wp_page_id : 0;
+    $endpoint = $wp_url . '/wp-json/wp/v2/pages' . ($existing_page_id ? '/' . $existing_page_id : '');
+
+    $ch = curl_init($endpoint);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_POST           => true,
+        CURLOPT_POSTFIELDS     => $page_data,
+        CURLOPT_HTTPHEADER     => $headers,
+        CURLOPT_TIMEOUT        => 30,
+        CURLOPT_SSL_VERIFYPEER => true,
+    ]);
+
+    $resp_body = curl_exec($ch);
+    $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $curl_err  = curl_error($ch);
+    curl_close($ch);
+
+    if ($curl_err) {
+        return ['success' => false, 'url' => null, 'error' => 'Connection error: ' . $curl_err];
+    }
+
+    $resp = json_decode($resp_body, true);
+
+    if (!in_array($http_code, [200, 201]) || empty($resp['id'])) {
+        $err_msg = isset($resp['message']) ? $resp['message'] : ('HTTP ' . $http_code);
+        return ['success' => false, 'url' => null, 'error' => 'WordPress API error: ' . $err_msg];
+    }
+
+    $wp_page_id  = (int) $resp['id'];
+    $wp_page_url = $resp['link'] ?? ($wp_url . '/');
+
+    // Phase 2: set the published page as the WordPress front page
+    // Requires the WP user to have administrator-level permissions (manage_options).
+    $ch2 = curl_init($wp_url . '/wp-json/wp/v2/settings');
+    curl_setopt_array($ch2, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_POST           => true,
+        CURLOPT_POSTFIELDS     => json_encode(['show_on_front' => 'page', 'page_on_front' => $wp_page_id]),
+        CURLOPT_HTTPHEADER     => $headers,
+        CURLOPT_TIMEOUT        => 15,
+        CURLOPT_SSL_VERIFYPEER => true,
+    ]);
+    $set_body = curl_exec($ch2);
+    $set_code = curl_getinfo($ch2, CURLINFO_HTTP_CODE);
+    $set_err  = curl_error($ch2);
+    curl_close($ch2);
+
+    if ($set_err || !in_array($set_code, [200, 201])) {
+        $set_detail = $set_err ?: ('HTTP ' . $set_code);
+        return ['success' => false, 'url' => null, 'error' => 'Page published but front-page assignment failed: ' . $set_detail];
+    }
+
+    // Both phases succeeded — mark site as published via WordPress.
+    $CI->pitchsnap_model->update_site($site_id, [
+        'status'       => 'published',
+        'publish_type' => 'wordpress',
+        'wp_page_id'   => $wp_page_id,
+        'dateupdated'  => date('Y-m-d H:i:s'),
+    ]);
+    $CI->pitchsnap_model->update((int) $website->id, ['status' => 'published']);
+
+    clickfuzz_web_ensure_homepage_page($CI, $site_id);
+
+    return ['success' => true, 'url' => $wp_page_url, 'error' => null];
+}
+
+// ---------------------------------------------------------------------------
+// Homepage page auto-creation
+// ---------------------------------------------------------------------------
+
+/**
+ * Ensure a homepage page row exists for a newly published site.
+ * Creates one on first publish (HTML or WordPress); idempotent on republish.
+ */
+function clickfuzz_web_ensure_homepage_page($CI, $site_id)
+{
+    $site_id = (int) $site_id;
+    $existing = $CI->db
+        ->where('site_id', $site_id)
+        ->where('page_type', 'homepage')
+        ->where('status !=', 'trash')
+        ->get(db_prefix() . 'pitchsnap_pages')
+        ->row();
+    if ($existing) { return; }
+
+    $CI->pitchsnap_model->create_page($site_id, [
+        'title'             => 'Home',
+        'slug'              => 'home',
+        'page_type'         => 'homepage',
+        'status'            => 'published',
+        'generation_status' => 'generated',
+        'menu_primary'      => 0,
+        'menu_footer'       => 0,
+        'menu_order'        => 0,
+        'noindex_page'      => 0,
+        'is_home_page'      => 0,
+    ]);
+}
+
+// ---------------------------------------------------------------------------
+// Post-publication history cleanup (Phase 1)
+// ---------------------------------------------------------------------------
+
+/**
+ * After a site is published, delete all non-primary generation history for the lead:
+ * preview files, conversations, and redesign records.
+ * The primary (canonical) version is always preserved.
+ * Returns count of deleted redesign records.
+ */
+function clickfuzz_web_cleanup_generation_history($lead_id)
+{
+    $CI =& get_instance();
+    if (!isset($CI->pitchsnap_model)) {
+        require_once(FCPATH . 'modules/pitchsnap/models/Pitchsnap_model.php');
+        $CI->pitchsnap_model = new Pitchsnap_model();
+    }
+
+    $lead_id = (int) $lead_id;
+    if (!$lead_id) { return 0; }
+
+    $non_primary = $CI->pitchsnap_model->get_non_primary_redesigns_for_lead($lead_id);
+    if (empty($non_primary)) { return 0; }
+
+    $redesign_ids = array_map(function ($r) { return (int) $r->id; }, $non_primary);
+
+    // Remove preview files from disk
+    $base_dir  = dirname(FCPATH) . '/previews';
+    $real_base = realpath($base_dir);
+    foreach ($non_primary as $r) {
+        if (empty($r->preview_token) || !preg_match('/^[a-f0-9]{64}$/', $r->preview_token)) { continue; }
+        $preview_dir = $base_dir . '/' . $r->preview_token;
+        if (!is_dir($preview_dir)) { continue; }
+        $real_dir = realpath($preview_dir);
+        if ($real_base && $real_dir && strpos($real_dir . '/', $real_base . '/') === 0) {
+            foreach (@scandir($preview_dir) ?: [] as $entry) {
+                if ($entry === '.' || $entry === '..') { continue; }
+                @unlink($preview_dir . '/' . $entry);
+            }
+            @rmdir($preview_dir);
+        }
+    }
+
+    // Delete conversations for non-primary redesigns
+    $conv_table = db_prefix() . 'pitchsnap_conversations';
+    if ($CI->db->table_exists($conv_table)) {
+        $CI->db->where_in('redesign_id', $redesign_ids)->delete($conv_table);
+    }
+
+    // Delete non-primary redesign records (double-guard with is_primary=0)
+    $t = db_prefix() . 'pitchsnap_redesigns';
+    $CI->db->where_in('id', $redesign_ids)->where('is_primary', 0)->delete($t);
+
+    return count($redesign_ids);
+}
+
+// ---------------------------------------------------------------------------
 
 function clickfuzz_web_copyright_year_instruction()
 {
@@ -414,6 +831,26 @@ Example: © <span data-pitchsnap-current-year></span> Company Name
 ClickFuzz Web runtime automatically populates this with the visitor\'s current year.
 Do not copy an outdated copyright year from the source website.
 Do not use PHP.';
+}
+
+function clickfuzz_web_forms_instruction()
+{
+    return '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CONTACT FORMS — MANDATORY RULES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+The following ClickFuzz-managed forms are available for this site:
+
+{{available_forms}}
+
+FORM PLACEMENT RULES — DO NOT VIOLATE:
+— Place forms by inserting the exact marker element: <div data-cf-form="FORM_ID"></div>
+  Replace FORM_ID with the numeric ID shown above (e.g. data-cf-form="3").
+— The ClickFuzz runtime renders the actual form fields at display time.
+— Do NOT write any <form> HTML, <input> fields, or submit buttons. The runtime owns all form markup.
+— Do NOT invent a form that is not listed above.
+— Contact Form: place its marker in the Contact or Footer section of the page.
+— Request a Quote: place its marker in a prominent CTA section if one fits naturally.
+— If no forms are listed above, omit all form markers.';
 }
 
 function clickfuzz_web_widget_instruction($preview_token)
@@ -431,6 +868,192 @@ Replace #XXXXXX with a single hex color (#RRGGBB or #RGB) that visually fits the
 — Choose a color that integrates naturally with the website and provides sufficient visual contrast for the chat button
 
 ' . $tag;
+}
+
+function clickfuzz_web_html_output_requirements()
+{
+    return <<<'REQ'
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+HTML OUTPUT REQUIREMENTS — MANDATORY
+These requirements apply to every ClickFuzz-generated website regardless of provider.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+DOCUMENT:
+The output must be a complete, single-file HTML document starting with <!DOCTYPE html>.
+Include valid <html>, <head>, and <body> elements.
+
+SEMANTIC LAYOUT — use these exact elements with no exceptions:
+— <header> element (not a div) as a direct child of <body>, containing the site logo/name and primary navigation.
+— Inside <header>, navigation links MUST be wrapped in a <nav> element (not a ul or div). Example: <header><nav>…</nav></header>.
+— <main> element containing the primary page content, sections, and hero areas.
+— <footer> element (not a div) as a direct child of <body> (or its outermost wrapper), containing contact info, links, and copyright.
+— Do NOT wrap the entire page in an arbitrary container div (e.g. .site-shell, .page-wrapper). <header>, <main>, and <footer> must be the top-level structural children of <body>.
+
+CSS — embed all styles:
+— Place all CSS inside a <style> tag in <head>.
+— Do not link external CSS frameworks (Bootstrap CDN, Tailwind CDN, etc.).
+— Google Fonts may be loaded via <link rel="preconnect"> + <link rel="stylesheet"> in <head>.
+
+RESPONSIVE DESIGN:
+— Mobile-first: single-column layout on small screens, multi-column on desktop (≥768px).
+— Use one CSS media query at 768px for desktop layout changes.
+— Navigation must collapse gracefully on mobile (hamburger or stacked menu).
+— All tap targets (buttons, links) must be large enough for touch use.
+
+LINKS:
+— Wrap every phone number in an <a href="tel:PHONENUMBER"> link (include country code).
+— Wrap every email address in an <a href="mailto:ADDRESS"> link.
+REQ;
+}
+
+function clickfuzz_web_core_generation_rules()
+{
+    return <<<'RULES'
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CLICKFUZZ INTEGRITY RULES — MANDATORY
+ClickFuzz enforces these rules for every provider.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+FACTUAL INTEGRITY — NEVER INVENT
+If verified source information does not support a factual statement, omit it rather than inventing it.
+Never invent or add any of the following unless directly supported by the verified source:
+— Customer reviews, testimonials, or star ratings
+— Awards, badges, or industry recognition
+— Guarantees or warranties
+— Certifications, licenses, or accreditations
+— Years in business or founding dates
+— Service areas, cities, or neighborhoods
+— Emergency or 24/7 availability
+— Team members, owners, or practitioners
+— Pricing, financing, or discounts
+— Statistics or performance claims
+— Business history or founding story
+— Any factual service claim or unsupported business assertion
+
+Fewer accurate sections is far better than more fabricated ones.
+If a section would require invented content, omit that section entirely.
+
+SOURCE AUTHORITY HIERARCHY
+1. ClickFuzz structured/verified source intelligence is authoritative.
+2. The original live source website may supplement or verify information where provider capabilities allow.
+3. When the live site conflicts with ClickFuzz structured data, ClickFuzz structured data wins.
+4. Model inference, general knowledge, or design preference is NEVER a valid source for factual business claims.
+
+BUSINESS IDENTITY PRESERVATION
+Preserve the verified business identity exactly:
+— Business name (do not reinterpret or rebrand)
+— Phone number and email
+— Location and address
+— Practitioner, owner, and team identities
+— Actual services offered
+— Actual pricing (do not remove verified pricing or invent pricing)
+— Credentials and qualifications as stated
+Do not reinterpret the business into a different category simply because alternative positioning sounds better.
+
+SOURCE LANGUAGE PRESERVATION — ABSOLUTE
+Preserve the customer-facing language of the source business website unless ClickFuzz explicitly instructs otherwise.
+Do NOT translate, rewrite into a different language, or replace source copy without explicit instruction.
+This applies to: headings, body copy, navigation labels, CTAs, testimonials, meta title and description.
+Example: a Czech business stays in Czech. A French business stays in French.
+
+TESTIMONIALS AND REVIEWS
+— Use only real reviews or testimonials supported by ClickFuzz source intelligence or the original website.
+— Light formatting edits are permitted; do not materially alter the meaning.
+— Never create composite or fictional testimonials.
+— If no real testimonials exist in the source, omit the testimonials section entirely.
+
+OWNER / TEAM IDENTITY AND IMAGERY
+— Never invent owners, practitioners, employees, or team members.
+— Never assign a person's name or role to an image unless ClickFuzz source intelligence confirms the association.
+— Never substitute a fictional person and present them as the actual owner or a team member.
+— Authentic owner or team images supplied by ClickFuzz are the authoritative identity imagery.
+— Generic contextual people imagery may only be used where it is clearly generic and not presented as the actual owner or staff.
+
+SERVICES / PRICING / LOCATIONS
+— Do not create additional services because they improve layout aesthetics.
+— Do not rename or reframe a service in a way that materially changes what the business offers.
+— Do not invent prices. Do not remove verified pricing unless the generation task explicitly requests it.
+— Do not invent service areas, cities, neighborhoods, or locations.
+
+PRICE AND DURATION BINDING
+When verified pricing exists in source content, each price must be presented only with its exact paired duration or service tier as it appears in the source.
+Do not cross-match prices and durations. Do not assign a price to a different service tier than it appears in the source.
+
+BUSINESS HOURS
+Do not state business hours unless they are explicitly present in the source content.
+If no hours are found in the source, omit the business hours section entirely.
+
+CREATIVE FREEDOM — THESE RULES RESTRICT FACTS, NOT DESIGN
+The rules above restrict factual invention only. Full creative freedom is retained for:
+layout, composition, typography, spacing, visual hierarchy, section structure, animation, and aesthetic direction.
+Maximum design freedom. Minimum factual freedom.
+RULES;
+}
+
+function clickfuzz_web_assemble_site_prompt($template, array $data)
+{
+    $has_core      = strpos($template, 'CORE_GENERATION_RULES_PLACEHOLDER') !== false;
+    $has_html_reqs = strpos($template, 'HTML_OUTPUT_RULES_PLACEHOLDER') !== false;
+    $preview_token = $data['preview_token'] ?? '';
+    $template = str_replace(
+        ['HTML_OUTPUT_RULES_PLACEHOLDER', 'COPYRIGHT_YEAR_PLACEHOLDER', 'WIDGET_INSTRUCTION_PLACEHOLDER', 'FORMS_INSTRUCTION_PLACEHOLDER', 'CORE_GENERATION_RULES_PLACEHOLDER'],
+        [clickfuzz_web_html_output_requirements(), clickfuzz_web_copyright_year_instruction(), clickfuzz_web_widget_instruction($preview_token), clickfuzz_web_forms_instruction(), clickfuzz_web_core_generation_rules()],
+        $template
+    );
+    $rendered = clickfuzz_web_render_prompt($template, $data);
+    if (!$has_core) {
+        $rendered .= "\n\n" . clickfuzz_web_core_generation_rules();
+    }
+    if (!$has_html_reqs) {
+        $rendered .= "\n\n" . clickfuzz_web_html_output_requirements();
+    }
+    $unresolved = [];
+    foreach (['HTML_OUTPUT_RULES_PLACEHOLDER', 'COPYRIGHT_YEAR_PLACEHOLDER', 'WIDGET_INSTRUCTION_PLACEHOLDER', 'FORMS_INSTRUCTION_PLACEHOLDER', 'CORE_GENERATION_RULES_PLACEHOLDER'] as $_token) {
+        if (strpos($rendered, $_token) !== false) {
+            $unresolved[] = $_token;
+        }
+    }
+    if ($unresolved) {
+        throw new RuntimeException('Generation prompt contains unresolved placeholders: ' . implode(', ', $unresolved));
+    }
+    return $rendered;
+}
+
+function clickfuzz_web_generation_brief_url($preview_token)
+{
+    return rtrim(base_url('pitchsnap/generation_brief/' . rawurlencode($preview_token)), '/');
+}
+
+function clickfuzz_web_manus_bootstrap_message($business_name, $source_url, $brief_url)
+{
+    return 'You are redesigning the website for this exact business:
+
+Business: ' . $business_name . '
+Canonical source website:
+' . $source_url . '
+
+Your complete ClickFuzz generation instructions are here:
+' . $brief_url . '
+
+MANDATORY:
+
+1. Fetch and read the complete ClickFuzz instruction page BEFORE beginning any research, browsing, design, or generation work.
+
+2. The ClickFuzz instruction page is authoritative for verified business identity, source intelligence, factual constraints, and generation requirements.
+
+3. Work ONLY on the business identified above and at the canonical source URL above.
+
+4. Never substitute another business, practitioner, website, search result, or similarly named company.
+
+5. Do not use search results or unrelated websites as substitutes for the canonical source.
+
+6. If the ClickFuzz instruction page cannot be accessed, STOP.
+
+7. If the canonical source website cannot be accessed, STOP.
+
+8. If information is missing, follow the ClickFuzz integrity rules. Do not infer another business or source.
+
+After reading the instruction page and canonical source, complete the redesign according to the ClickFuzz instructions.';
 }
 
 function clickfuzz_web_default_prompt()
@@ -459,24 +1082,7 @@ Use the IMAGE URLS to reference real photos in your design.
 
 {{source_content}}
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-ANTI-HALLUCINATION RULES — ABSOLUTE
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Only include facts directly supported by the source content above.
-Never invent or add:
-— Customer reviews, testimonials, or star ratings (unless shown in source)
-— Awards, badges, or industry recognition not mentioned
-— Guarantees or warranties not explicitly stated
-— Certifications or licenses not listed in source
-— Years in business or founding date if not stated
-— Service areas or cities not mentioned
-— 24/7 or emergency service if not stated
-— Team members not mentioned in source
-— Pricing, financing, or discount offers
-— Any factual business claim not in the source content
-
-If a section would require invented content, omit that section entirely.
-Fewer accurate sections is far better than more fabricated ones.
+CORE_GENERATION_RULES_PLACEHOLDER
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 DESIGN PHILOSOPHY
@@ -526,15 +1132,7 @@ Real Imagery:
 — Never use random placeholder services
 — If source content shows "COMPANY LOGO: unavailable", do not fabricate a logo URL
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-TECHNICAL REQUIREMENTS
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-— Complete single-file HTML with all CSS in a <style> tag in <head>
-— Google Fonts loaded via <link rel="preconnect"> + <link rel="stylesheet">
-— No external CSS frameworks (no Bootstrap, Tailwind, etc.)
-— Valid semantic HTML5 (header, nav, main, section, footer)
-— All phone numbers wrapped in <a href="tel:..."> links
-— All email addresses wrapped in <a href="mailto:..."> links
+HTML_OUTPUT_RULES_PLACEHOLDER
 
 COPYRIGHT_YEAR_PLACEHOLDER
 
@@ -543,15 +1141,35 @@ PITCHSNAP WIDGET — MANDATORY — DO NOT OMIT
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 WIDGET_INSTRUCTION_PLACEHOLDER
 
+FORMS_INSTRUCTION_PLACEHOLDER
+
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 OUTPUT: The complete HTML file, starting now with <!DOCTYPE html>
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 PROMPT;
     return str_replace(
-        ['COPYRIGHT_YEAR_PLACEHOLDER', 'WIDGET_INSTRUCTION_PLACEHOLDER'],
-        [clickfuzz_web_copyright_year_instruction(), clickfuzz_web_widget_instruction('{{preview_token}}')],
+        ['COPYRIGHT_YEAR_PLACEHOLDER', 'WIDGET_INSTRUCTION_PLACEHOLDER', 'FORMS_INSTRUCTION_PLACEHOLDER'],
+        [clickfuzz_web_copyright_year_instruction(), clickfuzz_web_widget_instruction('{{preview_token}}'), clickfuzz_web_forms_instruction()],
         $prompt
     );
+}
+
+function clickfuzz_web_manus_static_output_requirement()
+{
+    return <<<'REQ'
+TECHNICAL OUTPUT REQUIREMENT — MANUS PLATFORM
+
+The website must be built as fully pre-rendered static HTML. Do not use a JavaScript framework that defers content to the browser:
+— Do not use React, Vue, Next.js, Vite, or another framework/build runtime.
+— All visible page content must exist directly in the HTML — no client-side rendering.
+— Do not use an iframe as the main page container.
+— Lightweight JavaScript is allowed only for interactions (mobile nav, accordions, sliders, animations).
+— Images and fonts may use absolute HTTPS URLs.
+— The finished site must work when hosted independently outside Manus.
+— Do not include Manus editor scripts, analytics, or runtime dependencies in the website.
+
+This requirement affects implementation only. It must NOT reduce design freedom, visual quality, or creative direction.
+REQ;
 }
 
 function clickfuzz_web_manus_default_prompt()
@@ -572,51 +1190,231 @@ Visit this URL to verify details and supplement the structured data above. When 
 TASK:
 Create a professional, modern redesign that converts better than the original while keeping all real business information exactly as it appears on the source site.
 
-WHAT TO PRESERVE FROM THE ORIGINAL SITE:
-- Business name, logo, and brand colors
-- All real services and service descriptions
-- Phone number, email, and contact details
-- Location and service area (only what is stated on the site)
-- Real reviews and testimonials (only what is on the site)
-- Real certifications, licenses, and credentials (only what is visible)
-- Real team members and photos (only what is on the site)
+CORE_GENERATION_RULES_PLACEHOLDER
 
 IMPROVEMENT GOALS:
 {{desired_improvement}}
 
 DESIGN REQUIREMENTS:
 - Clean, modern layout optimized for {{vertical}} businesses
-- Mobile-responsive design
-- Clear, prominent calls-to-action (phone number, contact form, quote request)
+- Prominent calls-to-action — include the phone number in the header and in at least one CTA section
 - Use the real business branding and color scheme
 - Fast-loading, professional result
 
-ANTI-HALLUCINATION RULES — CRITICAL — DO NOT VIOLATE:
-Never invent or add anything not found on the original website, including:
-- Customer reviews, testimonials, star ratings, or quotes
-- Guarantees, warranties, or satisfaction pledges
-- Certifications, licenses, accreditations, or professional memberships
-- Awards, recognition, or industry ratings
-- Years in business or founding dates
-- Service areas, cities served, or coverage maps
-- Emergency availability or 24/7 claims
-- Pricing, estimates, or financing information
-- Team member names, titles, or bios not on the original site
-- Any factual claim not clearly visible on {{website_url}}
-
-If information is missing from the original site, omit that section rather than inventing content.
+HTML_OUTPUT_RULES_PLACEHOLDER
 
 COPYRIGHT_YEAR_PLACEHOLDER
 
-PITCHSNAP WIDGET — NON-NEGOTIABLE REQUIREMENT:
-WIDGET_INSTRUCTION_PLACEHOLDER
+FORMS_INSTRUCTION_PLACEHOLDER
+
+DO NOT INCLUDE any chat widget, floating contact button, or pop-up widget in the generated site.
+Do NOT add any ClickFuzz, Drift, Intercom, or similar chat/contact widget. A ClickFuzz chat widget is injected automatically after generation.
 
 FINAL STEP:
 When the redesign is complete, publish it as a live public website.
 PROMPT;
-    return str_replace(
-        ['COPYRIGHT_YEAR_PLACEHOLDER', 'WIDGET_INSTRUCTION_PLACEHOLDER'],
-        [clickfuzz_web_copyright_year_instruction(), clickfuzz_web_widget_instruction('{{preview_token}}')],
-        $prompt
+    return $prompt . "\n\n" . clickfuzz_web_manus_static_output_requirement();
+}
+
+/**
+ * Fetch the homepage HTML from a published Manus site URL.
+ * HTTPS only; 2 MB max; no retry (caller handles on-fail logic).
+ *
+ * @param  string $url  Validated HTTPS manus.space URL
+ * @return array  ['success' => bool, 'html' => string|null, 'error' => string|null]
+ */
+function clickfuzz_web_fetch_manus_html($url)
+{
+    if (strncmp($url, 'https://', 8) !== 0) {
+        return ['success' => false, 'html' => null, 'error' => 'Manus URL is not HTTPS.'];
+    }
+
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_MAXREDIRS      => 5,
+        CURLOPT_TIMEOUT        => 20,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_USERAGENT      => 'Mozilla/5.0 (compatible; ClickFuzz/1.0)',
+        CURLOPT_HTTPHEADER     => ['Accept: text/html,application/xhtml+xml'],
+    ]);
+    $raw  = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err  = curl_error($ch);
+    curl_close($ch);
+
+    if ($err) {
+        return ['success' => false, 'html' => null, 'error' => 'cURL: ' . $err];
+    }
+    if ($code < 200 || $code >= 300) {
+        return ['success' => false, 'html' => null, 'error' => 'HTTP ' . $code . ' from Manus URL.'];
+    }
+    if (empty($raw)) {
+        return ['success' => false, 'html' => null, 'error' => 'Empty response from Manus URL.'];
+    }
+
+    // Cap at 2 MB — the fetched Manus HTML shell is ~370 KB; this leaves plenty of headroom
+    $max_bytes = 2 * 1024 * 1024;
+    if (strlen($raw) > $max_bytes) {
+        $raw = substr($raw, 0, $max_bytes);
+    }
+
+    return ['success' => true, 'html' => (string) $raw, 'error' => null];
+}
+
+/**
+ * Strip Manus platform artifacts from fetched static HTML.
+ *
+ * Removes Manus editor scripts, analytics, ClickFuzz runtime (re-injected by
+ * clickfuzz_web_finalize_generated_html), PWA manifest, and platform meta tags
+ * (canonical, og:url) that would expose manus.space to search engines.
+ * Rewrites any root-relative asset paths to absolute Manus origin URLs as a
+ * defensive measure in case Manus includes any relative paths.
+ *
+ * @param  string $html      Raw HTML from cURL fetch
+ * @param  string $base_url  Published manus.space URL (e.g. https://xxx.manus.space/)
+ * @return string
+ */
+function clickfuzz_web_normalize_manus_html($html, $base_url)
+{
+    $parsed = parse_url($base_url);
+    $origin = ($parsed['scheme'] ?? 'https') . '://' . ($parsed['host'] ?? '');
+
+    // Rewrite root-relative href/src to absolute Manus origin so assets load from
+    // clickfuzz.com-hosted previews. Matches href="/..." and src="/..." but not "//".
+    $html = preg_replace_callback(
+        '/(\s(?:href|src)=["\'])(\/(?!\/)[^"\']*)["\']/',
+        function ($m) use ($origin) {
+            return $m[1] . $origin . $m[2] . '"';
+        },
+        $html
     );
+
+    // Remove Manus platform scripts (space editor — manuscdn.com CDN)
+    $html = preg_replace(
+        '/<script[^>]+src=["\'][^"\']*manuscdn\.com[^"\']*["\'][^>]*>\s*<\/script>/i',
+        '',
+        $html
+    );
+
+    // Remove third-party analytics (Plausible)
+    $html = preg_replace(
+        '/<script[^>]+src=["\'][^"\']*plausible\.io[^"\']*["\'][^>]*>\s*<\/script>/i',
+        '',
+        $html
+    );
+
+    // Remove any existing ClickFuzz runtime script tag — re-injected canonically by finalize
+    $html = preg_replace(
+        '/<script[^>]+src=["\'][^"\']*pitchsnap\/runtime\.js[^"\']*["\'][^>]*>\s*<\/script>/i',
+        '',
+        $html
+    );
+
+    // Remove Manus PWA manifest link (/__manus/ paths)
+    $html = preg_replace('/<link[^>]+href=["\'][^"\']*\/__manus\/[^"\']*["\'][^>]*>/i', '', $html);
+
+    // Remove canonical link exposing manus.space
+    $html = preg_replace('/<link[^>]+rel=["\']canonical["\'][^>]*>/i', '', $html);
+
+    // Remove og:url meta exposing manus.space URL
+    $html = preg_replace('/<meta[^>]+property=["\']og:url["\'][^>]*>/i', '', $html);
+
+    // Remove the inline Manus platform runtime script (id="manus-runtime") — this is the
+    // embedded space-editor bundle that calls back to api.manus.im and is not needed for
+    // static visual preview. The 's' flag allows '.' to span multiple lines.
+    $html = preg_replace(
+        '/<script\b[^>]*\bid=["\']manus-runtime["\'][^>]*>.*?<\/script>/si',
+        '',
+        $html
+    );
+
+    return $html;
+}
+
+// -------------------------------------------------------------------------
+
+/**
+ * Reject obvious SPA shells that lack real visible content in the HTML.
+ * Returns an error string on failure, empty string on pass.
+ *
+ * @param  string $html  Fetched Manus HTML
+ * @return string  Error description, or '' if valid static HTML
+ */
+function clickfuzz_web_validate_manus_static($html)
+{
+    if (strlen($html) < 2000) {
+        return 'Manus HTML is too short to be a complete website (' . strlen($html) . ' bytes).';
+    }
+
+    if (stripos($html, '<html') === false || stripos($html, '<body') === false) {
+        return 'Manus HTML is missing required <html>/<body> structure.';
+    }
+
+    // Reject obvious React/Vite SPA shells: a lone <div id="root"> with a module script
+    // but no substantial visible text content in the HTML itself.
+    $has_root_div  = (bool) preg_match('/<div\s[^>]*\bid=["\']root["\'][^>]*>\s*<\/div>/i', $html);
+    $has_module_js = (bool) preg_match('/<script[^>]+\btype=["\']module["\'][^>]*\bsrc=[^>]+>/i', $html);
+    if ($has_root_div && $has_module_js) {
+        // Strip all tags and check whether substantial text content remains
+        $text = trim(strip_tags($html));
+        if (strlen($text) < 200) {
+            return 'Manus produced a React/Vite SPA shell — visible content depends on JS rendering. Static HTML is required.';
+        }
+    }
+
+    // Reject iframe-as-site pattern
+    if (preg_match('/<iframe[^>]+\bid=["\']cf-manus-site["\'][^>]*>/i', $html)) {
+        return 'Manus HTML contains an iframe wrapper instead of standalone static content.';
+    }
+
+    // Require meaningful visible text content directly in the HTML
+    $text_content = trim(strip_tags($html));
+    if (strlen($text_content) < 300) {
+        return 'Manus HTML has insufficient visible text content (' . strlen($text_content) . ' chars). Static output required.';
+    }
+
+    return '';
+}
+
+// -------------------------------------------------------------------------
+
+/**
+ * Shared ClickFuzz finalization applied after provider-specific normalization.
+ *
+ * Injects the canonical ClickFuzz runtime widget, validates, and deploys to the
+ * /previews/{token}/ directory. Used by both Anthropic and Manus completion paths.
+ *
+ * @param  string $html           Normalized HTML ready for ClickFuzz hosting
+ * @param  object $website        Redesign record (needs id, lead_id, preview_token)
+ * @param  string $primary_color  Optional hex color extracted from an existing widget tag
+ * @return array  ['success' => bool, 'html' => string|null, 'url' => string|null, 'error' => string|null]
+ */
+function clickfuzz_web_finalize_generated_html($html, $website, $primary_color = '')
+{
+    $ps_site = clickfuzz_web_ensure_site($website->id, $website->lead_id ?? null);
+    $widget  = clickfuzz_web_runtime_script_tag(
+        $website->preview_token,
+        $ps_site ? $ps_site->site_token : '',
+        $primary_color
+    );
+
+    if (stripos($html, '</body>') !== false) {
+        $html = str_ireplace('</body>', $widget . "\n</body>", $html);
+    } else {
+        $html .= "\n" . $widget;
+    }
+
+    $validation_error = clickfuzz_web_validate_html($html);
+    if ($validation_error) {
+        return ['success' => false, 'html' => null, 'url' => null, 'error' => $validation_error];
+    }
+
+    $deploy = clickfuzz_web_deploy_preview($website->preview_token, $html);
+    if (!$deploy['success']) {
+        return ['success' => false, 'html' => null, 'url' => null, 'error' => $deploy['error']];
+    }
+
+    return ['success' => true, 'html' => $html, 'url' => $deploy['url'], 'error' => null];
 }

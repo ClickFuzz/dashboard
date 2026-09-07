@@ -77,6 +77,17 @@ function clickfuzz_web_cron_run()
                 }
             }
 
+            $ps_site_for_forms = clickfuzz_web_ensure_site($website->id, $website->lead_id ?? null);
+            $available_forms   = '';
+            if ($ps_site_for_forms) {
+                $site_forms = $CI->pitchsnap_model->get_forms_for_site($ps_site_for_forms->id);
+                $form_lines = [];
+                foreach ($site_forms as $sf) {
+                    $form_lines[] = 'Form ID ' . $sf->id . ': ' . $sf->name;
+                }
+                $available_forms = implode("\n", $form_lines);
+            }
+
             $prompt_data = [
                 'business_name'       => $lead ? ($lead->company ?: $lead->name) : '',
                 'email'               => $lead ? $lead->email        : '',
@@ -88,18 +99,41 @@ function clickfuzz_web_cron_run()
                 'vertical'            => $vertical,
                 'preview_token'       => $website->preview_token       ?? '',
                 'source_content'      => $source_content,
+                'available_forms'     => $available_forms,
             ];
 
             $prompt_key = ($provider_name === 'manus')
                 ? 'pitchsnap_manus_prompt'
                 : 'pitchsnap_generation_prompt';
 
-            $rendered = clickfuzz_web_render_prompt(get_option($prompt_key), $prompt_data);
+            $template = get_option($prompt_key);
+            if (empty(trim((string) $template))) {
+                $template = ($provider_name === 'manus')
+                    ? clickfuzz_web_manus_default_prompt()
+                    : clickfuzz_web_default_prompt();
+            }
+            $rendered = clickfuzz_web_assemble_site_prompt($template, $prompt_data);
+
+            if ($generator->is_async()) {
+                // Always enforce static HTML requirement in the Manus brief, regardless of
+                // which prompt template is active (DB setting or default function).
+                if (strpos($rendered, 'TECHNICAL OUTPUT REQUIREMENT') === false) {
+                    $rendered .= "\n\n" . clickfuzz_web_manus_static_output_requirement();
+                }
+            }
+
             $CI->pitchsnap_model->save_generation_prompt($website->id, $rendered);
 
             if ($generator->is_async()) {
                 // ----- Manus async path -----
-                $result = $generator->start($rendered);
+                // Full brief stored in generation_prompt; send only the bootstrap anchor to Manus
+                $brief_url  = clickfuzz_web_generation_brief_url($website->preview_token ?? '');
+                $manus_task = clickfuzz_web_manus_bootstrap_message(
+                    $prompt_data['business_name'] ?: 'the business',
+                    $prompt_data['website_url'],
+                    $brief_url
+                );
+                $result = $generator->start($manus_task);
 
                 if ($result['success']) {
                     $CI->pitchsnap_model->save_manus_task_started($website->id, $result['task_id'], 'manus');
@@ -113,10 +147,11 @@ function clickfuzz_web_cron_run()
                         // Fetch source content with full Anthropic guardrail profile
                         $fb_source  = clickfuzz_web_fetch_source($website->original_url ?? '', clickfuzz_web_guardrail_profile('anthropic'));
                         $fb_data    = array_merge($prompt_data, ['source_content' => $fb_source]);
-                        $fb_rendered = clickfuzz_web_render_prompt(
-                            get_option('pitchsnap_generation_prompt'),
-                            $fb_data
-                        );
+                        $fb_template = get_option('pitchsnap_generation_prompt');
+                        if (empty(trim((string) $fb_template))) {
+                            $fb_template = clickfuzz_web_default_prompt();
+                        }
+                        $fb_rendered = clickfuzz_web_assemble_site_prompt($fb_template, $fb_data);
                         $CI->pitchsnap_model->save_generation_prompt($website->id, $fb_rendered);
                         $fb_gen    = new Pitchsnap_generator('anthropic');
                         $fb_result = $fb_gen->generate($fb_rendered);
@@ -126,39 +161,21 @@ function clickfuzz_web_cron_run()
                             if (preg_match('/^```(?:html)?\s*([\s\S]+?)\s*```$/i', trim($html), $m)) {
                                 $html = $m[1];
                             }
-                            $html = preg_replace_callback(
-                                '/<script[^>]+src=["\']([^"\']+)["\'][^>]*>\s*<\/script>/i',
-                                function ($m) {
-                                    return (strpos($m[1], 'clickfuzz.com/dashboard/pitchsnap/runtime.js') !== false)
-                                        ? $m[0] : '';
-                                },
-                                $html
-                            );
-                            // Strip all external scripts; re-inject canonical ClickFuzz Web widget with site token
+                            // Anthropic-specific: extract primary color before stripping all scripts
                             $_ps_color = '';
                             if (preg_match('/<script[^>]+pitchsnap\/runtime\.js[^>]*\bdata-primary-color=["\']([^"\']{1,20})["\'][^>]*>/i', $html, $_m)) {
                                 $_c = trim($_m[1]);
                                 if (preg_match('/^#[0-9A-Fa-f]{3}$|^#[0-9A-Fa-f]{6}$/', $_c)) { $_ps_color = $_c; }
                             }
-                            $html     = preg_replace('/<script[^>]+\bsrc=[^>]*>\s*<\/script>/i', '', $html);
-                            $ps_site  = clickfuzz_web_ensure_site($website->id, $website->lead_id ?? null);
-                            $widget   = clickfuzz_web_runtime_script_tag($website->preview_token, $ps_site ? $ps_site->site_token : '', $_ps_color);
-                            if (stripos($html, '</body>') !== false) {
-                                $html = str_ireplace('</body>', $widget . "\n</body>", $html);
+                            $html = preg_replace('/<script[^>]+\bsrc=[^>]*>\s*<\/script>/i', '', $html);
+
+                            $finalized = clickfuzz_web_finalize_generated_html($html, $website, $_ps_color);
+                            if (!$finalized['success']) {
+                                $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus quota; Anthropic fallback validation: ' . $finalized['error']);
                             } else {
-                                $html .= "\n" . $widget;
-                            }
-                            $validation_error = clickfuzz_web_validate_html($html);
-                            if ($validation_error) {
-                                $CI->pitchsnap_model->mark_generation_failed($website->id, 'Anthropic fallback validation: ' . $validation_error);
-                            } else {
-                                $deploy = clickfuzz_web_deploy_preview($website->preview_token, $html);
-                                if ($deploy['success']) {
-                                    $CI->pitchsnap_model->mark_generation_success($website->id, $fb_result, 'anthropic', $deploy['url']);
-                                    log_activity('ClickFuzz Web: Anthropic fallback succeeded [Website ID: ' . $website->id . ']');
-                                } else {
-                                    $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus quota; Anthropic deploy failed: ' . $deploy['error']);
-                                }
+                                $fb_result['result'] = $finalized['html'];
+                                $CI->pitchsnap_model->mark_generation_success($website->id, $fb_result, 'anthropic', $finalized['url'], 'anthropic');
+                                log_activity('ClickFuzz Web: Anthropic fallback succeeded [Website ID: ' . $website->id . ']');
                             }
                         } else {
                             $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus quota; Anthropic fallback failed: ' . $fb_result['error']);
@@ -180,44 +197,23 @@ function clickfuzz_web_cron_run()
                         $html = $m[1];
                     }
                     // Strip any external <script src> tags that aren't the ClickFuzz Web runtime
-                    $html = preg_replace_callback(
-                        '/<script[^>]+src=["\']([^"\']+)["\'][^>]*>\s*<\/script>/i',
-                        function ($m) {
-                            return (strpos($m[1], 'clickfuzz.com/dashboard/pitchsnap/runtime.js') !== false)
-                                ? $m[0] : '';
-                        },
-                        $html
-                    );
-
-                    // Strip all external scripts; re-inject canonical ClickFuzz Web widget with site token
+                    // Anthropic-specific: extract primary color from AI-generated runtime tag before stripping all scripts
                     $_ps_color = '';
                     if (preg_match('/<script[^>]+pitchsnap\/runtime\.js[^>]*\bdata-primary-color=["\']([^"\']{1,20})["\'][^>]*>/i', $html, $_m)) {
                         $_c = trim($_m[1]);
                         if (preg_match('/^#[0-9A-Fa-f]{3}$|^#[0-9A-Fa-f]{6}$/', $_c)) { $_ps_color = $_c; }
                     }
-                    $html     = preg_replace('/<script[^>]+\bsrc=[^>]*>\s*<\/script>/i', '', $html);
-                    $ps_site  = clickfuzz_web_ensure_site($website->id, $website->lead_id ?? null);
-                    $widget   = clickfuzz_web_runtime_script_tag($website->preview_token, $ps_site ? $ps_site->site_token : '', $_ps_color);
-                    if (stripos($html, '</body>') !== false) {
-                        $html = str_ireplace('</body>', $widget . "\n</body>", $html);
-                    } else {
-                        $html .= "\n" . $widget;
-                    }
+                    // Anthropic-specific: strip ALL external scripts (AI hallucinations); runtime re-injected by finalize
+                    $html = preg_replace('/<script[^>]+\bsrc=[^>]*>\s*<\/script>/i', '', $html);
 
-                    $validation_error = clickfuzz_web_validate_html($html);
-                    if ($validation_error) {
-                        $CI->pitchsnap_model->mark_generation_failed($website->id, 'Validation: ' . $validation_error);
-                        log_activity('ClickFuzz Web: HTML validation failed [Website ID: ' . $website->id . '] ' . $validation_error);
+                    $finalized = clickfuzz_web_finalize_generated_html($html, $website, $_ps_color);
+                    if (!$finalized['success']) {
+                        $CI->pitchsnap_model->mark_generation_failed($website->id, 'Validation: ' . $finalized['error']);
+                        log_activity('ClickFuzz Web: HTML validation/deploy failed [Website ID: ' . $website->id . '] ' . $finalized['error']);
                     } else {
-                        $deploy = clickfuzz_web_deploy_preview($website->preview_token, $html);
-                        if ($deploy['success']) {
-                            $result['result'] = $html; // store cleaned HTML
-                            $CI->pitchsnap_model->mark_generation_success($website->id, $result, 'anthropic', $deploy['url']);
-                            log_activity('ClickFuzz Web: Anthropic succeeded [Website ID: ' . $website->id . ', URL: ' . $deploy['url'] . ']');
-                        } else {
-                            $CI->pitchsnap_model->mark_generation_failed($website->id, 'Deploy failed: ' . $deploy['error']);
-                            log_activity('ClickFuzz Web: Deploy failed [Website ID: ' . $website->id . '] ' . $deploy['error']);
-                        }
+                        $result['result'] = $finalized['html'];
+                        $CI->pitchsnap_model->mark_generation_success($website->id, $result, 'anthropic', $finalized['url'], 'anthropic');
+                        log_activity('ClickFuzz Web: Anthropic succeeded [Website ID: ' . $website->id . ', URL: ' . $finalized['url'] . ']');
                     }
                 } else {
                     $CI->pitchsnap_model->mark_generation_failed($website->id, $result['error']);
@@ -264,7 +260,8 @@ function clickfuzz_web_cron_run()
 
     // -----------------------------------------------------------------------
     // Phase 3: Poll Manus websites that are deploying
-    //          published → store URL, review_required; failed → fail
+    //          published → fetch static HTML → validate → normalize → finalize
+    //          → generation_result → review_required
     // -----------------------------------------------------------------------
 
     $publishing = $CI->pitchsnap_model->get_publishing_manus(5);
@@ -275,8 +272,41 @@ function clickfuzz_web_cron_run()
             $status    = $generator->poll_publish($website->provider_website_id);
 
             if ($status['status'] === 'published') {
-                $CI->pitchsnap_model->mark_manus_complete($website->id, $status['url']);
-                log_activity('ClickFuzz Web: Manus website live [Website ID: ' . $website->id . ', URL: ' . $status['url'] . ']');
+                $manus_url = $status['url'];
+                $fetch     = clickfuzz_web_fetch_manus_html($manus_url);
+                if (!$fetch['success']) {
+                    $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus HTML fetch failed: ' . $fetch['error']);
+                    log_activity('ClickFuzz Web: Manus HTML fetch failed [Website ID: ' . $website->id . '] ' . $fetch['error']);
+                } else {
+                    // Strip any preamble text before <!DOCTYPE (AI models sometimes prepend commentary)
+                if (($doctype_pos = stripos($fetch['html'], '<!doctype')) !== false && $doctype_pos > 0) {
+                    $fetch['html'] = substr($fetch['html'], $doctype_pos);
+                }
+                $static_error = clickfuzz_web_validate_manus_static($fetch['html']);
+                    if ($static_error) {
+                        $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus did not produce static HTML: ' . $static_error);
+                        log_activity('ClickFuzz Web: Manus static validation failed [Website ID: ' . $website->id . '] ' . $static_error);
+                    } else {
+                        // Primary brand color stored in generation_prompt as "Primary: #XXXXXX"
+                        $_manus_color = '';
+                        if (!empty($website->generation_prompt) &&
+                            preg_match('/^Primary:\s*(#[0-9A-Fa-f]{3,6})\s*$/im', $website->generation_prompt, $_mc)) {
+                            $_manus_color = trim($_mc[1]);
+                        }
+
+                        $html      = clickfuzz_web_normalize_manus_html($fetch['html'], $manus_url);
+                        $finalized = clickfuzz_web_finalize_generated_html($html, $website, $_manus_color);
+
+                        if (!$finalized['success']) {
+                            $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus finalize failed: ' . $finalized['error']);
+                            log_activity('ClickFuzz Web: Manus finalize failed [Website ID: ' . $website->id . '] ' . $finalized['error']);
+                        } else {
+                            $manus_result = ['result' => $finalized['html'], 'model' => null];
+                            $CI->pitchsnap_model->mark_generation_success($website->id, $manus_result, 'manus', $finalized['url'], 'manus:' . $website->provider_project_id);
+                            log_activity('ClickFuzz Web: Manus generation succeeded [Website ID: ' . $website->id . ', URL: ' . $finalized['url'] . ']');
+                        }
+                    }
+                }
             } elseif ($status['status'] === 'failed' || $status['status'] === 'error') {
                 $CI->pitchsnap_model->mark_generation_failed($website->id, 'Website deployment failed: ' . ($status['error'] ?? ''));
                 log_activity('ClickFuzz Web: Manus deployment failed [Website ID: ' . $website->id . ']');
@@ -285,6 +315,68 @@ function clickfuzz_web_cron_run()
         } catch (Exception $e) {
             $CI->pitchsnap_model->mark_generation_failed($website->id, $e->getMessage());
             log_activity('ClickFuzz Web: Publish poll exception [Website ID: ' . $website->id . '] ' . $e->getMessage());
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase 4: Generate internal pages queued for AI generation
+    //          Pages with generation_status='generating' → Anthropic sync
+    // -----------------------------------------------------------------------
+
+    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_generation_helper.php';
+
+    $pages_to_generate = $CI->pitchsnap_model->get_pages_for_generation(5);
+
+    foreach ($pages_to_generate as $page) {
+        try {
+            clickfuzz_web_generate_page($page);
+        } catch (Exception $e) {
+            $CI->pitchsnap_model->mark_page_generation_failed($page->id, $e->getMessage());
+            log_activity('ClickFuzz Web: Page generation exception [Page #' . $page->id . '] ' . $e->getMessage());
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase 5: Poll pending Cloudflare Custom Hostname statuses
+    //          connected → mark Connected and stop polling
+    //          failed    → mark Failed and stop polling
+    //          pending   → leave for next cron run
+    // -----------------------------------------------------------------------
+
+    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_cloudflare_helper.php';
+
+    $pending_cf = $CI->pitchsnap_model->get_pending_cf_hostnames(20);
+    foreach ($pending_cf as $domain) {
+        try {
+            $cf_result = clickfuzz_web_cf_check_hostname($domain->cf_hostname_id);
+            if ($cf_result['status'] !== 'pending') {
+                $CI->pitchsnap_model->update_cf_status($domain->id, $cf_result['status']);
+                log_activity('ClickFuzz Web: CF hostname ' . $cf_result['status'] . ' [Domain ID: ' . $domain->id . ', Hostname: ' . $domain->hostname . ']');
+            }
+        } catch (Exception $e) {
+            log_activity('ClickFuzz Web: CF poll exception [Domain ID: ' . $domain->id . '] ' . $e->getMessage());
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase 6: Poll pending apex domains
+    //          connected → mark connected and stop polling
+    //          other     → leave pending (API/network failures do not destroy config)
+    // -----------------------------------------------------------------------
+
+    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_apex_helper.php';
+
+    $pending_apex = $CI->pitchsnap_model->get_pending_apex_domains(20);
+    foreach ($pending_apex as $domain) {
+        try {
+            $apex_result = clickfuzz_web_apex_status_check($domain->hostname);
+            if ($apex_result['success'] && $apex_result['status'] === 'connected') {
+                $CI->pitchsnap_model->update_apex_status($domain->id, 'connected');
+                log_activity('ClickFuzz Web: Apex connected [Domain ID: ' . $domain->id . ', Hostname: ' . $domain->hostname . ']');
+            }
+            // pending or API failure: leave as pending
+        } catch (Exception $e) {
+            log_activity('ClickFuzz Web: Apex poll exception [Domain ID: ' . $domain->id . '] ' . $e->getMessage());
         }
     }
 }
@@ -330,6 +422,11 @@ function clickfuzz_web_register_email_templates()
             'pitchsnap-website-published',
             'ClickFuzz Web — Your Website Is Now Live',
             'Hi {company},<br><br>Your website is now live at: <a href="{production_website_url}">{production_website_url}</a>',
+        ],
+        [
+            'pitchsnap-onboarding',
+            'Let\'s get your website started',
+            'Hi {{contact_firstname}},<br><br>Your payment was successful and we\'re ready to get started on your website.<br><br>The next step is to complete your onboarding. This gives us the business information we need to build your website and configure your account.<br><br>Complete your onboarding here:<br><br><a href="{{onboarding-link}}">{{onboarding-link}}</a><br><br>You can return to this link later if you need to update your information.<br><br>Thanks,<br>ClickFuzz',
         ],
     ];
 

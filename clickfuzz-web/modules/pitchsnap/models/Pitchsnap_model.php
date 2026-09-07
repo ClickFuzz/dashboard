@@ -8,15 +8,45 @@ class Pitchsnap_model extends App_Model
     private $agreement_table;
     private $log_table;
     private $domain_table;
+    private $pages_table;
+    private $media_table;
+    private $page_media_table;
+    private $page_generations_table;
+    private $flow_table;
+    private $section_table;
+    private $question_table;
+    private $forms_table;
+    private $placements_table;
+    private $submissions_table;
+    private $destinations_table;
+    private $usage_tags_table;
+    private $question_tags_table;
+    private $site_data_table;
+    private $onboarding_links_table;
 
     public function __construct()
     {
         parent::__construct();
-        $this->table            = db_prefix() . 'pitchsnap_redesigns';
-        $this->site_table       = db_prefix() . 'pitchsnap_sites';
-        $this->agreement_table  = db_prefix() . 'pitchsnap_agreements';
-        $this->log_table        = db_prefix() . 'pitchsnap_logs';
-        $this->domain_table     = db_prefix() . 'pitchsnap_site_domains';
+        $this->table                  = db_prefix() . 'pitchsnap_redesigns';
+        $this->site_table             = db_prefix() . 'pitchsnap_sites';
+        $this->agreement_table        = db_prefix() . 'pitchsnap_agreements';
+        $this->log_table              = db_prefix() . 'pitchsnap_logs';
+        $this->domain_table           = db_prefix() . 'pitchsnap_site_domains';
+        $this->pages_table            = db_prefix() . 'pitchsnap_pages';
+        $this->media_table            = db_prefix() . 'pitchsnap_site_media';
+        $this->page_media_table       = db_prefix() . 'pitchsnap_page_media';
+        $this->page_generations_table = db_prefix() . 'pitchsnap_page_generations';
+        $this->flow_table             = db_prefix() . 'pitchsnap_onboarding_flows';
+        $this->section_table          = db_prefix() . 'pitchsnap_onboarding_sections';
+        $this->question_table         = db_prefix() . 'pitchsnap_onboarding_questions';
+        $this->forms_table            = db_prefix() . 'pitchsnap_forms';
+        $this->placements_table       = db_prefix() . 'pitchsnap_form_placements';
+        $this->submissions_table      = db_prefix() . 'pitchsnap_form_submissions';
+        $this->destinations_table     = db_prefix() . 'pitchsnap_ghl_destinations';
+        $this->usage_tags_table       = db_prefix() . 'pitchsnap_onboarding_usage_tags';
+        $this->question_tags_table    = db_prefix() . 'pitchsnap_onboarding_question_tags';
+        $this->site_data_table        = db_prefix() . 'pitchsnap_site_data';
+        $this->onboarding_links_table = db_prefix() . 'pitchsnap_onboarding_links';
     }
 
     // -----------------------------------------------------------------------
@@ -88,6 +118,64 @@ class Pitchsnap_model extends App_Model
         if ($insert_id) {
             log_activity('PitchSnap: Website record created [Website ID: ' . $insert_id . ', Lead ID: ' . ($data['lead_id'] ?? '?') . ']');
             return $insert_id;
+        }
+
+        return false;
+    }
+
+    /**
+     * Clone a redesign row into a new N+1 version. Copies lead/intake/provider
+     * fields from the source; generation result, task IDs, and preview are blank.
+     * The new row starts as non-primary with status 'new'.
+     */
+    public function create_version_from($source_id)
+    {
+        $source = $this->db->where('id', (int) $source_id)->get($this->table)->row();
+        if (!$source) { return false; }
+
+        $data = [
+            'lead_id'              => $source->lead_id,
+            'original_url'         => $source->original_url      ?? null,
+            'vertical'             => $source->vertical           ?? 'Local Business',
+            'provider'             => $source->provider           ?? null,
+            'parent_redesign_id'   => (int) $source_id,
+            'intake_role'          => $source->intake_role        ?? null,
+            'intake_company_size'  => $source->intake_company_size ?? null,
+            'intake_improvement'   => $source->intake_improvement  ?? null,
+            'is_primary'           => 0,
+            'status'               => 'new',
+            'preview_token'        => $this->generate_token(),
+            'dateadded'            => date('Y-m-d H:i:s'),
+        ];
+
+        $this->db->set('dateupdated', 'NOW()', false);
+        $this->db->insert($this->table, $data);
+        $new_id = $this->db->insert_id();
+
+        if ($new_id) {
+            // Clone the parent site record so all publishing functions work on the new version row
+            $parent_site = $this->get_site_by_website_id((int) $source_id);
+            if (!$parent_site && $source->lead_id) {
+                $parent_site = $this->get_site_by_lead_id($source->lead_id);
+            }
+            if ($parent_site) {
+                $this->create_site([
+                    'client_id'        => $parent_site->client_id       ?? null,
+                    'source_website_id'=> $new_id,
+                    'source_lead_id'   => $source->lead_id              ?? null,
+                    'site_token'       => $this->generate_token(),
+                    'status'           => 'preview',
+                    'invoice_id'       => $parent_site->invoice_id      ?? null,
+                    'subscription_id'  => $parent_site->subscription_id ?? null,
+                    'publish_type'     => $parent_site->publish_type    ?? 'html',
+                    'wp_site_url'      => $parent_site->wp_site_url     ?? null,
+                    'wp_username'      => $parent_site->wp_username     ?? null,
+                    'wp_app_password'  => $parent_site->wp_app_password ?? null,
+                    'wp_page_id'       => $parent_site->wp_page_id      ?? null,
+                ]);
+            }
+            log_activity('ClickFuzz Web: Version created from Website ID ' . (int) $source_id . ' → new Website ID ' . $new_id);
+            return $new_id;
         }
 
         return false;
@@ -165,6 +253,24 @@ class Pitchsnap_model extends App_Model
             ]);
     }
 
+    /**
+     * Reset a completed Manus site back to 'generating' so the cron re-polls
+     * the task after a modification message has been sent. Clears the old
+     * provider_website_id so Phase 2 re-publishes and Phase 3 re-fetches.
+     */
+    public function reset_for_modify($id)
+    {
+        $this->db
+            ->set('dateupdated', 'NOW()', false)
+            ->where('id', (int) $id)
+            ->update($this->table, [
+                'status'              => 'generating',
+                'generation_error'    => null,
+                'generated_at'        => null,
+                'provider_website_id' => null,
+            ]);
+    }
+
     // -----------------------------------------------------------------------
     // Generation lifecycle — Phase 3: Poll publish status
     // -----------------------------------------------------------------------
@@ -192,13 +298,17 @@ class Pitchsnap_model extends App_Model
                 'preview_url'      => $url,
                 'generation_error' => null,
             ]);
+        $row = $this->db->select('lead_id')->where('id', (int) $id)->get($this->table)->row();
+        if ($row && !empty($row->lead_id)) {
+            $this->set_primary_version((int) $id, (int) $row->lead_id);
+        }
     }
 
     // -----------------------------------------------------------------------
     // Generation lifecycle — Anthropic (synchronous)
     // -----------------------------------------------------------------------
 
-    public function mark_generation_success($id, array $result, $provider_name = 'anthropic', $preview_url = null)
+    public function mark_generation_success($id, array $result, $provider_name = 'anthropic', $preview_url = null, $generation_source = null)
     {
         $fields = [
             'status'            => 'review_required',
@@ -211,12 +321,19 @@ class Pitchsnap_model extends App_Model
         if ($preview_url !== null) {
             $fields['preview_url'] = $preview_url;
         }
+        if ($generation_source !== null) {
+            $fields['generation_source'] = $generation_source;
+        }
 
         $this->db
             ->set('dateupdated', 'NOW()', false)
             ->set('generated_at', 'NOW()', false)
             ->where('id', (int) $id)
             ->update($this->table, $fields);
+        $row = $this->db->select('lead_id')->where('id', (int) $id)->get($this->table)->row();
+        if ($row && !empty($row->lead_id)) {
+            $this->set_primary_version((int) $id, (int) $row->lead_id);
+        }
     }
 
     public function mark_generation_failed($id, $error_message)
@@ -372,12 +489,16 @@ class Pitchsnap_model extends App_Model
             ->update($this->table, ['preview_url' => $url]);
     }
 
-    public function save_html($id, $html)
+    public function save_html($id, $html, $generation_source = null)
     {
+        $fields = ['generation_result' => $html];
+        if ($generation_source !== null) {
+            $fields['generation_source'] = $generation_source;
+        }
         $this->db
             ->set('dateupdated', 'NOW()', false)
             ->where('id', (int) $id)
-            ->update($this->table, ['generation_result' => $html]);
+            ->update($this->table, $fields);
     }
 
     public function lock_for_modification($id)
@@ -441,6 +562,16 @@ class Pitchsnap_model extends App_Model
             ->where('dateupdated < DATE_SUB(NOW(), INTERVAL 10 MINUTE)', null, false)
             ->set('dateupdated', 'NOW()', false)
             ->update($this->table, ['status' => 'review_required']);
+
+        // Rescue any records stuck in 'finalizing' from the retired canonicalization flow.
+        $this->db
+            ->where('status', 'finalizing')
+            ->where('dateupdated < DATE_SUB(NOW(), INTERVAL 30 MINUTE)', null, false)
+            ->set('dateupdated', 'NOW()', false)
+            ->update($this->table, [
+                'status'           => 'sent',
+                'generation_error' => 'Finalization path retired; retry Approve Design.',
+            ]);
     }
 
     // -----------------------------------------------------------------------
@@ -497,8 +628,29 @@ class Pitchsnap_model extends App_Model
 
     public function get_site_by_website_id($website_id)
     {
-        return $this->db
+        $site = $this->db
             ->where('source_website_id', (int) $website_id)
+            ->limit(1)
+            ->get($this->site_table)
+            ->row();
+
+        if (!$site) {
+            // Fallback for N+1 version rows whose site record points to the parent.
+            // Covers existing versions created before site-record cloning was introduced.
+            $entry = $this->db->where('id', (int) $website_id)->get($this->table)->row();
+            if ($entry && $entry->lead_id) {
+                $site = $this->get_site_by_lead_id($entry->lead_id);
+            }
+        }
+
+        return $site;
+    }
+
+    public function get_site_by_lead_id($lead_id)
+    {
+        return $this->db
+            ->where('source_lead_id', (int) $lead_id)
+            ->order_by('id', 'DESC')
             ->limit(1)
             ->get($this->site_table)
             ->row();
@@ -525,6 +677,11 @@ class Pitchsnap_model extends App_Model
         }
         $this->db->where('id', (int) $id)->update($this->site_table, $data);
         return $this->db->affected_rows() > 0;
+    }
+
+    public function is_site_published($site)
+    {
+        return !empty($site) && isset($site->status) && $site->status === 'published';
     }
 
     public function is_slug_available($slug)
@@ -583,23 +740,29 @@ class Pitchsnap_model extends App_Model
                         ->count_all_results($this->domain_table) === 0;
     }
 
-    public function save_custom_domain($site_id, $hostname)
+    public function save_custom_domain($site_id, $hostname, $cf_hostname_id = null, $cf_status = null, $apex_status = null)
     {
         $site_id  = (int) $site_id;
         $existing = $this->get_custom_domain_for_site($site_id);
         $now      = date('Y-m-d H:i:s');
+        $extra    = [];
+        if ($cf_hostname_id !== null) { $extra['cf_hostname_id'] = $cf_hostname_id; }
+        if ($cf_status !== null)      { $extra['cf_status']      = $cf_status; }
+        if ($apex_status !== null)    { $extra['apex_status']    = $apex_status; }
+
         if ($existing) {
             $this->db->where('id', (int) $existing->id)
-                     ->update($this->domain_table, [
-                         'hostname'             => $hostname,
-                         'verification_status'  => 'pending',
-                         'verified_at'          => null,
-                         'ssl_status'           => 'pending',
-                         'dateupdated'          => $now,
-                     ]);
+                     ->update($this->domain_table, array_merge([
+                         'hostname'            => $hostname,
+                         'verification_status' => 'pending',
+                         'verified_at'         => null,
+                         'ssl_status'          => 'pending',
+                         'apex_status'         => null,
+                         'dateupdated'         => $now,
+                     ], $extra));
             return (int) $existing->id;
         }
-        return $this->create_site_domain([
+        return $this->create_site_domain(array_merge([
             'site_id'             => $site_id,
             'hostname'            => $hostname,
             'domain_type'         => 'custom',
@@ -608,8 +771,9 @@ class Pitchsnap_model extends App_Model
             'verification_status' => 'pending',
             'verified_at'         => null,
             'ssl_status'          => 'pending',
+            'apex_status'         => null,
             'dateadded'           => $now,
-        ]);
+        ], $extra));
     }
 
     public function remove_custom_domain($site_id)
@@ -620,6 +784,55 @@ class Pitchsnap_model extends App_Model
         }
         $this->db->where('id', (int) $existing->id)->delete($this->domain_table);
         return $this->db->affected_rows() > 0;
+    }
+
+    public function get_pending_cf_hostnames($limit = 20)
+    {
+        return $this->db
+            ->where('domain_type', 'custom')
+            ->where('cf_status', 'pending')
+            ->where('cf_hostname_id IS NOT NULL', null, false)
+            ->limit($limit)
+            ->get($this->domain_table)
+            ->result();
+    }
+
+    public function update_cf_status($domain_id, $cf_status)
+    {
+        $this->db->where('id', (int) $domain_id)
+                 ->update($this->domain_table, [
+                     'cf_status'   => $cf_status,
+                     'dateupdated' => date('Y-m-d H:i:s'),
+                 ]);
+    }
+
+    public function get_pending_apex_domains($limit = 20)
+    {
+        return $this->db
+            ->where('domain_type', 'custom')
+            ->where('apex_status', 'pending')
+            ->limit($limit)
+            ->get($this->domain_table)
+            ->result();
+    }
+
+    public function update_apex_status($domain_id, $status)
+    {
+        $this->db->where('id', (int) $domain_id)
+                 ->update($this->domain_table, [
+                     'apex_status' => $status,
+                     'dateupdated' => date('Y-m-d H:i:s'),
+                 ]);
+    }
+
+    public function update_domain_verification($domain_id, $status, $verified_at)
+    {
+        $this->db->where('id', (int) $domain_id)
+                 ->update($this->domain_table, [
+                     'verification_status' => $status,
+                     'verified_at'         => $verified_at,
+                     'dateupdated'         => date('Y-m-d H:i:s'),
+                 ]);
     }
 
     // -----------------------------------------------------------------------
@@ -873,5 +1086,1094 @@ class Pitchsnap_model extends App_Model
 
         log_activity('PitchSnap: Website profile deleted [Lead ID: ' . $lead_id . ', Versions: ' . count($redesign_ids) . ']');
         return true;
+    }
+
+    /**
+     * Return all non-primary redesign records for a lead.
+     * Used by clickfuzz_web_cleanup_generation_history() after publish.
+     */
+    public function get_non_primary_redesigns_for_lead($lead_id)
+    {
+        return $this->db
+            ->where('lead_id', (int) $lead_id)
+            ->where('is_primary', 0)
+            ->get($this->table)
+            ->result();
+    }
+
+    // -----------------------------------------------------------------------
+    // Pages — internal site pages (Phase 2)
+    // -----------------------------------------------------------------------
+
+    public function page_slug_available($site_id, $slug, $exclude_page_id = null)
+    {
+        $this->db->where('site_id', (int) $site_id)
+                 ->where('slug', $slug)
+                 ->where('status !=', 'trash');
+        if ($exclude_page_id) {
+            $this->db->where('id !=', (int) $exclude_page_id);
+        }
+        return $this->db->count_all_results($this->pages_table) === 0;
+    }
+
+    public function get_active_pages_for_site($site_id)
+    {
+        return $this->db
+            ->where('site_id', (int) $site_id)
+            ->where('status !=', 'trash')
+            ->order_by('menu_order', 'ASC')
+            ->order_by('title', 'ASC')
+            ->get($this->pages_table)->result();
+    }
+
+    public function create_page($site_id, $data)
+    {
+        $now = date('Y-m-d H:i:s');
+        $row = array_merge([
+            'status'            => 'draft',
+            'generation_status' => 'not_generated',
+            'page_type'         => 'custom',
+            'noindex_page'      => 0,
+            'is_home_page'      => 0,
+            'menu_primary'      => 0,
+            'menu_footer'       => 0,
+            'menu_order'        => 0,
+        ], $data, [
+            'site_id'     => (int) $site_id,
+            'dateadded'   => $now,
+            'dateupdated' => $now,
+        ]);
+        $this->db->insert($this->pages_table, $row);
+        return $this->db->insert_id();
+    }
+
+    public function get_page($id)
+    {
+        return $this->db->where('id', (int) $id)->get($this->pages_table)->row();
+    }
+
+    public function get_pages_for_site($site_id, $include_trashed = false)
+    {
+        $this->db->where('site_id', (int) $site_id);
+        if (!$include_trashed) {
+            $this->db->where('status !=', 'trash');
+        }
+        return $this->db->order_by('menu_order', 'ASC')->order_by('dateadded', 'ASC')
+            ->get($this->pages_table)->result();
+    }
+
+    public function update_page($id, $data)
+    {
+        $data['dateupdated'] = date('Y-m-d H:i:s');
+        unset($data['id'], $data['site_id'], $data['dateadded']);
+        $this->db->where('id', (int) $id)->update($this->pages_table, $data);
+        return $this->db->affected_rows() > 0;
+    }
+
+    public function get_homepage_page_for_site($site_id, $exclude_page_id = null)
+    {
+        $this->db->where('site_id', (int) $site_id)
+                 ->where('page_type', 'homepage')
+                 ->where('status !=', 'trash');
+        if ($exclude_page_id) {
+            $this->db->where('id !=', (int) $exclude_page_id);
+        }
+        return $this->db->get($this->pages_table)->row();
+    }
+
+    public function clear_home_page_for_site($site_id, $except_page_id)
+    {
+        $this->db->where('site_id', (int) $site_id)
+                 ->where('id !=', (int) $except_page_id)
+                 ->update($this->pages_table, ['is_home_page' => 0, 'dateupdated' => date('Y-m-d H:i:s')]);
+    }
+
+    public function trash_page($id)
+    {
+        return $this->update_page($id, ['status' => 'trash']);
+    }
+
+    public function restore_page($id)
+    {
+        return $this->update_page($id, ['status' => 'draft']);
+    }
+
+    public function get_child_pages($parent_page_id, $site_id)
+    {
+        return $this->db
+            ->where('parent_page_id', (int) $parent_page_id)
+            ->where('site_id', (int) $site_id)
+            ->where('status !=', 'trash')
+            ->get($this->pages_table)->result();
+    }
+
+    /**
+     * Validates a proposed parent for a page.
+     * Returns true when the parent is valid, false otherwise.
+     * Rejects: self-reference, cross-site parent, trashed parent.
+     */
+    public function validate_page_parent($page_id, $parent_page_id, $site_id)
+    {
+        $page_id        = (int) $page_id;
+        $parent_page_id = (int) $parent_page_id;
+
+        if ($page_id && $page_id === $parent_page_id) {
+            return false;
+        }
+
+        $parent = $this->db->where('id', $parent_page_id)->get($this->pages_table)->row();
+        if (!$parent) {
+            return false;
+        }
+        if ((int) $parent->site_id !== (int) $site_id) {
+            return false;
+        }
+        if ($parent->status === 'trash') {
+            return false;
+        }
+        return true;
+    }
+
+    // -----------------------------------------------------------------------
+    // Site media library (Phase 2)
+    // -----------------------------------------------------------------------
+
+    public function create_media($site_id, $data)
+    {
+        $row = array_merge($data, [
+            'site_id'   => (int) $site_id,
+            'dateadded' => date('Y-m-d H:i:s'),
+        ]);
+        $this->db->insert($this->media_table, $row);
+        return $this->db->insert_id();
+    }
+
+    public function get_media($id)
+    {
+        return $this->db->where('id', (int) $id)->get($this->media_table)->row();
+    }
+
+    public function get_media_for_site($site_id, $category = null)
+    {
+        $this->db->where('site_id', (int) $site_id);
+        if ($category !== null) {
+            $this->db->where('category', $category);
+        }
+        return $this->db->order_by('dateadded', 'DESC')->get($this->media_table)->result();
+    }
+
+    public function update_media($id, $data)
+    {
+        unset($data['id'], $data['site_id'], $data['dateadded']);
+        $this->db->where('id', (int) $id)->update($this->media_table, $data);
+        return $this->db->affected_rows() > 0;
+    }
+
+    public function delete_media($id)
+    {
+        // Detach from all pages first
+        $this->db->where('media_id', (int) $id)->delete($this->page_media_table);
+        $this->db->where('id', (int) $id)->delete($this->media_table);
+        return $this->db->affected_rows() > 0;
+    }
+
+    // -----------------------------------------------------------------------
+    // Page ↔ media relationships (Phase 2)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Attaches a media item to a page with an explicit display order.
+     * Validates that both records belong to the same site.
+     * Returns true on success, false on ownership mismatch.
+     */
+    public function attach_media_to_page($page_id, $media_id, $sort_order = 0)
+    {
+        $page  = $this->get_page((int) $page_id);
+        $media = $this->get_media((int) $media_id);
+
+        if (!$page || !$media) {
+            return false;
+        }
+        if ((int) $page->site_id !== (int) $media->site_id) {
+            return false;
+        }
+
+        $existing = $this->db
+            ->where('page_id', (int) $page_id)
+            ->where('media_id', (int) $media_id)
+            ->get($this->page_media_table)->row();
+        if ($existing) {
+            $this->db->where('page_id', (int) $page_id)
+                     ->where('media_id', (int) $media_id)
+                     ->update($this->page_media_table, ['sort_order' => (int) $sort_order]);
+            return true;
+        }
+
+        $this->db->insert($this->page_media_table, [
+            'page_id'    => (int) $page_id,
+            'media_id'   => (int) $media_id,
+            'sort_order' => (int) $sort_order,
+        ]);
+        return $this->db->insert_id() > 0;
+    }
+
+    public function detach_media_from_page($page_id, $media_id)
+    {
+        $this->db
+            ->where('page_id', (int) $page_id)
+            ->where('media_id', (int) $media_id)
+            ->delete($this->page_media_table);
+        return $this->db->affected_rows() > 0;
+    }
+
+    public function get_media_for_page($page_id)
+    {
+        return $this->db
+            ->select('m.*, pm.sort_order')
+            ->from($this->media_table . ' m')
+            ->join($this->page_media_table . ' pm', 'pm.media_id = m.id')
+            ->where('pm.page_id', (int) $page_id)
+            ->order_by('pm.sort_order', 'ASC')
+            ->order_by('m.dateadded', 'ASC')
+            ->get()->result();
+    }
+
+    // -----------------------------------------------------------------------
+    // Page generation history (Phase 2)
+    // -----------------------------------------------------------------------
+
+    public function create_page_generation($page_id, $site_id, $data)
+    {
+        $now = date('Y-m-d H:i:s');
+        $row = array_merge([
+            'is_current' => 0,
+            'status'     => 'draft',
+        ], $data, [
+            'page_id'     => (int) $page_id,
+            'site_id'     => (int) $site_id,
+            'dateadded'   => $now,
+            'dateupdated' => $now,
+        ]);
+        $this->db->insert($this->page_generations_table, $row);
+        return $this->db->insert_id();
+    }
+
+    public function get_page_generation($id)
+    {
+        return $this->db->where('id', (int) $id)->get($this->page_generations_table)->row();
+    }
+
+    public function get_page_generations($page_id)
+    {
+        return $this->db
+            ->where('page_id', (int) $page_id)
+            ->order_by('dateadded', 'DESC')
+            ->get($this->page_generations_table)->result();
+    }
+
+    /**
+     * Marks one generation as current for a page, clearing the flag on all others.
+     * Updates `pages.current_generation_id` atomically.
+     */
+    public function set_current_page_generation($page_id, $generation_id)
+    {
+        $page_id       = (int) $page_id;
+        $generation_id = (int) $generation_id;
+        $now           = date('Y-m-d H:i:s');
+
+        // Verify generation belongs to this page
+        $gen = $this->db
+            ->where('id', $generation_id)
+            ->where('page_id', $page_id)
+            ->get($this->page_generations_table)->row();
+        if (!$gen) {
+            return false;
+        }
+
+        $this->db->where('page_id', $page_id)->update($this->page_generations_table, ['is_current' => 0]);
+        $this->db->where('id', $generation_id)->update($this->page_generations_table, [
+            'is_current'  => 1,
+            'dateupdated' => $now,
+        ]);
+        $this->db->where('id', $page_id)->update($this->pages_table, [
+            'current_generation_id' => $generation_id,
+            'dateupdated'           => $now,
+        ]);
+        return true;
+    }
+
+    public function get_current_page_generation($page_id)
+    {
+        return $this->db
+            ->where('page_id', (int) $page_id)
+            ->where('is_current', 1)
+            ->get($this->page_generations_table)->row();
+    }
+
+    // -----------------------------------------------------------------------
+    // Page publishing (Phase 5)
+    // -----------------------------------------------------------------------
+
+    public function get_published_pages_for_site($site_id)
+    {
+        return $this->db
+            ->where('site_id', (int) $site_id)
+            ->where('status', 'published')
+            ->order_by('menu_order', 'ASC')
+            ->order_by('title', 'ASC')
+            ->get($this->pages_table)->result();
+    }
+
+    /**
+     * Marks a page as published, storing its live path, WP page ID, and WP menu-item IDs.
+     * Only non-null values are written so callers can omit fields they did not set.
+     */
+    public function publish_page($page_id, $published_path, $wp_page_id = null, $wp_primary_menu_item_id = null, $wp_footer_menu_item_id = null, $gen_id = null)
+    {
+        $data = [
+            'status'         => 'published',
+            'published_path' => $published_path,
+            'published_at'   => date('Y-m-d H:i:s'),
+        ];
+        if ($wp_page_id !== null) {
+            $data['wp_page_id'] = (int) $wp_page_id;
+        }
+        if ($wp_primary_menu_item_id !== null) {
+            $data['wp_primary_menu_item_id'] = (int) $wp_primary_menu_item_id;
+        }
+        if ($wp_footer_menu_item_id !== null) {
+            $data['wp_footer_menu_item_id'] = (int) $wp_footer_menu_item_id;
+        }
+        if ($gen_id !== null) {
+            $data['published_generation_id'] = (int) $gen_id;
+        }
+        return $this->update_page((int) $page_id, $data);
+    }
+
+    /**
+     * Deletes all page generation records for a page except the specified one.
+     * Returns the number of deleted records.
+     */
+    public function cleanup_page_generations($page_id, $keep_gen_id)
+    {
+        $page_id     = (int) $page_id;
+        $keep_gen_id = (int) $keep_gen_id;
+
+        $to_delete = $this->db
+            ->where('page_id', $page_id)
+            ->where('id !=', $keep_gen_id)
+            ->count_all_results($this->page_generations_table);
+
+        if ($to_delete > 0) {
+            $this->db
+                ->where('page_id', $page_id)
+                ->where('id !=', $keep_gen_id)
+                ->delete($this->page_generations_table);
+        }
+
+        return $to_delete;
+    }
+
+    // -----------------------------------------------------------------------
+    // Page generation lifecycle (Phase 4)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Returns pages queued for generation (generation_status='generating', not trashed).
+     * Called by the cron runner.
+     */
+    public function get_pages_for_generation($limit = 5)
+    {
+        return $this->db
+            ->where('generation_status', 'generating')
+            ->where('status !=', 'trash')
+            ->order_by('dateupdated', 'ASC')
+            ->limit((int) $limit)
+            ->get($this->pages_table)->result();
+    }
+
+    /**
+     * Atomically queues a page for generation.
+     * Only succeeds if the page is currently not_generated or failed.
+     * Returns true if the row was updated (i.e., this caller "won" the claim).
+     */
+    public function queue_page_for_generation($page_id)
+    {
+        $now = date('Y-m-d H:i:s');
+        $this->db
+            ->where('id', (int) $page_id)
+            ->where_in('generation_status', ['not_generated', 'failed', 'generated'])
+            ->update($this->pages_table, [
+                'generation_status' => 'generating',
+                'dateupdated'       => $now,
+            ]);
+        return $this->db->affected_rows() > 0;
+    }
+
+    /**
+     * Marks a page generation as successful.
+     * Updates the page's generation_status; the generation record and
+     * current_generation_id are updated by set_current_page_generation().
+     */
+    public function mark_page_generation_success($page_id)
+    {
+        return $this->update_page((int) $page_id, ['generation_status' => 'generated']);
+    }
+
+    /**
+     * Marks a page generation as failed and logs the error.
+     */
+    public function mark_page_generation_failed($page_id, $error = '')
+    {
+        $this->update_page((int) $page_id, ['generation_status' => 'failed']);
+        $this->create_log('page_generation', 'Page generation failed [Page #' . (int) $page_id . ']', ['error' => substr((string) $error, 0, 1000)]);
+    }
+
+    // ── WordPress connector ───────────────────────────────────────────────────
+
+    public function generate_wp_pairing_token($site_id)
+    {
+        $token = rtrim(strtr(base64_encode(random_bytes(48)), '+/', '-_'), '=');
+        $token = substr($token, 0, 32);
+        $this->db->where('id', (int) $site_id)->update($this->site_table, [
+            'wp_pairing_token'     => $token,
+            'wp_api_key'           => null,
+            'wp_site_url'          => null,
+            'wp_connected_at'      => null,
+            'wp_connector_version' => null,
+            'wp_wp_version'        => null,
+            'wp_active_theme_slug' => null,
+            'dateupdated'          => date('Y-m-d H:i:s'),
+        ]);
+        return $token;
+    }
+
+    public function find_site_by_pairing_token($token)
+    {
+        return $this->db
+            ->where('wp_pairing_token', (string) $token)
+            ->limit(1)
+            ->get($this->site_table)
+            ->row();
+    }
+
+    public function confirm_wp_connection($site_id, $site_url, $encrypted_api_key)
+    {
+        return $this->db->where('id', (int) $site_id)->update($this->site_table, [
+            'wp_site_url'      => $site_url,
+            'wp_api_key'       => $encrypted_api_key,
+            'wp_connected_at'  => date('Y-m-d H:i:s'),
+            'wp_pairing_token' => null,
+            'dateupdated'      => date('Y-m-d H:i:s'),
+        ]);
+    }
+
+    public function save_wp_connector($site_id, $url, $encrypted_api_key)
+    {
+        $data = [
+            'wp_site_url' => $url,
+            'dateupdated' => date('Y-m-d H:i:s'),
+        ];
+        if ($encrypted_api_key !== null) {
+            $data['wp_api_key'] = $encrypted_api_key;
+        }
+        return $this->db->where('id', (int) $site_id)->update($this->site_table, $data);
+    }
+
+    public function save_wp_status($site_id, array $data)
+    {
+        $allowed = ['wp_connected_at', 'wp_connector_version', 'wp_wp_version', 'wp_active_theme_slug'];
+        $update  = ['dateupdated' => date('Y-m-d H:i:s')];
+        foreach ($allowed as $k) {
+            if (array_key_exists($k, $data)) {
+                $update[$k] = $data[$k];
+            }
+        }
+        return $this->db->where('id', (int) $site_id)->update($this->site_table, $update);
+    }
+
+    public function clear_wp_connector($site_id)
+    {
+        return $this->db->where('id', (int) $site_id)->update($this->site_table, [
+            'wp_pairing_token'     => null,
+            'wp_api_key'           => null,
+            'wp_site_url'          => null,
+            'wp_connected_at'      => null,
+            'wp_connector_version' => null,
+            'wp_wp_version'        => null,
+            'wp_active_theme_slug' => null,
+            'dateupdated'          => date('Y-m-d H:i:s'),
+        ]);
+    }
+
+    // ── Onboarding Flows ──────────────────────────────────────────────────────
+
+    public function get_flow($id)
+    {
+        return $this->db->get_where($this->flow_table, ['id' => (int) $id])->row_array();
+    }
+
+    public function get_all_flows()
+    {
+        return $this->db->order_by('name', 'ASC')->get($this->flow_table)->result_array();
+    }
+
+    public function create_flow($data)
+    {
+        if (empty($data['created_at'])) {
+            $data['created_at'] = date('Y-m-d H:i:s');
+        }
+        if (empty($data['status'])) {
+            $data['status'] = 'active';
+        }
+        $this->db->insert($this->flow_table, $data);
+        $id = $this->db->insert_id();
+        return $id ? (int) $id : false;
+    }
+
+    public function update_flow($id, $data)
+    {
+        $data['updated_at'] = date('Y-m-d H:i:s');
+        $this->db->where('id', (int) $id)->update($this->flow_table, $data);
+        return $this->db->affected_rows() >= 0;
+    }
+
+    public function delete_flow($id)
+    {
+        $id = (int) $id;
+        $sections = $this->db->where('flow_id', $id)->get($this->section_table)->result_array();
+        foreach ($sections as $sec) {
+            $this->_delete_section_cascade((int) $sec['id']);
+        }
+        $this->db->delete($this->flow_table, ['id' => $id]);
+        return $this->db->affected_rows() > 0;
+    }
+
+    // ── Onboarding Sections ───────────────────────────────────────────────────
+
+    public function get_section($id)
+    {
+        return $this->db->get_where($this->section_table, ['id' => (int) $id])->row_array();
+    }
+
+    public function get_sections_for_flow($flow_id)
+    {
+        return $this->db->where('flow_id', (int) $flow_id)
+                        ->order_by('sort_order', 'ASC')
+                        ->order_by('id', 'ASC')
+                        ->get($this->section_table)
+                        ->result_array();
+    }
+
+    public function flow_has_sections($flow_id)
+    {
+        return $this->db->where('flow_id', (int) $flow_id)
+                        ->count_all_results($this->section_table) > 0;
+    }
+
+    public function create_section($data)
+    {
+        if (empty($data['created_at'])) {
+            $data['created_at'] = date('Y-m-d H:i:s');
+        }
+        if (!isset($data['sort_order'])) {
+            $max = $this->db->select_max('sort_order')
+                            ->where('flow_id', (int) $data['flow_id'])
+                            ->get($this->section_table)
+                            ->row_array();
+            $data['sort_order'] = ($max && $max['sort_order'] !== null) ? (int) $max['sort_order'] + 1 : 0;
+        }
+        $this->db->insert($this->section_table, $data);
+        $id = $this->db->insert_id();
+        return $id ? (int) $id : false;
+    }
+
+    public function update_section($id, $data)
+    {
+        $data['updated_at'] = date('Y-m-d H:i:s');
+        $this->db->where('id', (int) $id)->update($this->section_table, $data);
+        return $this->db->affected_rows() >= 0;
+    }
+
+    public function delete_section($id)
+    {
+        $this->_delete_section_cascade((int) $id);
+        return $this->db->affected_rows() > 0;
+    }
+
+    private function _delete_section_cascade($section_id)
+    {
+        $section_id = (int) $section_id;
+        $q_ids = $this->db->select('id')->where('section_id', $section_id)
+                          ->get($this->question_table)->result_array();
+        foreach ($q_ids as $row) {
+            $this->db->delete($this->question_tags_table, ['question_id' => (int) $row['id']]);
+        }
+        $this->db->delete($this->question_table, ['section_id' => $section_id]);
+        $this->db->delete($this->section_table, ['id' => $section_id]);
+    }
+
+    public function move_section($id, $direction)
+    {
+        $section = $this->get_section($id);
+        if (!$section) { return false; }
+
+        $flow_id      = (int) $section['flow_id'];
+        $current_sort = (int) $section['sort_order'];
+
+        if ($direction === 'up') {
+            $adjacent = $this->db->where('flow_id', $flow_id)
+                                 ->where('sort_order <', $current_sort)
+                                 ->order_by('sort_order', 'DESC')
+                                 ->limit(1)
+                                 ->get($this->section_table)
+                                 ->row_array();
+        } else {
+            $adjacent = $this->db->where('flow_id', $flow_id)
+                                 ->where('sort_order >', $current_sort)
+                                 ->order_by('sort_order', 'ASC')
+                                 ->limit(1)
+                                 ->get($this->section_table)
+                                 ->row_array();
+        }
+
+        if (!$adjacent) { return false; }
+
+        $now = date('Y-m-d H:i:s');
+        $this->db->where('id', (int) $id)->update($this->section_table, [
+            'sort_order' => (int) $adjacent['sort_order'], 'updated_at' => $now,
+        ]);
+        $this->db->where('id', (int) $adjacent['id'])->update($this->section_table, [
+            'sort_order' => $current_sort, 'updated_at' => $now,
+        ]);
+        return true;
+    }
+
+    // ── Onboarding Questions ──────────────────────────────────────────────────
+
+    public function get_question($id)
+    {
+        return $this->db->get_where($this->question_table, ['id' => (int) $id])->row_array();
+    }
+
+    public function get_questions_for_section($section_id)
+    {
+        return $this->db->where('section_id', (int) $section_id)
+                        ->order_by('sort_order', 'ASC')
+                        ->order_by('id', 'ASC')
+                        ->get($this->question_table)
+                        ->result_array();
+    }
+
+    public function section_has_questions($section_id)
+    {
+        return $this->db->where('section_id', (int) $section_id)
+                        ->count_all_results($this->question_table) > 0;
+    }
+
+    public function create_question($data)
+    {
+        if (empty($data['created_at'])) {
+            $data['created_at'] = date('Y-m-d H:i:s');
+        }
+        if (!isset($data['sort_order'])) {
+            $max = $this->db->select_max('sort_order')
+                            ->where('section_id', (int) $data['section_id'])
+                            ->get($this->question_table)
+                            ->row_array();
+            $data['sort_order'] = ($max && $max['sort_order'] !== null) ? (int) $max['sort_order'] + 1 : 0;
+        }
+        $this->db->insert($this->question_table, $data);
+        $id = $this->db->insert_id();
+        return $id ? (int) $id : false;
+    }
+
+    public function update_question($id, $data)
+    {
+        $data['updated_at'] = date('Y-m-d H:i:s');
+        $this->db->where('id', (int) $id)->update($this->question_table, $data);
+        return $this->db->affected_rows() >= 0;
+    }
+
+    public function delete_question($id)
+    {
+        $this->db->delete($this->question_table, ['id' => (int) $id]);
+        return $this->db->affected_rows() > 0;
+    }
+
+    public function reorder_questions($section_id, $ordered_ids)
+    {
+        $now = date('Y-m-d H:i:s');
+        foreach ($ordered_ids as $sort => $id) {
+            $this->db->where('id', (int) $id)
+                     ->where('section_id', (int) $section_id)
+                     ->update($this->question_table, ['sort_order' => (int) $sort, 'updated_at' => $now]);
+        }
+        return true;
+    }
+
+    public function get_questions_in_flow_sequence($flow_id)
+    {
+        $ts = $this->section_table;
+        $tq = $this->question_table;
+        return $this->db->query("
+            SELECT q.*, s.sort_order AS section_sort_order, s.flow_id
+            FROM `{$tq}` q
+            JOIN `{$ts}` s ON s.id = q.section_id
+            WHERE s.flow_id = ?
+            ORDER BY s.sort_order ASC, q.sort_order ASC, q.id ASC
+        ", [(int) $flow_id])->result_array();
+    }
+
+    public function question_data_key_exists_in_flow($data_key, $flow_id, $exclude_id = null)
+    {
+        $sections = $this->db->select('id')->where('flow_id', (int) $flow_id)
+                             ->get($this->section_table)->result_array();
+        if (empty($sections)) { return false; }
+        $section_ids = array_column($sections, 'id');
+        $this->db->where('data_key', $data_key)->where_in('section_id', $section_ids);
+        if ($exclude_id) { $this->db->where('id !=', (int) $exclude_id); }
+        return $this->db->count_all_results($this->question_table) > 0;
+    }
+
+    // -------------------------------------------------------------------------
+    // Forms
+    // -------------------------------------------------------------------------
+
+    public function get_forms_for_site($site_id)
+    {
+        return $this->db->where('site_id', (int) $site_id)
+            ->order_by('dateadded', 'ASC')
+            ->get($this->forms_table)->result();
+    }
+
+    public function get_form($id)
+    {
+        return $this->db->where('id', (int) $id)->get($this->forms_table)->row();
+    }
+
+    public function create_form($data)
+    {
+        $now = date('Y-m-d H:i:s');
+        $this->db->insert($this->forms_table, array_merge($data, [
+            'dateadded'   => $now,
+            'dateupdated' => $now,
+        ]));
+        return $this->db->insert_id();
+    }
+
+    public function update_form($id, $data)
+    {
+        $data['dateupdated'] = date('Y-m-d H:i:s');
+        return $this->db->where('id', (int) $id)->update($this->forms_table, $data);
+    }
+
+    public function delete_form($id)
+    {
+        $this->db->where('form_id', (int) $id)->delete($this->placements_table);
+        return $this->db->where('id', (int) $id)->delete($this->forms_table);
+    }
+
+    public function seed_default_forms($site_id)
+    {
+        $existing = $this->db->where('site_id', (int) $site_id)
+            ->where('form_type', 'system')
+            ->get($this->forms_table)->result();
+        $existing_names = array_column($existing, 'name');
+
+        $now = date('Y-m-d H:i:s');
+
+        $contact_fields = json_encode([
+            ['label' => 'Full Name',     'type' => 'text',     'required' => true,  'ghl_field' => 'full_name'],
+            ['label' => 'Phone',         'type' => 'tel',      'required' => true,  'ghl_field' => 'phone'],
+            ['label' => 'Email',         'type' => 'email',    'required' => true,  'ghl_field' => 'email'],
+            ['label' => 'Message',       'type' => 'textarea', 'required' => false, 'ghl_field' => 'message'],
+        ]);
+
+        $quote_fields = json_encode([
+            ['label' => 'Full Name',     'type' => 'text',     'required' => true,  'ghl_field' => 'full_name'],
+            ['label' => 'Phone',         'type' => 'tel',      'required' => true,  'ghl_field' => 'phone'],
+            ['label' => 'Email',         'type' => 'email',    'required' => true,  'ghl_field' => 'email'],
+            ['label' => 'Service Needed','type' => 'text',     'required' => false, 'ghl_field' => 'service_type'],
+            ['label' => 'Details',       'type' => 'textarea', 'required' => false, 'ghl_field' => 'message'],
+        ]);
+
+        $defaults = [
+            ['name' => 'Contact Form',       'fields' => $contact_fields],
+            ['name' => 'Request a Quote',    'fields' => $quote_fields],
+        ];
+
+        foreach ($defaults as $d) {
+            if (in_array($d['name'], $existing_names, true)) {
+                continue;
+            }
+            $this->db->insert($this->forms_table, [
+                'site_id'     => (int) $site_id,
+                'name'        => $d['name'],
+                'form_type'   => 'system',
+                'fields'      => $d['fields'],
+                'settings'    => json_encode(['submit_label' => 'Submit', 'success_message' => 'Thank you! We\'ll be in touch soon.']),
+                'dateadded'   => $now,
+                'dateupdated' => $now,
+            ]);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Form placements
+    // -------------------------------------------------------------------------
+
+    public function get_placements_for_form($form_id)
+    {
+        return $this->db
+            ->select('fp.*, pp.title AS page_title, pp.slug AS page_slug')
+            ->from($this->placements_table . ' fp')
+            ->join(db_prefix() . 'pitchsnap_pages pp', 'pp.id = fp.page_id', 'left')
+            ->where('fp.form_id', (int) $form_id)
+            ->get()->result();
+    }
+
+    public function get_placements_for_site($site_id)
+    {
+        return $this->db
+            ->select('fp.*, f.name AS form_name')
+            ->from($this->placements_table . ' fp')
+            ->join($this->forms_table . ' f', 'f.id = fp.form_id', 'left')
+            ->where('f.site_id', (int) $site_id)
+            ->get()->result();
+    }
+
+    public function add_placement($data)
+    {
+        $data['dateadded'] = date('Y-m-d H:i:s');
+        $this->db->insert($this->placements_table, $data);
+        return $this->db->insert_id();
+    }
+
+    public function remove_placement($id)
+    {
+        return $this->db->where('id', (int) $id)->delete($this->placements_table);
+    }
+
+    // -------------------------------------------------------------------------
+    // Form submissions
+    // -------------------------------------------------------------------------
+
+    public function log_form_submission($data)
+    {
+        if (empty($data['submitted_at'])) {
+            $data['submitted_at'] = date('Y-m-d H:i:s');
+        }
+        $this->db->insert($this->submissions_table, $data);
+        return $this->db->insert_id();
+    }
+
+    // ── GHL Destination Registry ──────────────────────────────────────────────
+
+    public function get_ghl_destinations($site_id = null)
+    {
+        $where = 'site_id IS NULL';
+        if ($site_id !== null) {
+            $where .= ' OR site_id = ' . (int) $site_id;
+        }
+        return $this->db->query(
+            "SELECT * FROM `{$this->destinations_table}`
+             WHERE active = 1 AND ({$where})
+             ORDER BY (site_id IS NULL) DESC, sort_order ASC, id ASC"
+        )->result();
+    }
+
+    public function get_all_global_ghl_destinations()
+    {
+        return $this->db->where('site_id IS NULL', null, false)
+            ->order_by('sort_order', 'ASC')->order_by('id', 'ASC')
+            ->get($this->destinations_table)->result();
+    }
+
+    public function get_ghl_destination($id)
+    {
+        return $this->db->where('id', (int) $id)->get($this->destinations_table)->row();
+    }
+
+    public function create_ghl_destination(array $data)
+    {
+        $now = date('Y-m-d H:i:s');
+        $data['dateadded']   = $now;
+        $data['dateupdated'] = $now;
+        $this->db->insert($this->destinations_table, $data);
+        return $this->db->insert_id();
+    }
+
+    public function update_ghl_destination($id, array $data)
+    {
+        $data['dateupdated'] = date('Y-m-d H:i:s');
+        $this->db->where('id', (int) $id)->update($this->destinations_table, $data);
+    }
+
+    public function delete_ghl_destination($id)
+    {
+        $this->db->where('id', (int) $id)->delete($this->destinations_table);
+    }
+
+    // -----------------------------------------------------------------------
+    // Onboarding — Usage Tags
+
+    public function get_all_usage_tags()
+    {
+        return $this->db->order_by('name', 'ASC')->get($this->usage_tags_table)->result_array();
+    }
+
+    public function get_usage_tag($id)
+    {
+        return $this->db->where('id', (int) $id)->get($this->usage_tags_table)->row_array();
+    }
+
+    public function get_usage_tag_by_slug($slug)
+    {
+        return $this->db->where('slug', $slug)->get($this->usage_tags_table)->row_array();
+    }
+
+    public function create_usage_tag($data)
+    {
+        $data['created_at'] = date('Y-m-d H:i:s');
+        $this->db->insert($this->usage_tags_table, $data);
+        $id = $this->db->insert_id();
+        return $id ? (int) $id : false;
+    }
+
+    public function update_usage_tag($id, $data)
+    {
+        $data['updated_at'] = date('Y-m-d H:i:s');
+        $this->db->where('id', (int) $id)->update($this->usage_tags_table, $data);
+        return $this->db->affected_rows() >= 0;
+    }
+
+    public function delete_usage_tag($id)
+    {
+        $this->db->where('id', (int) $id)->delete($this->usage_tags_table);
+    }
+
+    public function tag_in_use($tag_id)
+    {
+        return $this->db->where('tag_id', (int) $tag_id)->count_all_results($this->question_tags_table) > 0;
+    }
+
+    public function get_tags_for_questions(array $question_ids)
+    {
+        if (empty($question_ids)) { return []; }
+        $rows = $this->db
+            ->select('qt.question_id, t.id, t.name, t.slug')
+            ->from($this->question_tags_table . ' qt')
+            ->join($this->usage_tags_table . ' t', 't.id = qt.tag_id')
+            ->where_in('qt.question_id', $question_ids)
+            ->order_by('t.name', 'ASC')
+            ->get()->result_array();
+        $map = [];
+        foreach ($rows as $row) {
+            $qid = (int) $row['question_id'];
+            $map[$qid][] = $row;
+        }
+        return $map;
+    }
+
+    public function sync_question_tags($question_id, array $tag_ids)
+    {
+        $this->db->where('question_id', (int) $question_id)->delete($this->question_tags_table);
+        foreach (array_unique($tag_ids) as $tid) {
+            $tid = (int) $tid;
+            if ($tid > 0) {
+                $this->db->insert($this->question_tags_table, [
+                    'question_id' => (int) $question_id,
+                    'tag_id'      => $tid,
+                ]);
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Site Data — canonical key/value store for a ClickFuzz Website record
+
+    public function get_site_data($site_id)
+    {
+        return $this->db
+            ->where('site_id', (int) $site_id)
+            ->order_by('data_key', 'ASC')
+            ->get($this->site_data_table)
+            ->result_array();
+    }
+
+    public function get_site_data_value($site_id, $data_key)
+    {
+        return $this->db
+            ->where('site_id', (int) $site_id)
+            ->where('data_key', $data_key)
+            ->get($this->site_data_table)
+            ->row_array();
+    }
+
+    public function upsert_site_data($site_id, $data_key, $value)
+    {
+        $now = date('Y-m-d H:i:s');
+        $t   = $this->site_data_table;
+        $this->db->query(
+            "INSERT INTO `{$t}` (`site_id`, `data_key`, `value`, `created_at`, `updated_at`)
+             VALUES (?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE `value` = VALUES(`value`), `updated_at` = VALUES(`updated_at`)",
+            [(int) $site_id, $data_key, $value, $now, $now]
+        );
+        return true;
+    }
+
+    public function delete_site_data_by_id($id)
+    {
+        $this->db->where('id', (int) $id)->delete($this->site_data_table);
+        return $this->db->affected_rows() > 0;
+    }
+
+    // -----------------------------------------------------------------------
+    // Onboarding Links
+
+    public function create_onboarding_link($site_id, $flow_id)
+    {
+        $token = bin2hex(random_bytes(32));
+        $now   = date('Y-m-d H:i:s');
+        $this->db->insert($this->onboarding_links_table, [
+            'site_id'    => (int) $site_id,
+            'flow_id'    => (int) $flow_id,
+            'token'      => $token,
+            'status'     => 'active',
+            'created_at' => $now,
+        ]);
+        return $this->db->insert_id() ? $token : false;
+    }
+
+    public function get_onboarding_links_for_site($site_id)
+    {
+        $tl = $this->onboarding_links_table;
+        $tf = $this->flow_table;
+        return $this->db
+            ->select("{$tl}.id, {$tl}.site_id, {$tl}.flow_id, {$tl}.token, {$tl}.status, {$tl}.completed_at, {$tl}.created_at, {$tf}.name AS flow_name, {$tf}.page_url AS flow_page_url")
+            ->from($tl)
+            ->join($tf, "{$tf}.id = {$tl}.flow_id", 'left')
+            ->where("{$tl}.site_id", (int) $site_id)
+            ->order_by("{$tl}.created_at", 'DESC')
+            ->get()->result_array();
+    }
+
+    public function get_onboarding_link_by_token($token)
+    {
+        return $this->db
+            ->where('token', $token)
+            ->get($this->onboarding_links_table)
+            ->row_array();
+    }
+
+    public function revoke_onboarding_link($id)
+    {
+        $this->db->where('id', (int) $id)->update($this->onboarding_links_table, [
+            'status'     => 'revoked',
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        return $this->db->affected_rows() > 0;
     }
 }

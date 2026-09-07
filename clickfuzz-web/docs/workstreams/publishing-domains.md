@@ -150,30 +150,102 @@ Custom domains come later.
 
 ---
 
+### Publishing-State Foundation (complete 2026-08-28, merged to main)
+
+**Model** (`Pitchsnap_model.php`):
+- `is_site_published($site_id)` — canonical check (status=published + publish_type set)
+
+**Helper** (`pitchsnap_generation_helper.php`):
+- `clickfuzz_web_publish_site()` — helper-level publish_type lock: HTML↔WP mutual exclusion enforced before I/O; atomic `publish_type`+`status` update on successful publish; same-method republish is always allowed
+
+**Tests**: sections 32–38 in `test_publishing_domains.php`
+
+---
+
+### Phase 5B — DNS Instructions + Verification (complete 2026-08-26)
+
+**DNS helper** (`pitchsnap_dns_helper.php`):
+- Constants: `CFZ_DNS_SERVER_IP = 104.152.168.38`, `CFZ_DNS_RUNTIME_HOST = sites.clickfuzz.com`
+- `clickfuzz_web_hostname_is_apex($hostname)` — true when exactly one dot (root domain)
+- `clickfuzz_web_expected_dns_records($hostname)` — apex: `[A @ → IP, CNAME www → runtime]` (both required); subdomain: `[CNAME {label} → runtime]`
+- `clickfuzz_web_verify_dns($hostname, $a_lookup, $cname_lookup, $resolver)` — injectable callables for testability
+  - Apex: `_cfz_verify_dns_apex_pair()` — BOTH `A @` and `CNAME www` must be correct to reach 'verified'; wrong record on either → failed; absent → pending
+  - Subdomain: `_cfz_verify_dns_single()` — single hostname check (CNAME or A)
+  - Architecture: customer keeps their nameservers/email DNS; only website records change
+
+**Model** (`Pitchsnap_model`):
+- `update_domain_verification($domain_id, $status, $verified_at)` — narrow update, never touches `ssl_status`
+
+**Controller** (`Pitchsnap`):
+- `verify_custom_domain($id)` — POST admin action; loads custom domain, calls verify_dns, writes result; preserves 'verified' status if subsequent check is merely inconclusive (pending)
+
+**Publishing tab**:
+- DNS record instructions table shown when custom domain is pending/failed (hidden when verified)
+- www CNAME shown as "required" (not "recommended")
+- Nameserver safety note: "Keep your existing nameservers and email/DNS records. Only add or update the records shown below."
+- Verify DNS button (POST form) alongside Remove Domain
+- Verified-at timestamp shown when verified
+- SSL label reads "Pending (after verification)" when ssl_status=pending
+
+**Tests**: 103/103 pass — apex-pair tests in sections 23–29 (both correct → verified; A ok + www missing → pending; wrong www CNAME → failed; wrong A → failed; subdomain CNAME tests unchanged)
+
+---
+
+### Website Details UI — Phase 1 (complete 2026-08-28)
+
+**Pages + Media tab extraction** (`admin_detail.php`, `tab_pages.php`, `tab_media.php`, `Pitchsnap.php`):
+- `tab_website.php` removed; replaced by dedicated `tab_pages.php` and `tab_media.php` partials
+- `admin_detail.php` restructured to top-level tab shell: **Overview | Pages | Media | Customer | Settings**
+- Controller passes canonical `$is_published` (from `is_site_published()`) to all tabs — Pages and Media tabs use it
+
+### Website Details UI — Phase 2 (complete 2026-08-28)
+
+**Settings tab** (`admin_detail.php`, `tab_publishing.php`):
+- Settings top-level tab introduced with three sub-sections: **Publishing | Integrations | Activity**
+- Publishing section: existing publishing controls (publish/republish button, custom domain UI, DNS verification)
+- Integrations section: placeholder (GHL connectivity)
+- Activity section: placeholder (publish history/log)
+- Phase 3 Overview tab cleanup intentionally deferred — no further UI changes in this workstream
+- Global ClickFuzz Web Settings page redesign is NOT part of this workstream — handled in generation worktree
+
+---
+
+## Architecture Decisions (DNS)
+
+- Customer **keeps existing nameservers** — do NOT ask them to change nameservers or transfer DNS
+- Only website-specific DNS records are modified
+- Apex domain is canonical; `www` should ultimately redirect to apex (redirect not yet implemented)
+- Apex requires BOTH `A @ → 104.152.168.38` AND `CNAME www → sites.clickfuzz.com` — both are required, not optional
+- Existing MX/TXT/email records must remain untouched
+
 ## In Progress
 
-Nothing — Phases 1–5A are complete.
+Nothing — Phase 5C apex API integration complete. Ready for deploy + test.
 
 ---
 
 ## Known Issues / Risks
 
-- `tblpitchsnap_site_domains` has no custom-domain verification or SSL provisioning fields — Phase 5
 - The `domain` field on `tblpitchsnap_sites` stores `clickfuzz.com/sites/{slug}` — slug extraction is via regex; format must not change without updating the runtime
 - Wildcard cert expires 2026-11-02 — auto-renewal should be confirmed before that date
-- Controller (`Pitchsnap.php`) has extra WP methods on production server (752 lines) not in local git (542 lines) — do NOT overwrite server controller from local without reconciling first
+- Website Details Phase 3 Overview tab cleanup intentionally deferred — not a blocker for merge
+- Global ClickFuzz Web Settings page redesign is NOT part of this workstream
+- Apex API token must be configured in Settings before apex provisioning will work
+- No local PHP binary available for pre-deploy syntax check; check on server after deploy
 
 ---
 
 ## Next
 
-Phase 5B: DNS verification
-
-1. DNS lookup to verify CNAME/A points to ClickFuzz server
-2. Admin action to re-check verification status
-3. Show DNS instructions (CNAME target) in Publishing tab when pending
-4. Update `verification_status` and `verified_at` on success
-5. (Later) SSL provisioning once verified
+1. Deploy Phase 5C to production and configure apex API token in Settings.
+2. Phase 5C test sequence:
+   - Configure `pitchsnap_apex_api_token` in ClickFuzz Web Settings
+   - Save a real apex domain (e.g., spare Namecheap domain) via admin UI
+   - Verify POST /domains call succeeds (apex_status → pending in DB)
+   - Add customer DNS records: `@ A 164.90.255.122` and `www CNAME customers.clickfuzz.com`
+   - Wait for cron to poll GET /domains/{apex} — confirm apex_status → connected
+   - Verify Publishing tab shows DNS: Connected, SSL: @ invalid → Connected (after CF also active)
+3. FTP credentials admin UI (deferred from earlier Phase 5C scope)
 
 ---
 
@@ -184,3 +256,11 @@ Phase 5B: DNS verification
 - 2026-08-25: Phase 3 hosted-site runtime deployed and tested — `sites.clickfuzz.com` now routes live hostnames to static storage. 11/11 tests pass.
 - 2026-08-25: Phase 4 complete — first real site published (jackrabbit.clickfuzz.com, site_id=6), Publishing tab updated with live URL, Open Site button, and Republish state.
 - 2026-08-25: Phase 5A complete — custom domain data model, normalization/validation helper, save/remove controller actions, Custom Domain UI in Publishing tab. 75/75 tests pass. DB at v13.
+- 2026-08-26: Phase 5B complete — DNS helper with injectable lookups, verify_custom_domain controller action, DNS record instructions table in Publishing tab. 102/102 tests pass.
+- 2026-08-26: Phase 5B adjustment — apex-pair DNS verification (both A @ and CNAME www required; 'verified' only when both pass). Nameserver safety note added to UI. 103/103 tests pass.
+- 2026-08-28: Phase 6 — Publishing-state foundation committed (37ad59e): is_site_published(), helper-level publish_type lock (HTML↔WP mutual exclusion before I/O), atomic publish_type+status on successful publish, test sections 32–38. Branch was blocked on claude/generation merging to main first.
+- 2026-08-28: Reconciliation with v17 main (65aaa9d): temporary duplicate v15 migration removed, duplicate controller methods dropped, canonical main implementations kept. All publishing-domains behavioral contributions preserved.
+- 2026-08-28: Publishing-state foundation merged to main (4326091): is_site_published(), helper-level HTML↔WP lock, atomic publish_type+status, same-method republish allowed. Test sections 32–38.
+- 2026-08-28: Website Details UI Phase 1 (957c37a): tab_website.php removed; tab_pages.php and tab_media.php extracted; admin_detail.php restructured to Overview/Pages/Media/Customer/Settings; canonical $is_published propagated from controller.
+- 2026-08-28: Website Details UI Phase 2 (bb6fbff): Settings top-level tab with Publishing/Integrations/Activity sub-sections. Phase 3 Overview cleanup deferred. Global ClickFuzz Web Settings redesign out of scope.
+- 2026-08-29: Phase 5C apex API integration: new pitchsnap_apex_helper.php (HTTPS API, no SSH); DB v19 (apex_status column + pitchsnap_apex_api_token option); apex provision in save_custom_domain, best-effort removal in remove_custom_domain; cron Phase 6 polls pending apex domains; DNS helper IP updated to 164.90.255.122; Publishing tab status table expanded to DNS/SSL/Cloudflare with combined-state vocabulary; apex API token field added to Settings.

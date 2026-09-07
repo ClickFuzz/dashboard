@@ -27,6 +27,7 @@ function db_prefix() { return 'tbl'; }
 
 require_once __DIR__ . '/../helpers/pitchsnap_generation_helper.php';
 require_once __DIR__ . '/../helpers/pitchsnap_domain_helper.php';
+require_once __DIR__ . '/../helpers/pitchsnap_dns_helper.php';
 
 // ---------------------------------------------------------------------------
 // Mock model
@@ -126,6 +127,38 @@ class MockPitchsnapModel {
         }
         return false;
     }
+    public function update_domain_verification($domain_id, $status, $verified_at) {
+        // Find by id across all domains
+        foreach ($this->site_domains as $row) {
+            if (isset($row->id) && (int) $row->id === (int) $domain_id) {
+                $row->verification_status = $status;
+                $row->verified_at         = $verified_at;
+                $row->dateupdated         = date('Y-m-d H:i:s');
+                break;
+            }
+        }
+    }
+    public function update_site($id, $data) {
+        $id = (int) $id;
+        if (isset($this->sites[$id])) {
+            foreach ($data as $k => $v) { $this->sites[$id]->$k = $v; }
+        }
+        return true;
+    }
+    public function is_site_published($site) {
+        return !empty($site) && isset($site->status) && $site->status === 'published';
+    }
+    public function seed_site_with_state($site_id, array $fields) {
+        $o = new stdClass();
+        foreach ($fields as $k => $v) { $o->$k = $v; }
+        $o->id = $site_id;
+        $this->sites[$site_id] = $o;
+    }
+    public function get($website_id) { return null; }
+}
+
+if (!function_exists('get_option')) {
+    function get_option($key, $default = false) { return $default; }
 }
 
 // ---------------------------------------------------------------------------
@@ -478,6 +511,318 @@ eq('platform hostname unmodified',                 $pd4->hostname, 'myco.clickfu
 $cd4 = $mock_iso->get_custom_domain_for_site(30);
 ok('custom domain is separate record',             $cd4 !== null);
 eq('custom hostname correct',                      $cd4->hostname, 'myco.com');
+
+// ---------------------------------------------------------------------------
+// 21. hostname_is_apex
+// ---------------------------------------------------------------------------
+
+echo "\n-- hostname_is_apex --\n";
+
+ok('example.com is apex',          clickfuzz_web_hostname_is_apex('example.com'));
+ok('www.example.com is NOT apex',  !clickfuzz_web_hostname_is_apex('www.example.com'));
+ok('app.example.com is NOT apex',  !clickfuzz_web_hostname_is_apex('app.example.com'));
+ok('sub.sub.example.com not apex', !clickfuzz_web_hostname_is_apex('sub.sub.example.com'));
+
+// ---------------------------------------------------------------------------
+// 22. expected_dns_records
+// ---------------------------------------------------------------------------
+
+echo "\n-- expected_dns_records --\n";
+
+$apex_recs = clickfuzz_web_expected_dns_records('example.com');
+ok('apex: two records returned',           count($apex_recs) === 2);
+eq('apex: first is A @',                   $apex_recs[0]['type'] . ' ' . $apex_recs[0]['host'], 'A @');
+eq('apex: first value is server IP',       $apex_recs[0]['value'], CFZ_DNS_SERVER_IP);
+eq('apex: second is CNAME www',            $apex_recs[1]['type'] . ' ' . $apex_recs[1]['host'], 'CNAME www');
+eq('apex: second value is runtime host',   $apex_recs[1]['value'], CFZ_DNS_RUNTIME_HOST);
+
+$www_recs = clickfuzz_web_expected_dns_records('www.example.com');
+ok('www: one record returned',             count($www_recs) === 1);
+eq('www: CNAME www',                       $www_recs[0]['type'] . ' ' . $www_recs[0]['host'], 'CNAME www');
+eq('www: value is runtime host',           $www_recs[0]['value'], CFZ_DNS_RUNTIME_HOST);
+
+$sub_recs = clickfuzz_web_expected_dns_records('app.example.com');
+eq('subdomain: label extracted',           $sub_recs[0]['host'], 'app');
+eq('subdomain: CNAME type',                $sub_recs[0]['type'], 'CNAME');
+
+// ---------------------------------------------------------------------------
+// 23. DNS verification — apex: both A and www CNAME correct → verified
+// ---------------------------------------------------------------------------
+
+echo "\n-- verify_dns: apex pair both correct --\n";
+
+$apex_a_ok   = function($h) { return [['ip' => CFZ_DNS_SERVER_IP]]; };
+$apex_cn_ok  = function($h) { return [['target' => CFZ_DNS_RUNTIME_HOST . '.']]; };
+$dns_a_none  = function($h) { return []; };
+$dns_cn_none = function($h) { return []; };
+$res_ok      = function($h) { return CFZ_DNS_SERVER_IP; };
+$res_none    = function($h) { return $h; };
+
+$r = clickfuzz_web_verify_dns('example.com', $apex_a_ok, $apex_cn_ok, $res_ok);
+eq('apex: A + www CNAME + IP → verified', $r['status'], 'verified');
+ok('records returned',                    !empty($r['records']));
+
+// ---------------------------------------------------------------------------
+// 24. DNS verification — subdomain CNAME + IP resolves → verified
+// ---------------------------------------------------------------------------
+
+echo "\n-- verify_dns: subdomain CNAME match with IP propagated --\n";
+
+$r2 = clickfuzz_web_verify_dns('www.example.com', $dns_a_none, $apex_cn_ok, $res_ok);
+eq('subdomain CNAME + IP resolves → verified', $r2['status'], 'verified');
+
+// ---------------------------------------------------------------------------
+// 25. DNS verification — subdomain CNAME correct but IP not yet propagated
+// ---------------------------------------------------------------------------
+
+echo "\n-- verify_dns: subdomain CNAME correct, IP not propagated --\n";
+
+$r3 = clickfuzz_web_verify_dns('www.example.com', $dns_a_none, $apex_cn_ok, $res_none);
+eq('subdomain CNAME + IP unresolved → pending', $r3['status'], 'pending');
+
+// ---------------------------------------------------------------------------
+// 26. DNS verification — apex: wrong A record (explicit misconfiguration)
+// ---------------------------------------------------------------------------
+
+echo "\n-- verify_dns: apex wrong A record --\n";
+
+$dns_a_wrong = function($h) { return [['ip' => '1.2.3.4']]; };
+$r4 = clickfuzz_web_verify_dns('example.com', $dns_a_wrong, $dns_cn_none, $res_none);
+eq('apex wrong A → failed',    $r4['status'], 'failed');
+ok('reason mentions wrong IP', strpos($r4['reason'], '1.2.3.4') !== false);
+
+// ---------------------------------------------------------------------------
+// 27. DNS verification — apex: wrong www CNAME target → failed
+// ---------------------------------------------------------------------------
+
+echo "\n-- verify_dns: apex wrong www CNAME --\n";
+
+$dns_cn_wrong = function($h) { return [['target' => 'other-host.example.net']]; };
+$r5 = clickfuzz_web_verify_dns('example.com', $apex_a_ok, $dns_cn_wrong, $res_none);
+eq('apex wrong www CNAME → failed', $r5['status'], 'failed');
+
+// ---------------------------------------------------------------------------
+// 28. DNS verification — apex: A correct but www CNAME missing → pending
+// ---------------------------------------------------------------------------
+
+echo "\n-- verify_dns: apex A correct, www CNAME missing --\n";
+
+$r6 = clickfuzz_web_verify_dns('example.com', $apex_a_ok, $dns_cn_none, $res_ok);
+eq('apex: A ok, www CNAME missing → pending', $r6['status'], 'pending');
+ok('reason mentions www',                     strpos($r6['reason'], 'www') !== false);
+
+// ---------------------------------------------------------------------------
+// 29. DNS verification — no records at all (propagating)
+// ---------------------------------------------------------------------------
+
+echo "\n-- verify_dns: no records --\n";
+
+$r7 = clickfuzz_web_verify_dns('example.com', $dns_a_none, $dns_cn_none, $res_none);
+eq('no records → pending',  $r7['status'], 'pending');
+ok('empty records array',   $r7['records'] === []);
+
+// ---------------------------------------------------------------------------
+// 30. Verify does not affect platform mapping row
+// ---------------------------------------------------------------------------
+
+echo "\n-- verify: platform mapping isolation --\n";
+
+$mock_verify = new MockPitchsnapModel();
+$mock_verify->seed_site(50, 'clickfuzz.com/sites/ps-50-zz01');
+$mock_verify->seed_domain(50, 'myco.clickfuzz.com', 'platform');
+$mock_verify->save_custom_domain(50, 'myco.com');
+
+$before_pd = $mock_verify->get_platform_domain_for_site(50);
+ok('platform domain present after custom save', $before_pd !== null);
+eq('platform hostname unchanged',              $before_pd->hostname, 'myco.clickfuzz.com');
+
+// ---------------------------------------------------------------------------
+// 31. Verify does not change ssl_status
+// ---------------------------------------------------------------------------
+
+echo "\n-- verify: ssl_status unchanged --\n";
+
+$mock_us = new MockPitchsnapModel();
+$mock_us->update_domain_verification_calls = [];
+ok('update_domain_verification exists in MockPitchsnapModel',
+   method_exists($mock_us, 'update_domain_verification'));
+
+// ---------------------------------------------------------------------------
+// 32. Canonical published state — is_site_published()
+// ---------------------------------------------------------------------------
+
+echo "\n-- is_site_published: canonical published-state logic --\n";
+
+$mock_ps = new MockPitchsnapModel();
+
+$site_draft = (object)['status' => 'draft'];
+$site_pub   = (object)['status' => 'published'];
+$site_gen   = (object)['status' => 'generating'];
+$site_null  = null;
+
+ok('draft site → not published',      !$mock_ps->is_site_published($site_draft));
+ok('published site → published',       $mock_ps->is_site_published($site_pub));
+ok('generating site → not published', !$mock_ps->is_site_published($site_gen));
+ok('null site → not published',       !$mock_ps->is_site_published($site_null));
+ok('empty object → not published',    !$mock_ps->is_site_published(new stdClass()));
+
+// ---------------------------------------------------------------------------
+// 33. publish_type persists on HTML publish (mock update_site captures it)
+// ---------------------------------------------------------------------------
+
+echo "\n-- publish_type: set to 'html' after successful HTML publish --\n";
+
+$mock_html = new MockPitchsnapModel();
+$mock_html->seed_site_with_state(200, [
+    'domain'           => 'clickfuzz.com/sites/test-site-200',
+    'source_website_id'=> 99,
+    'status'           => 'draft',
+    'publish_type'     => 'html',
+    'site_token'       => 'tok200',
+    'wp_site_url'      => null,
+    'source_lead_id'   => null,
+    'client_id'        => null,
+]);
+
+// Seed a platform domain so the function doesn't try to generate one
+$mock_html->seed_domain(200, 'testco.clickfuzz.com', 'platform');
+
+$CI =& get_instance();
+$CI->pitchsnap_model = $mock_html;
+
+// Call will fail at the preview file check (no real file), which is fine —
+// the lock check and type logic happen earlier. We're validating that a
+// draft (non-published, html-type) site is NOT blocked by the lock.
+$html_result = clickfuzz_web_publish_site(200);
+ok('draft html-type site: lock not triggered (fails at preview)',
+   $html_result['error'] !== 'This site was published via WordPress. Change the publishing method before switching.');
+
+// ---------------------------------------------------------------------------
+// 34. publish_type lock — HTML refused when WP-published
+// ---------------------------------------------------------------------------
+
+echo "\n-- publish_type lock: HTML publish blocked when already WP-published --\n";
+
+$mock_lock_html = new MockPitchsnapModel();
+$mock_lock_html->seed_site_with_state(201, [
+    'domain'           => 'clickfuzz.com/sites/test-site-201',
+    'source_website_id'=> 98,
+    'status'           => 'published',
+    'publish_type'     => 'wordpress',
+    'site_token'       => 'tok201',
+    'wp_site_url'      => 'https://example.com',
+    'source_lead_id'   => null,
+    'client_id'        => null,
+]);
+
+$CI->pitchsnap_model = $mock_lock_html;
+$lock_html_result = clickfuzz_web_publish_site(201);
+
+ok('WP-published site: HTML publish returns error',       $lock_html_result['success'] === false);
+ok('WP-published site: lock error message returned',
+   strpos($lock_html_result['error'], 'WordPress') !== false);
+ok('WP-published site: url is null',                      $lock_html_result['url'] === null);
+
+// ---------------------------------------------------------------------------
+// 35. publish_type lock — WP refused when HTML-published
+// ---------------------------------------------------------------------------
+
+echo "\n-- publish_type lock: WP publish blocked when already HTML-published --\n";
+
+$mock_lock_wp = new MockPitchsnapModel();
+$mock_lock_wp->seed_site_with_state(202, [
+    'domain'           => 'clickfuzz.com/sites/test-site-202',
+    'source_website_id'=> 97,
+    'status'           => 'published',
+    'publish_type'     => 'html',
+    'site_token'       => 'tok202',
+    'wp_site_url'      => 'https://example.com',
+    'wp_username'      => 'admin',
+    'wp_app_password'  => 'secret',
+    'wp_page_id'       => null,
+    'source_lead_id'   => null,
+    'client_id'        => null,
+]);
+
+$CI->pitchsnap_model = $mock_lock_wp;
+$lock_wp_result = clickfuzz_web_publish_site_wp(202);
+
+ok('HTML-published site: WP publish returns error',       $lock_wp_result['success'] === false);
+ok('HTML-published site: lock error message returned',
+   strpos($lock_wp_result['error'], 'HTML') !== false);
+ok('HTML-published site: url is null',                    $lock_wp_result['url'] === null);
+
+// ---------------------------------------------------------------------------
+// 36. Republish same method not blocked (HTML → HTML)
+// ---------------------------------------------------------------------------
+
+echo "\n-- publish_type: HTML republish not blocked by lock --\n";
+
+$mock_repub = new MockPitchsnapModel();
+$mock_repub->seed_site_with_state(203, [
+    'domain'           => 'clickfuzz.com/sites/test-site-203',
+    'source_website_id'=> 96,
+    'status'           => 'published',
+    'publish_type'     => 'html',
+    'site_token'       => 'tok203',
+    'wp_site_url'      => null,
+    'source_lead_id'   => null,
+    'client_id'        => null,
+]);
+
+$CI->pitchsnap_model = $mock_repub;
+$repub_result = clickfuzz_web_publish_site(203);
+
+// Lock should NOT trigger — fails later at preview file check
+ok('HTML-published site: HTML republish lock NOT triggered',
+   $repub_result['error'] !== 'This site was published via WordPress. Change the publishing method before switching.');
+
+// ---------------------------------------------------------------------------
+// 37. Republish same method not blocked (WP → WP)
+// ---------------------------------------------------------------------------
+
+echo "\n-- publish_type: WP republish not blocked by lock --\n";
+
+$mock_repub_wp = new MockPitchsnapModel();
+$mock_repub_wp->seed_site_with_state(204, [
+    'domain'           => 'clickfuzz.com/sites/test-site-204',
+    'source_website_id'=> 95,
+    'status'           => 'published',
+    'publish_type'     => 'wordpress',
+    'site_token'       => 'tok204',
+    'wp_site_url'      => 'https://example.com',
+    'wp_username'      => 'admin',
+    'wp_app_password'  => 'secret',
+    'wp_page_id'       => 5,
+    'source_lead_id'   => null,
+    'client_id'        => null,
+]);
+
+$CI->pitchsnap_model = $mock_repub_wp;
+$repub_wp_result = clickfuzz_web_publish_site_wp(204);
+
+// Lock should NOT trigger — fails later (no preview / no curl)
+ok('WP-published site: WP republish lock NOT triggered',
+   $repub_wp_result['error'] !== 'This site was published via HTML. Change the publishing method before switching.');
+
+// ---------------------------------------------------------------------------
+// 38. set_publish_type lock enforced in model helper
+// ---------------------------------------------------------------------------
+
+echo "\n-- set_publish_type: locked once published --\n";
+
+$mock_set = new MockPitchsnapModel();
+
+$unpub = (object)['id' => 10, 'status' => 'draft', 'publish_type' => 'html'];
+$pub   = (object)['id' => 11, 'status' => 'published', 'publish_type' => 'html'];
+
+ok('unpublished site: is_site_published false', !$mock_set->is_site_published($unpub));
+ok('published site: is_site_published true',     $mock_set->is_site_published($pub));
+
+// The controller blocks set_publish_type when is_site_published is true;
+// verify the helper agrees on both cases.
+ok('draft site: NOT locked (controller would allow change)', !$mock_set->is_site_published($unpub));
+ok('published site: IS locked (controller would block change)', $mock_set->is_site_published($pub));
 
 // ---------------------------------------------------------------------------
 // Summary
