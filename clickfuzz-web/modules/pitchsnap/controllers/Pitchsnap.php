@@ -1388,21 +1388,6 @@ class Pitchsnap extends AdminController
         return $this->_json(array_merge($result, ['csrf_hash' => $this->security->get_csrf_hash()]));
     }
 
-    // POST pitchsnap/save_ghl_tracking_id/{site_id}
-    public function save_ghl_tracking_id($site_id = '')
-    {
-        is_admin() || show_404();
-        if ($this->input->method() !== 'post') { return $this->_json(['success' => false], 405); }
-        $site_id     = (int) $site_id;
-        if (!$site_id) { return $this->_json(['success' => false, 'message' => 'Invalid site ID.'], 400); }
-        $tracking_id = trim((string) $this->input->post('tracking_id'));
-        if ($tracking_id !== '' && !preg_match('/^tk_[a-zA-Z0-9_-]+$/', $tracking_id)) {
-            return $this->_json(['success' => false, 'message' => 'Invalid tracking ID — must start with tk_.'], 422);
-        }
-        update_option('pitchsnap_ghl_tracking_id_' . $site_id, $tracking_id);
-        return $this->_json(['success' => true]);
-    }
-
     /**
      * Save the entire menu state for one location (primary or footer).
      * Accepts JSON body: { location, items: [{id, cf_item_id, type, page_id, label, url,
