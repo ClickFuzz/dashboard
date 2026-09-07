@@ -77,6 +77,17 @@ function clickfuzz_web_cron_run()
                 }
             }
 
+            $ps_site_for_forms = clickfuzz_web_ensure_site($website->id, $website->lead_id ?? null);
+            $available_forms   = '';
+            if ($ps_site_for_forms) {
+                $site_forms = $CI->pitchsnap_model->get_forms_for_site($ps_site_for_forms->id);
+                $form_lines = [];
+                foreach ($site_forms as $sf) {
+                    $form_lines[] = 'Form ID ' . $sf->id . ': ' . $sf->name;
+                }
+                $available_forms = implode("\n", $form_lines);
+            }
+
             $prompt_data = [
                 'business_name'       => $lead ? ($lead->company ?: $lead->name) : '',
                 'email'               => $lead ? $lead->email        : '',
@@ -88,18 +99,32 @@ function clickfuzz_web_cron_run()
                 'vertical'            => $vertical,
                 'preview_token'       => $website->preview_token       ?? '',
                 'source_content'      => $source_content,
+                'available_forms'     => $available_forms,
             ];
 
             $prompt_key = ($provider_name === 'manus')
                 ? 'pitchsnap_manus_prompt'
                 : 'pitchsnap_generation_prompt';
 
-            $rendered = clickfuzz_web_render_prompt(get_option($prompt_key), $prompt_data);
+            $template = get_option($prompt_key);
+            if (empty(trim((string) $template))) {
+                $template = ($provider_name === 'manus')
+                    ? clickfuzz_web_manus_default_prompt()
+                    : clickfuzz_web_default_prompt();
+            }
+            $rendered = clickfuzz_web_assemble_site_prompt($template, $prompt_data);
             $CI->pitchsnap_model->save_generation_prompt($website->id, $rendered);
 
             if ($generator->is_async()) {
                 // ----- Manus async path -----
-                $result = $generator->start($rendered);
+                // Full brief stored in generation_prompt; send only the bootstrap anchor to Manus
+                $brief_url  = clickfuzz_web_generation_brief_url($website->preview_token ?? '');
+                $manus_task = clickfuzz_web_manus_bootstrap_message(
+                    $prompt_data['business_name'] ?: 'the business',
+                    $prompt_data['website_url'],
+                    $brief_url
+                );
+                $result = $generator->start($manus_task);
 
                 if ($result['success']) {
                     $CI->pitchsnap_model->save_manus_task_started($website->id, $result['task_id'], 'manus');
@@ -113,10 +138,11 @@ function clickfuzz_web_cron_run()
                         // Fetch source content with full Anthropic guardrail profile
                         $fb_source  = clickfuzz_web_fetch_source($website->original_url ?? '', clickfuzz_web_guardrail_profile('anthropic'));
                         $fb_data    = array_merge($prompt_data, ['source_content' => $fb_source]);
-                        $fb_rendered = clickfuzz_web_render_prompt(
-                            get_option('pitchsnap_generation_prompt'),
-                            $fb_data
-                        );
+                        $fb_template = get_option('pitchsnap_generation_prompt');
+                        if (empty(trim((string) $fb_template))) {
+                            $fb_template = clickfuzz_web_default_prompt();
+                        }
+                        $fb_rendered = clickfuzz_web_assemble_site_prompt($fb_template, $fb_data);
                         $CI->pitchsnap_model->save_generation_prompt($website->id, $fb_rendered);
                         $fb_gen    = new Pitchsnap_generator('anthropic');
                         $fb_result = $fb_gen->generate($fb_rendered);
@@ -392,6 +418,11 @@ function clickfuzz_web_register_email_templates()
             'pitchsnap-website-published',
             'ClickFuzz Web — Your Website Is Now Live',
             'Hi {company},<br><br>Your website is now live at: <a href="{production_website_url}">{production_website_url}</a>',
+        ],
+        [
+            'pitchsnap-onboarding',
+            'Let\'s get your website started',
+            'Hi {{contact_firstname}},<br><br>Your payment was successful and we\'re ready to get started on your website.<br><br>The next step is to complete your onboarding. This gives us the business information we need to build your website and configure your account.<br><br>Complete your onboarding here:<br><br><a href="{{onboarding-link}}">{{onboarding-link}}</a><br><br>You can return to this link later if you need to update your information.<br><br>Thanks,<br>ClickFuzz',
         ],
     ];
 

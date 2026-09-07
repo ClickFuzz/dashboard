@@ -162,17 +162,18 @@ The Phase 5B DNS helper (`pitchsnap_dns_helper.php`) and verification UI are dep
 
 ## Current Production / Main Baseline
 
-As of 2026-08-28, `main` is at `4326091` (publishing-state foundation merged). `origin/main` is in sync. Main is canonical through DB v17.
+As of 2026-09-03, `main` is at `7ff364c` (all branches merged and pushed). `origin/main` is in sync. DB schema: v41.
 
-Production is running the publishing-domains branch output (Website Details Phase 1 + Phase 2 UI deployed). FTPS publishing and hosted-site serving (`www.eddmautofill.com`) remain live. Production matches `claude/publishing-domains` HEAD (`bb6fbff`).
+Production is fully deployed from main. All workstream features are live:
+- **Forms system** (v25): GHL forms, field builder, form placements, submissions
+- **GHL Destinations** (v26): global + per-site destination registry
+- **Onboarding subsystem** (v27–v41): flows, sections, questions, wizard, phone fields, usage tags, auto-link after payment, site data
+- **Pages system** + WP Connector v2.2.0: page editor, homepage publish, WordPress theme deploy + content import
+- **Sales Flow**: Stripe checkout, subscription, agreement
 
-`claude/generation` is merged into `main`. Generation workstream is parked. Future generation/UI work (including Website Details Phase 3 Overview cleanup and global Settings redesign) resumes from the generation worktree.
+FTPS publishing and hosted-site serving (`www.eddmautofill.com`) remain live.
 
-`claude/publishing-domains` Website Details UI complete (Phase 1: tab_pages/tab_media extraction; Phase 2: Settings tab with Publishing/Integrations/Activity). Deployed and browser-verified. Pending merge to main.
-
-**Items pending production deployment (from main):**
-- Lead-profile tab hooks (restored 2026-08-23) — still not deployed to `clickfuzz.com/dashboard`
-- Conversation empty state fix in `admin_lead.php` (2026-08-23) — still not deployed
+**All branches are at ahead=0 dirty=0 vs origin/main.** No pending deployment items.
 
 ---
 
@@ -180,9 +181,10 @@ Production is running the publishing-domains branch output (Website Details Phas
 
 | Workstream | Status | Worktree |
 |---|---|---|
-| Generation | **Parked** — Phases 1–5 merged to `main` (`0782213`); foundation complete; future UI work resumes after new Website Details architecture | `claude/generation` |
-| Sales Flow | Implemented, purchase path needs end-to-end test | `claude/sales-flow` |
-| Onboarding | Not started | `claude/onboarding` |
+| Generation | **Merged & deployed** — pages pipeline, WP connector, GHL destinations all live | `claude/generation` |
+| Lead Capture | **Merged & deployed** — GHL forms, External Tracking, field builder live (2026-09-03) | `claude/lead-capture` |
+| Onboarding | **Merged & deployed** — Phases 1A–1J, wizard, phone field, usage tags, auto-link, site data (v41) live (2026-09-03) | `claude/onboarding` |
+| Sales Flow | **Merged & deployed** — Stripe checkout, subscription, agreement live | `claude/sales-flow` |
 | Lead Connect | Not started | task worktrees created as needed |
 | Reviews | Not started | no worktree yet |
 | Reporting | View tracking only, no dashboard | no worktree yet |
@@ -195,18 +197,19 @@ See `docs/workstreams/` for detailed subsystem history and status.
 
 | Branch | Worktree | Status |
 |---|---|---|
-| `main` | `/Users/mymac/Desktop/Projects/software/Clickfuzz/dashboard` | Canonical — `b811080` (origin/main in sync) |
-| `claude/generation` | `worktrees/dashboard/generation` | **Merged** — fast-forward merged into `main` (2026-08-28). Foundation complete and parked. |
+| `main` | `/Users/mymac/Desktop/Projects/software/Clickfuzz/dashboard` | Canonical — `7ff364c` (origin/main in sync, pushed 2026-09-03) |
+| `claude/generation` | `worktrees/dashboard/generation` | **Merged** — closed via ours-strategy merge 2026-09-03 (content was already in main via lead-capture/onboarding) |
 | `claude/ghl-integration` | `worktrees/dashboard/ghl-integration` | **Merged & deployed** — Phase 1 live at `ef02893`. Awaiting live connection test. |
-| `claude/lead-capture` | `worktrees/dashboard/lead-capture` | Ready — from `0fe1d30`, no feature changes yet |
+| `claude/lead-capture` | `worktrees/dashboard/lead-capture` | **Merged** — GHL forms + External Tracking confirmed working (2026-09-02). Fast-forward merged to main. |
 | `claude/onboarding` | `worktrees/dashboard/onboarding` | Ready — from `032b466`, no feature changes yet |
-| `claude/publishing-domains` | `worktrees/dashboard/publishing-domains` | **Merged to main (2026-08-28)** — publishing-state foundation + Website Details Phase 1 (tab_pages/tab_media, canonical $is_published) + Phase 2 (Settings tab: Publishing/Integrations/Activity). Phase 5C (Cloudflare Custom Hostname automation) still paused. |
+| `claude/publishing-domains` | `worktrees/dashboard/publishing-domains` | **Merged to main (2026-08-28)** — Phase 5C (Cloudflare Custom Hostname automation) still paused. |
 | `claude/recovery-audit` | `worktrees/dashboard/recovery-audit` | Complete — can be deleted after manual testing |
-| `claude/settings` | `worktrees/dashboard/settings` | **Fresh** — from `7e0871e` (main post-publishing-domains merge). Global Settings page redesign. No feature changes yet. |
+| `claude/settings` | `worktrees/dashboard/settings` | **Fresh** — Global Settings page redesign. No feature changes yet. |
 | `claude/sales-flow` | `worktrees/dashboard/sales-flow` | Ready — from `032b466`, no feature changes yet |
-| `claude/site-management` | `worktrees/dashboard/site-management` | **Active** — 6-tab detail page + delete bug fix + tab extraction. Uncommitted changes: `admin_detail.php` (shell only), `Pitchsnap.php`, `Pitchsnap_model.php`, new `views/admin_detail/tab_*.php` (6 files). New partials not yet deployed to production. Needs deploy + verify + commit + merge to main. |
-| `claude/convert-to-wp` | `worktrees/dashboard/convert-to-wp` | **Active** — Phases 1-4+C complete (nav, footer, custom logo, WP connector v1.3.0). Committed. `admin_detail.php` has uncommitted UI changes. |
-| `claude/wp-connector` | `worktrees/dashboard/wp-connector` | **Active** — WP connector v2 (ClickFuzz-generated key pairing). Significant uncommitted changes (routes, controller, model, helpers, plugin files, assets copy). Needs commit + merge to main. |
+| `claude/site-management` | `worktrees/dashboard/site-management` | **Clean** — 6-tab detail page work merged into main. No uncommitted changes. |
+| `claude/convert-to-wp` | `worktrees/dashboard/convert-to-wp` | **Parked** — Reset to main (2026-08-30). Old auth-model code wiped. Clean baseline. |
+| `claude/wp-connector` | `worktrees/dashboard/wp-connector` | **Merged** — v2 fast-forward merged to main (2026-08-30). WP connector confirmed working end-to-end. |
+| `claude/pages-publish` | `worktrees/dashboard/pages-publish` | **Fresh** — from `7d3618f` (2026-08-30). Pages publishing workflow — HTML and WordPress. |
 
 ---
 

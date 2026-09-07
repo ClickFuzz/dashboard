@@ -5,6 +5,7 @@ defined('BASEPATH') or exit('No direct script access allowed');
 // Modules::parse_routes() prepends '$module/' automatically before locating controllers.
 
 $route['pitchsnap/intake']     = 'pitchsnap_intake/request';
+$route['pitchsnap/generation_brief/(:any)'] = 'pitchsnap_runtime/generation_brief/$1';
 $route['pitchsnap/runtime.js'] = 'pitchsnap_runtime/script';
 $route['pitchsnap/runtime']    = 'pitchsnap_runtime/script';
 $route['pitchsnap/chat']       = 'pitchsnap_runtime/chat';
@@ -16,6 +17,20 @@ $route['pitchsnap/payment_complete/(:num)/(:any)']      = 'pitchsnap_runtime/pay
 $route['pitchsnap/track_view/(:any)']                   = 'pitchsnap_runtime/track_view/$1';
 
 $route['pitchsnap/redesigns']  = 'pitchsnap/websites';
+
+// Forms — public runtime endpoints
+$route['pitchsnap/form_render/(:num)'] = 'pitchsnap_runtime/form_render/$1';
+$route['pitchsnap/form_submit']        = 'pitchsnap_runtime/form_submit';
+
+// Forms — admin actions
+$route['pitchsnap/ghl_destinations_json/(:num)']   = 'pitchsnap/ghl_destinations_json/$1';
+$route['pitchsnap/ghl_dest_save']                  = 'pitchsnap/ghl_dest_save';
+$route['pitchsnap/ghl_dest_delete/(:num)']         = 'pitchsnap/ghl_dest_delete/$1';
+$route['pitchsnap/form_save/(:num)']               = 'pitchsnap/form_save/$1';
+$route['pitchsnap/form_delete/(:num)']             = 'pitchsnap/form_delete/$1';
+$route['pitchsnap/form_placements_json/(:num)']    = 'pitchsnap/form_placements_json/$1';
+$route['pitchsnap/form_placement_add/(:num)']      = 'pitchsnap/form_placement_add/$1';
+$route['pitchsnap/form_placement_remove/(:num)']   = 'pitchsnap/form_placement_remove/$1';
 
 // Phase 3 — page management
 $route['pitchsnap/menu_save/(:num)']         = 'pitchsnap/menu_save/$1';
@@ -44,6 +59,18 @@ $route['pitchsnap/page_generation_set_current/(:num)'] = 'pitchsnap/page_generat
 
 // Phase 5 — page publishing
 $route['pitchsnap/page_publish/(:num)'] = 'pitchsnap/page_publish/$1';
+
+// Onboarding — flow page URL (admin AJAX)
+$route['pitchsnap/flow_save_page_url/(:num)'] = 'pitchsnap/flow_save_page_url/$1';
+
+// Onboarding — public embed endpoint, loader script, and answer submission
+$route['pitchsnap/onboarding_embed']     = 'pitchsnap_runtime/onboarding_embed';
+$route['pitchsnap/onboarding_loader.js'] = 'pitchsnap_runtime/onboarding_loader_js';
+$route['pitchsnap/onboarding_submit']         = 'pitchsnap_runtime/onboarding_submit';
+$route['pitchsnap/onboarding_save_progress']  = 'pitchsnap_runtime/onboarding_save_progress';
+$route['pitchsnap/onboarding_file_upload']    = 'pitchsnap_runtime/onboarding_file_upload';
+$route['pitchsnap/onboarding_phone_search']  = 'pitchsnap_runtime/onboarding_phone_search';
+$route['pitchsnap/onboarding_doc_download/(:num)/(:any)'] = 'pitchsnap/onboarding_doc_download/$1/$2';
 
 // WordPress Connector — public callback (WP plugin POSTs token + site_url here)
 $route['pitchsnap/wp_pair_callback']             = 'pitchsnap_runtime/wp_pair_callback';
