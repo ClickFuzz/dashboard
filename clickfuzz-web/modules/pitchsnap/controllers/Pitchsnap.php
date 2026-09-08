@@ -251,6 +251,30 @@ class Pitchsnap extends AdminController
             set_alert('danger', 'Invalid lead ID.');
             redirect(admin_url('pitchsnap/websites'));
         }
+        // Remove custom domains (Cloudflare + VPS) before deleting DB records
+        $lead_sites = $this->pitchsnap_model->get_sites_for_lead($lead_id);
+        foreach ($lead_sites as $ls) {
+            $domain = $this->pitchsnap_model->get_custom_domain_for_site((int) $ls->id);
+            if (!$domain) { continue; }
+            if (!empty($domain->cf_hostname_id)) {
+                if (!function_exists('clickfuzz_web_cf_delete_hostname')) {
+                    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_cloudflare_helper.php';
+                }
+                clickfuzz_web_cf_delete_hostname($domain->cf_hostname_id);
+            }
+            if (!empty($domain->hostname)) {
+                if (!function_exists('clickfuzz_web_hostname_is_apex')) {
+                    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_dns_helper.php';
+                }
+                if (clickfuzz_web_hostname_is_apex($domain->hostname)) {
+                    if (!function_exists('clickfuzz_web_apex_remove')) {
+                        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_apex_helper.php';
+                    }
+                    clickfuzz_web_apex_remove($domain->hostname);
+                }
+            }
+        }
+
         $deleted = $this->pitchsnap_model->delete_lead_profile($lead_id);
         if ($deleted) {
             set_alert('success', 'Website profile deleted. The lead remains in Perfex.');

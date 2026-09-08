@@ -1076,6 +1076,11 @@ class Pitchsnap_model extends App_Model
             $this->db->where_in('site_id', $site_ids)->delete($this->agreement_table);
         }
 
+        // Delete site domain records
+        if (!empty($site_ids) && $this->db->table_exists($this->domain_table)) {
+            $this->db->where_in('site_id', $site_ids)->delete($this->domain_table);
+        }
+
         // Delete sites
         if (!empty($site_ids)) {
             $this->db->where_in('id', $site_ids)->delete($this->site_table);
@@ -1086,6 +1091,14 @@ class Pitchsnap_model extends App_Model
 
         log_activity('PitchSnap: Website profile deleted [Lead ID: ' . $lead_id . ', Versions: ' . count($redesign_ids) . ']');
         return true;
+    }
+
+    public function get_sites_for_lead($lead_id)
+    {
+        $redesigns = $this->db->select('id')->where('lead_id', (int) $lead_id)->get($this->table)->result();
+        if (empty($redesigns)) { return []; }
+        $ids = array_map(function ($r) { return (int) $r->id; }, $redesigns);
+        return $this->db->where_in('source_website_id', $ids)->get($this->site_table)->result();
     }
 
     /**
