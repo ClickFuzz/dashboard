@@ -179,7 +179,7 @@ if ($rel === '' || substr($uri, -1) === '/') {
 $real_file = realpath($candidate);
 
 // Extensionless path: try as directory index
-if ($real_file === false && pathinfo($candidate, PATHINFO_EXTENSION) === '') {
+if (($real_file === false || is_dir($real_file)) && pathinfo($candidate, PATHINFO_EXTENSION) === '') {
     $real_file = realpath($candidate . '/index.html');
 }
 
