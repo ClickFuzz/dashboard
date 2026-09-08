@@ -2434,77 +2434,143 @@ function clickfuzz_web_extract_brand_colors(array $pages, $logo_url = null, $api
  */
 function clickfuzz_web_logo_color_vision($logo_url, $api_key)
 {
-    if (!$logo_url || !$api_key) return ['colors' => [], 'heading_font' => ''];
+    if (!$logo_url) return ['colors' => [], 'heading_font' => ''];
 
-    $instruction = "Identify the distinct intentional colors used in this logo.\n\n"
-                 . "Return up to 6 colors as hex values.\n\n"
-                 . "Include colors based primarily on how much of the logo artwork they occupy, "
-                 . "not how bright, vivid, or attention-grabbing they are.\n\n"
-                 . "Include dark chromatic colors such as navy, maroon, burgundy, dark green, and dark brown. "
-                 . "Do not classify a color as black merely because it is dark.\n\n"
-                 . "Exclude transparent areas and the image background. "
-                 . "Exclude neutral black, gray, or white only when they appear to be ordinary text/background "
-                 . "rather than an intentional brand color.\n\n"
-                 . "Do not rank a small bright accent above a larger dark color simply because the accent is more visually salient.\n\n"
-                 . "Also identify the heading/wordmark font style.\n\n"
-                 . "Respond with ONLY a JSON object:\n"
-                 . "{\"colors\":[\"#RRGGBB\",...],\"heading_font\":\"serif|sans-serif|script|display|unknown\"}\n"
-                 . "No explanation. No markdown.";
-
-    $payload = json_encode([
-        'model'      => 'claude-haiku-4-5-20251001',
-        'max_tokens' => 150,
-        'messages'   => [[
-            'role'    => 'user',
-            'content' => [
-                ['type' => 'text',  'text'   => $instruction],
-                ['type' => 'image', 'source' => ['type' => 'url', 'url' => $logo_url]],
-            ],
-        ]],
-    ]);
-
-    $ch = curl_init('https://api.anthropic.com/v1/messages');
-    curl_setopt_array($ch, [
+    // Download image with a browser UA so CDN restrictions don't block us
+    $img_ch = curl_init($logo_url);
+    curl_setopt_array($img_ch, [
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_POST           => true,
-        CURLOPT_POSTFIELDS     => $payload,
-        CURLOPT_TIMEOUT        => 20,
-        CURLOPT_HTTPHEADER     => [
-            'Content-Type: application/json',
-            'x-api-key: ' . trim($api_key),
-            'anthropic-version: 2023-06-01',
-        ],
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_TIMEOUT        => 15,
+        CURLOPT_USERAGENT      => 'Mozilla/5.0 (compatible; ClickFuzz/1.0)',
     ]);
+    $img_raw  = curl_exec($img_ch);
+    $img_code = (int) curl_getinfo($img_ch, CURLINFO_HTTP_CODE);
+    curl_close($img_ch);
 
-    $raw  = curl_exec($ch);
-    $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $data  = json_decode($raw ?: '{}', true);
-    if (!empty($data['usage']) && function_exists('log_activity')) {
-        log_activity('ClickFuzz Web logo color vision: input=' . ($data['usage']['input_tokens'] ?? 0)
-            . ' output=' . ($data['usage']['output_tokens'] ?? 0) . ' tokens');
-    }
-    curl_close($ch);
+    if (!$img_raw || $img_code !== 200) return ['colors' => [], 'heading_font' => ''];
 
-    if (!$raw || $code !== 200) return ['colors' => [], 'heading_font' => ''];
-
-    $text = trim($data['content'][0]['text'] ?? '');
-    if (preg_match('/```(?:json)?\s*(\{.*?\})\s*```/s', $text, $m)) $text = $m[1];
-    $parsed = json_decode($text, true);
-
+    // ── Phase A: GD pixel quantization — colors ranked by actual pixel coverage ──
     $result_colors = [];
-    $result_font   = '';
+    if (function_exists('imagecreatefromstring')) {
+        $src = @imagecreatefromstring($img_raw);
+        if ($src) {
+            imagepalettetotruecolor($src);
+            $orig_w = imagesx($src);
+            $orig_h = imagesy($src);
 
-    if (is_array($parsed)) {
-        // Accept {"colors":[...],"heading_font":"..."} or a bare array as fallback
-        $color_list = $parsed['colors'] ?? (isset($parsed[0]) ? $parsed : []);
-        foreach ((array) $color_list as $c) {
-            $hex = clickfuzz_web_normalize_color((string)$c);
-            if ($hex) $result_colors[] = $hex;
+            // Resize to 150×150 for speed; preserves color ratios
+            $size  = 150;
+            $thumb = imagecreatetruecolor($size, $size);
+            imagealphablending($thumb, false);
+            imagesavealpha($thumb, true);
+            imagefill($thumb, 0, 0, imagecolorallocatealpha($thumb, 0, 0, 0, 127));
+            imagealphablending($thumb, true);
+            imagecopyresampled($thumb, $src, 0, 0, 0, 0, $size, $size, $orig_w, $orig_h);
+            imagedestroy($src);
+
+            // Bucket pixels by quantising each channel to nearest 32
+            // (merges JPEG compression noise while keeping distinct hues separate)
+            $buckets = [];
+            for ($x = 0; $x < $size; $x++) {
+                for ($y = 0; $y < $size; $y++) {
+                    $rgba  = imagecolorat($thumb, $x, $y);
+                    if ((($rgba >> 24) & 0x7F) > 90) continue; // mostly transparent
+
+                    $r = ($rgba >> 16) & 0xFF;
+                    $g = ($rgba >> 8)  & 0xFF;
+                    $b = $rgba         & 0xFF;
+
+                    // Skip near-white and near-black before the more expensive HSL call
+                    $lum = (max($r, $g, $b) + min($r, $g, $b)) / 510.0;
+                    if ($lum > 0.93 || $lum < 0.06) continue;
+
+                    // Skip low-saturation (gray) pixels
+                    list(, $s_val) = clickfuzz_web_color_hsl(sprintf('#%02x%02x%02x', $r, $g, $b));
+                    if ($s_val < 0.08) continue;
+
+                    $rq  = (int) round($r / 32) * 32;
+                    $gq  = (int) round($g / 32) * 32;
+                    $bq  = (int) round($b / 32) * 32;
+                    $key = ($rq << 16) | ($gq << 8) | $bq;
+
+                    if (!isset($buckets[$key])) $buckets[$key] = [0, 0, 0, 0];
+                    $buckets[$key][0] += $r;
+                    $buckets[$key][1] += $g;
+                    $buckets[$key][2] += $b;
+                    $buckets[$key][3]++;
+                }
+            }
+            imagedestroy($thumb);
+
+            // Sort by pixel count, highest first
+            uasort($buckets, static function ($a, $b) { return $b[3] - $a[3]; });
+
+            foreach (array_slice($buckets, 0, 6, true) as $bkt) {
+                if ($bkt[3] < 15) break; // ignore noise
+                $result_colors[] = sprintf('#%02x%02x%02x',
+                    (int) round($bkt[0] / $bkt[3]),
+                    (int) round($bkt[1] / $bkt[3]),
+                    (int) round($bkt[2] / $bkt[3])
+                );
+            }
         }
-        $font_raw = strtolower(trim((string)($parsed['heading_font'] ?? '')));
-        if (in_array($font_raw, ['serif', 'sans-serif', 'script', 'display'], true)) {
-            $result_font = $font_raw;
+    }
+
+    // ── Phase B: Haiku for font style only (colors come from GD above) ────
+    $result_font = '';
+    if ($api_key) {
+        // Detect MIME from magic bytes
+        $mime = 'image/jpeg';
+        if (substr($img_raw, 0, 4) === 'RIFF' && substr($img_raw, 8, 4) === 'WEBP') $mime = 'image/webp';
+        elseif (substr($img_raw, 0, 8) === "\x89PNG\r\n\x1a\n")                      $mime = 'image/png';
+        elseif (substr($img_raw, 0, 3) === 'GIF')                                     $mime = 'image/gif';
+
+        $font_payload = json_encode([
+            'model'      => 'claude-haiku-4-5-20251001',
+            'max_tokens' => 20,
+            'messages'   => [[
+                'role'    => 'user',
+                'content' => [
+                    ['type' => 'text',  'text'   => 'What font style is the company name or wordmark in this logo? Reply with exactly one word: serif, sans-serif, script, display, or unknown.'],
+                    ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $mime, 'data' => base64_encode($img_raw)]],
+                ],
+            ]],
+        ]);
+
+        $fch = curl_init('https://api.anthropic.com/v1/messages');
+        curl_setopt_array($fch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => $font_payload,
+            CURLOPT_TIMEOUT        => 15,
+            CURLOPT_HTTPHEADER     => [
+                'Content-Type: application/json',
+                'x-api-key: ' . trim($api_key),
+                'anthropic-version: 2023-06-01',
+            ],
+        ]);
+        $fraw  = curl_exec($fch);
+        $fcode = (int) curl_getinfo($fch, CURLINFO_HTTP_CODE);
+        $fdata = json_decode($fraw ?: '{}', true);
+        if (!empty($fdata['usage']) && function_exists('log_activity')) {
+            log_activity('ClickFuzz Web logo font style: input=' . ($fdata['usage']['input_tokens'] ?? 0)
+                . ' output=' . ($fdata['usage']['output_tokens'] ?? 0) . ' tokens');
         }
+        curl_close($fch);
+
+        if ($fraw && $fcode === 200) {
+            $font_raw = strtolower(trim($fdata['content'][0]['text'] ?? ''));
+            $font_raw = preg_replace('/[^a-z\-]/', '', $font_raw);
+            if (in_array($font_raw, ['serif', 'sans-serif', 'script', 'display'], true)) {
+                $result_font = $font_raw;
+            }
+        }
+    }
+
+    if (function_exists('log_activity')) {
+        log_activity('ClickFuzz Web logo colors (GD): ' . implode(', ', $result_colors)
+            . ' | font: ' . ($result_font ?: 'unknown'));
     }
 
     return ['colors' => $result_colors, 'heading_font' => $result_font];

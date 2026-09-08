@@ -930,9 +930,16 @@ Include valid <html>, <head>, and <body> elements.
 
 SEMANTIC LAYOUT — use these exact elements with no exceptions:
 — <header> element (not a div) as a direct child of <body>, containing the site logo/name and primary navigation.
-— Inside <header>, navigation links MUST be wrapped in a <nav> element (not a ul or div). Example: <header><nav>…</nav></header>.
+— Inside <header>, navigation links MUST be wrapped in a <nav> element (not a ul or div).
+— The logo/site name must be placed OUTSIDE and BEFORE the <nav> element inside <header>. Do NOT place the logo inside <nav>.
+  Correct: <header><div class="logo">…</div><nav>…</nav></header>
+  Wrong:   <header><nav><div class="logo">…</div>…</nav></header>
+— Wrap the primary <nav> with ClickFuzz menu markers: place <!-- cf-nav-start --> immediately before <nav> and <!-- cf-nav-end --> immediately after </nav>. These markers are required for automated menu management.
+  Example: <header><div class="logo">…</div><!-- cf-nav-start --><nav>…</nav><!-- cf-nav-end --></header>
+— Every nav link must have a real href value (absolute URL or root-relative path like /about). Do not use "#" or "javascript:void(0)" as the final href. Do not use <button> elements as nav links.
+— Mobile hamburger toggle is allowed using CSS or minimal JS, but the underlying <a> links must be present in the DOM with real hrefs. Do NOT add a second <nav> element for the mobile menu — use a div or ul inside the same header structure for the mobile panel.
 — <main> element containing the primary page content, sections, and hero areas.
-— <footer> element (not a div) as a direct child of <body> (or its outermost wrapper), containing contact info, links, and copyright.
+— <footer> element (not a div) as a direct child of <body> (or its outermost wrapper), containing contact info, links, and copyright. Footer navigation links must be a single <nav> or <ul> inside <footer> — one footer nav block only, no duplicates.
 — Do NOT wrap the entire page in an arbitrary container div (e.g. .site-shell, .page-wrapper). <header>, <main>, and <footer> must be the top-level structural children of <body>.
 
 CSS — embed all styles:

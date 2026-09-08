@@ -258,26 +258,51 @@ function clickfuzz_web_render_footer_nav_html(array $footer_items)
  * Injects (or replaces) the ClickFuzz nav in an HTML string.
  *
  * Strategy:
- * 1. If CF markers exist, replace content between them.
- * 2. Otherwise find the first <nav> block and replace it (adding markers).
- * 3. Otherwise prepend nav at the start of <body> content.
- *
- * Does NOT modify page body content outside the nav.
+ * 1. CF markers exist → replace between them.
+ *    If markers wrap a bare <ul> (no inner <nav>), replace only the <ul> so the
+ *    original nav's logo, hamburger, and other siblings are preserved.
+ * 2. No markers → find the first <nav> block and replace only its outermost <ul>
+ *    (greedy match handles dropdown submenus), wrapping the new <ul> in CF markers
+ *    so future updates use strategy 1.  The nav element itself (class, logo, etc.)
+ *    is left intact.
+ * 3. No <nav> → prepend after <body>.
  */
 function clickfuzz_web_update_html_nav($html, $new_nav_html)
 {
-    // 1. Marker-based replacement (reliable for files we previously wrote)
-    if (strpos($html, CF_NAV_START) !== false && strpos($html, CF_NAV_END) !== false) {
-        return preg_replace(
-            '/' . preg_quote(CF_NAV_START, '/') . '[\s\S]*?' . preg_quote(CF_NAV_END, '/') . '/s',
-            $new_nav_html,
-            $html,
-            1
-        );
+    // Extract the <ul>...</ul> from $new_nav_html once for surgical replacements.
+    $new_ul_html = '';
+    if (preg_match('/<ul>([\s\S]*?)<\/ul>/is', $new_nav_html, $_um)) {
+        $new_ul_html = '<ul>' . $_um[1] . '</ul>';
     }
 
-    // 2. Replace first <nav> block (for AI-generated HTML without markers)
-    if (preg_match('/<nav[\s>]/i', $html)) {
+    // 1. Marker-based replacement (reliable for files we previously wrote)
+    if (strpos($html, CF_NAV_START) !== false && strpos($html, CF_NAV_END) !== false) {
+        $_marker_re = '/' . preg_quote(CF_NAV_START, '/') . '([\s\S]*?)' . preg_quote(CF_NAV_END, '/') . '/s';
+        // If markers wrap a bare <ul> (inside the original nav), preserve the nav
+        // structure and replace only the <ul> items.
+        if ($new_ul_html && preg_match($_marker_re, $html, $_im)) {
+            $_inner = ltrim($_im[1]);
+            if (strncasecmp($_inner, '<ul', 3) === 0 && stripos($_inner, '<nav') === false) {
+                return preg_replace($_marker_re, CF_NAV_START . "\n" . $new_ul_html . "\n" . CF_NAV_END, $html, 1);
+            }
+        }
+        return preg_replace($_marker_re, $new_nav_html, $html, 1);
+    }
+
+    // 2. Replace the outermost <ul> inside the first <nav>, leaving the nav element
+    //    (and any logo / hamburger siblings) untouched.
+    if ($new_ul_html && preg_match('/<nav[\s>]/i', $html)) {
+        if (preg_match('/<nav[\s\S]*?<\/nav>/is', $html, $_nm, PREG_OFFSET_CAPTURE)) {
+            $_nav     = $_nm[0][0];
+            $_nav_off = $_nm[0][1];
+            // Greedy match → outermost <ul> even with nested dropdown <ul> elements.
+            $_marked  = CF_NAV_START . "\n" . $new_ul_html . "\n" . CF_NAV_END;
+            $_new_nav = preg_replace('/<ul>[\s\S]*<\/ul>/is', $_marked, $_nav, 1);
+            if ($_new_nav !== null && $_new_nav !== $_nav) {
+                return substr_replace($html, $_new_nav, $_nav_off, strlen($_nav));
+            }
+        }
+        // Nav has no <ul> — replace the entire nav block.
         return preg_replace('/<nav[\s\S]*?<\/nav>/is', $new_nav_html, $html, 1);
     }
 
