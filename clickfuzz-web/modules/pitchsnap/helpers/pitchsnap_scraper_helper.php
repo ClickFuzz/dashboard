@@ -642,6 +642,10 @@ function clickfuzz_web_build_source_package($logo_discovery, array $images, $tex
             foreach (($brand_colors['accent'] ?? []) as $hex) {
                 $output .= "  Accent:  " . strtoupper($hex) . "\n";
             }
+            $_font_style = $brand_colors['logo_font_style'] ?? '';
+            if ($_font_style && $_font_style !== 'unknown') {
+                $output .= "  Heading font style: " . $_font_style . " (match the logo's wordmark character)\n";
+            }
             $output .= "\nYOU MAY:\n"
                      . "- Add complementary supporting colors and neutrals\n"
                      . "- Use lighter, darker, or muted shades of established colors\n"
@@ -652,7 +656,7 @@ function clickfuzz_web_build_source_package($logo_discovery, array $images, $tex
                      . "- Replace this palette with unrelated colors\n"
                      . "- Choose a completely different color scheme simply because another palette looks fashionable\n\n"
                      . "Goal: same recognizable company, dramatically improved website.\n"
-                     . "This applies to COLORS ONLY — full creative freedom over typography, layout, and design style.\n\n";
+                     . "Colors and heading font style are preserved — full creative freedom over layout, composition, and spacing.\n\n";
 
         } elseif ($bc_conf === 'low' && !empty($bc_char)) {
             // ── Level B: Visual character preservation ──────────────────────────────
@@ -2339,8 +2343,11 @@ function clickfuzz_web_extract_brand_colors(array $pages, $logo_url = null, $api
     // Only non-neutral logo colors contribute to brand confidence and primary/accent selection.
     $logo_vision_used = false;
     $logo_raw         = [];
+    $logo_font_style  = '';
     if ($confidence === 'low' && $logo_url && $api_key) {
-        $logo_raw = clickfuzz_web_logo_color_vision($logo_url, $api_key);
+        $_logo_vision    = clickfuzz_web_logo_color_vision($logo_url, $api_key);
+        $logo_raw        = $_logo_vision['colors']       ?? [];
+        $logo_font_style = $_logo_vision['heading_font'] ?? '';
         foreach ($logo_raw as $hex) {
             if (clickfuzz_web_is_neutral_color($hex)) continue; // skip neutrals for confidence
             $filtered[$hex] = ($filtered[$hex] ?? 0) + 4;
@@ -2416,27 +2423,37 @@ function clickfuzz_web_extract_brand_colors(array $pages, $logo_url = null, $api
         'evidence'         => $evidence,
         'logo_vision_used' => $logo_vision_used,
         'visual_character' => $visual_character,
+        'logo_font_style'  => $logo_font_style,
     ];
 }
 
 /**
- * Call vision API to extract dominant brand colors from a confirmed canonical logo.
+ * Call vision API to extract brand colors and heading font style from a confirmed canonical logo.
  * This is a standalone function, NOT part of the ambiguous-image candidate pipeline.
- * Returns array of normalized hex strings, or [] on failure/no colors found.
+ * Returns ['colors' => string[], 'heading_font' => string] on success, or empty arrays on failure.
  */
 function clickfuzz_web_logo_color_vision($logo_url, $api_key)
 {
-    if (!$logo_url || !$api_key) return [];
+    if (!$logo_url || !$api_key) return ['colors' => [], 'heading_font' => ''];
 
-    $instruction = "This is a confirmed company logo.\n"
-                 . "List the 1-3 most visually dominant non-white, non-black brand colors present.\n"
-                 . "Respond with ONLY a JSON array of hex color strings. Example: [\"#1B3A6B\",\"#E8821A\"]\n"
-                 . "If the logo is purely black and white, respond: []\n"
+    $instruction = "Identify the distinct intentional colors used in this logo.\n\n"
+                 . "Return up to 6 colors as hex values.\n\n"
+                 . "Include colors based primarily on how much of the logo artwork they occupy, "
+                 . "not how bright, vivid, or attention-grabbing they are.\n\n"
+                 . "Include dark chromatic colors such as navy, maroon, burgundy, dark green, and dark brown. "
+                 . "Do not classify a color as black merely because it is dark.\n\n"
+                 . "Exclude transparent areas and the image background. "
+                 . "Exclude neutral black, gray, or white only when they appear to be ordinary text/background "
+                 . "rather than an intentional brand color.\n\n"
+                 . "Do not rank a small bright accent above a larger dark color simply because the accent is more visually salient.\n\n"
+                 . "Also identify the heading/wordmark font style.\n\n"
+                 . "Respond with ONLY a JSON object:\n"
+                 . "{\"colors\":[\"#RRGGBB\",...],\"heading_font\":\"serif|sans-serif|script|display|unknown\"}\n"
                  . "No explanation. No markdown.";
 
     $payload = json_encode([
         'model'      => 'claude-haiku-4-5-20251001',
-        'max_tokens' => 80,
+        'max_tokens' => 150,
         'messages'   => [[
             'role'    => 'user',
             'content' => [
@@ -2461,31 +2478,34 @@ function clickfuzz_web_logo_color_vision($logo_url, $api_key)
 
     $raw  = curl_exec($ch);
     $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $usage = [];
     $data  = json_decode($raw ?: '{}', true);
-    if (!empty($data['usage'])) {
-        $usage = $data['usage'];
-        if (function_exists('log_activity')) {
-            log_activity('ClickFuzz Web logo color vision: input=' . ($usage['input_tokens'] ?? 0)
-                . ' output=' . ($usage['output_tokens'] ?? 0) . ' tokens');
-        }
+    if (!empty($data['usage']) && function_exists('log_activity')) {
+        log_activity('ClickFuzz Web logo color vision: input=' . ($data['usage']['input_tokens'] ?? 0)
+            . ' output=' . ($data['usage']['output_tokens'] ?? 0) . ' tokens');
     }
     curl_close($ch);
 
-    if (!$raw || $code !== 200) return [];
+    if (!$raw || $code !== 200) return ['colors' => [], 'heading_font' => ''];
 
     $text = trim($data['content'][0]['text'] ?? '');
-    if (preg_match('/```(?:json)?\s*(\[.*?\])\s*```/s', $text, $m)) $text = $m[1];
-    $colors = json_decode($text, true);
-    if (!is_array($colors)) return [];
+    if (preg_match('/```(?:json)?\s*(\{.*?\})\s*```/s', $text, $m)) $text = $m[1];
+    $parsed = json_decode($text, true);
 
-    // Return all valid normalized hex values — including near-neutrals.
-    // The caller (clickfuzz_web_extract_brand_colors) separates neutral colors:
-    // they contribute to visual character analysis but not to brand confidence scoring.
-    $result = [];
-    foreach ($colors as $c) {
-        $hex = clickfuzz_web_normalize_color((string)$c);
-        if ($hex) $result[] = $hex;
+    $result_colors = [];
+    $result_font   = '';
+
+    if (is_array($parsed)) {
+        // Accept {"colors":[...],"heading_font":"..."} or a bare array as fallback
+        $color_list = $parsed['colors'] ?? (isset($parsed[0]) ? $parsed : []);
+        foreach ((array) $color_list as $c) {
+            $hex = clickfuzz_web_normalize_color((string)$c);
+            if ($hex) $result_colors[] = $hex;
+        }
+        $font_raw = strtolower(trim((string)($parsed['heading_font'] ?? '')));
+        if (in_array($font_raw, ['serif', 'sans-serif', 'script', 'display'], true)) {
+            $result_font = $font_raw;
+        }
     }
-    return $result;
+
+    return ['colors' => $result_colors, 'heading_font' => $result_font];
 }
