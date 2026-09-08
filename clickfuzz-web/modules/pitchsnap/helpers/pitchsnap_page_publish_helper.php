@@ -346,11 +346,14 @@ function clickfuzz_web_extract_site_chrome($homepage_html)
     } elseif (preg_match('/<\/header>/i', $body, $hm, PREG_OFFSET_CAPTURE)) {
         // Strategy 2: end of </header> — captures logo, nav, and hamburger button
         $result['header'] = substr($body, 0, $hm[0][1] + strlen('</header>'));
+    } elseif (preg_match('/<(section|main|article)\b/i', $body, $sm, PREG_OFFSET_CAPTURE)) {
+        // Strategy 3: first content section — captures full nav zone including mobile menu divs
+        $result['header'] = rtrim(substr($body, 0, $sm[0][1]));
     } elseif (preg_match('/<\/nav>/i', $body, $nm, PREG_OFFSET_CAPTURE)) {
-        // Strategy 3: fallback to end of first </nav> tag
-        $result['header'] = substr($body, 0, $nm[0][1] + 6); // strlen('</nav>') = 6
+        // Strategy 4: fallback to end of first </nav> tag
+        $result['header'] = substr($body, 0, $nm[0][1] + 6);
     }
-    // else: no header/nav found — $result['header'] remains ''
+    // else: no recognisable header found — $result['header'] remains ''
 
     // --- Footer block: from last site-footer signal to end of body ---
     // Strategy 1: CF footer nav marker
@@ -719,11 +722,18 @@ function clickfuzz_web_update_all_site_navs($site_dir, $real_site_dir, array $pu
     $cf_file = $site_dir . '/_cf/header.html';
 
     if (file_exists($cf_file)) {
-        // SSI mode: update _cf/header.html and push — page files pick it up at serve time.
-        $header = @file_get_contents($cf_file) ?: '';
-        if ($header) {
-            $updated = clickfuzz_web_update_html_nav($header, $nav_html);
-            clickfuzz_web_site_put($slug, '_cf/header.html', $updated);
+        // SSI mode: header.html is a stable structural shell that includes primary-nav.html.
+        // Update primary-nav.html only — header.html itself never changes after publish.
+        $pnav_file = $site_dir . '/_cf/primary-nav.html';
+        if (file_exists($pnav_file)) {
+            clickfuzz_web_site_put($slug, '_cf/primary-nav.html', $nav_html);
+        } else {
+            // Legacy: no primary-nav.html yet — patch header.html directly.
+            $header = @file_get_contents($cf_file) ?: '';
+            if ($header) {
+                $updated = clickfuzz_web_update_html_nav($header, $nav_html);
+                clickfuzz_web_site_put($slug, '_cf/header.html', $updated);
+            }
         }
 
         // Homepage is monolithic — patch it directly and push.

@@ -37,10 +37,6 @@ function clickfuzz_web_cron_run()
     $batch = $CI->pitchsnap_model->get_pending_generation(5);
 
     foreach ($batch as $website) {
-        if (!$CI->pitchsnap_model->claim_for_generation($website->id)) {
-            continue;
-        }
-
         try {
             // provider column pre-set means a forced provider (e.g. Anthropic retry)
             $provider_name = !empty($website->provider)
@@ -113,6 +109,21 @@ function clickfuzz_web_cron_run()
                     : clickfuzz_web_default_prompt();
             }
             $rendered = clickfuzz_web_assemble_site_prompt($template, $prompt_data);
+
+            // Always enforce static HTML requirement in the Manus brief, regardless of
+            // which prompt template is active (DB setting or default function).
+            if ($generator->is_async() && strpos($rendered, 'TECHNICAL OUTPUT REQUIREMENT') === false) {
+                $rendered .= "\n\n" . clickfuzz_web_manus_static_output_requirement();
+            }
+
+            // Claim right before the provider call so that if fetch_source or
+            // prompt assembly causes a PHP timeout, the record stays in
+            // pending_generation and is retried on the next cron run rather
+            // than getting stuck in "generating" until rescue_stuck fires.
+            if (!$CI->pitchsnap_model->claim_for_generation($website->id)) {
+                continue;
+            }
+
             $CI->pitchsnap_model->save_generation_prompt($website->id, $rendered);
 
             if ($generator->is_async()) {

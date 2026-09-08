@@ -402,6 +402,21 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
         if (!$r['success']) { $errors[] = $r['error']; }
     }
 
+    // Split the header into a stable structural shell + a separately-managed nav partial.
+    // header.html  — full header zone (logo, nav placeholder, mobile menu); never changes after publish
+    // primary-nav.html — CF nav block only; updated by menu management and republish
+    $primary_nav_placeholder = '';
+    if (!empty($chrome['header'])) {
+        if (preg_match('/<nav[\s\S]*?<\/nav>/is', $chrome['header'], $nav_m)) {
+            $primary_nav_placeholder = $nav_m[0];
+            $chrome['header'] = str_replace(
+                $nav_m[0],
+                '<!--#include virtual="/_cf/primary-nav.html"-->',
+                $chrome['header']
+            );
+        }
+    }
+
     $partials = [
         'header'     => '_cf/header.html',
         'footer'     => '_cf/footer.html',
@@ -412,6 +427,14 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
             $r = clickfuzz_web_site_put($slug, $path, $chrome[$key]);
             if (!$r['success']) { $errors[] = $r['error']; }
         }
+    }
+
+    // Write primary-nav.html with the original AI nav as placeholder.
+    // publish_site calls update_all_site_navs immediately after, which overwrites this
+    // with the CF-structured nav built from published pages.
+    if ($primary_nav_placeholder) {
+        $r = clickfuzz_web_site_put($slug, '_cf/primary-nav.html', $primary_nav_placeholder);
+        if (!$r['success']) { $errors[] = $r['error']; }
     }
 
     return ['success' => empty($errors), 'errors' => $errors];
@@ -1179,6 +1202,24 @@ PROMPT;
         [clickfuzz_web_copyright_year_instruction(), clickfuzz_web_widget_instruction('{{preview_token}}'), clickfuzz_web_forms_instruction()],
         $prompt
     );
+}
+
+function clickfuzz_web_manus_static_output_requirement()
+{
+    return <<<'REQUIREMENT'
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+TECHNICAL OUTPUT REQUIREMENT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Your deliverable must be a single, complete, self-contained HTML file:
+— All CSS embedded in a <style> tag in <head> (no external CSS files)
+— All JavaScript embedded in <script> tags (no external JS files)
+— Google Fonts may be loaded via <link rel="preconnect"> + <link rel="stylesheet">
+— No CSS frameworks (no Bootstrap, Tailwind, etc.)
+— No build tools, compilers, or multi-file project structures
+— Valid semantic HTML5
+
+When the redesign is complete, publish it as a live public website.
+REQUIREMENT;
 }
 
 function clickfuzz_web_manus_default_prompt()

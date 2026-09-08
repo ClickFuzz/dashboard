@@ -552,6 +552,14 @@ class Pitchsnap_model extends App_Model
             ->row();
     }
 
+    public function get_sites_for_lead($lead_id)
+    {
+        $redesigns = $this->db->select('id')->where('lead_id', (int) $lead_id)->get($this->table)->result();
+        if (empty($redesigns)) { return []; }
+        $ids = array_map(function ($r) { return (int) $r->id; }, $redesigns);
+        return $this->db->where_in('source_website_id', $ids)->get($this->site_table)->result();
+    }
+
     public function create_site($data)
     {
         if (empty($data['dateadded'])) {
@@ -970,6 +978,11 @@ class Pitchsnap_model extends App_Model
         // Delete agreements
         if (!empty($site_ids) && $this->db->table_exists($this->agreement_table)) {
             $this->db->where_in('site_id', $site_ids)->delete($this->agreement_table);
+        }
+
+        // Delete site domain records
+        if (!empty($site_ids) && $this->db->table_exists($this->domain_table)) {
+            $this->db->where_in('site_id', $site_ids)->delete($this->domain_table);
         }
 
         // Delete sites
