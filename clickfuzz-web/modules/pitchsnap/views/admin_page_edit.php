@@ -190,61 +190,6 @@ $_is_trashed = $page->status === 'trash';
                         </div>
                     </div>
 
-                    <!-- Panel: Navigation -->
-                    <div class="panel_s">
-                        <div class="panel-body">
-                            <h5 class="tw-font-semibold mbot15">Navigation</h5>
-
-                            <div class="row">
-                                <div class="col-md-6">
-                                    <div class="form-group">
-                                        <div class="checkbox">
-                                            <label>
-                                                <input type="checkbox" name="menu_primary" value="1"
-                                                       <?php echo (int)$page->menu_primary ? 'checked' : ''; ?>
-                                                       <?php echo $_is_trashed ? 'disabled' : ''; ?>>
-                                                Include in primary menu
-                                            </label>
-                                        </div>
-                                        <div class="checkbox">
-                                            <label>
-                                                <input type="checkbox" name="menu_footer" value="1"
-                                                       <?php echo (int)$page->menu_footer ? 'checked' : ''; ?>
-                                                       <?php echo $_is_trashed ? 'disabled' : ''; ?>>
-                                                Include in footer menu
-                                            </label>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="col-md-6">
-                                    <div class="form-group">
-                                        <label>Menu Label <small class="text-muted">(if different from page name)</small></label>
-                                        <input type="text" name="menu_label" class="form-control"
-                                               value="<?php echo e($page->menu_label ?? ''); ?>"
-                                               placeholder="Defaults to page name"
-                                               <?php echo $_is_trashed ? 'disabled' : ''; ?>>
-                                    </div>
-                                    <div class="form-group">
-                                        <label>Menu Order</label>
-                                        <input type="number" name="menu_order" class="form-control"
-                                               value="<?php echo (int)$page->menu_order; ?>"
-                                               min="0" step="1"
-                                               <?php echo $_is_trashed ? 'disabled' : ''; ?>>
-                                        <small class="text-muted">Lower numbers appear first.</small>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <?php if (!empty($page->parent_page_id)) { ?>
-                            <div class="alert alert-info" style="font-size:12px; padding:8px 12px; margin-bottom:0;">
-                                <i class="fa fa-info-circle"></i>
-                                This page is a child page. When page publishing is implemented,
-                                it will appear as a submenu item beneath its parent.
-                            </div>
-                            <?php } ?>
-                        </div>
-                    </div>
-
                     <!-- Panel: Generation Instructions -->
                     <div class="panel_s">
                         <div class="panel-body">

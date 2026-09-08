@@ -57,6 +57,9 @@
                 <a href="#tab-pages" role="tab" data-toggle="tab">Website</a>
             </li>
             <li role="presentation">
+                <a href="#tab-menus" role="tab" data-toggle="tab">Menus</a>
+            </li>
+            <li role="presentation">
                 <a href="#tab-forms" role="tab" data-toggle="tab">Forms</a>
             </li>
             <li role="presentation">
@@ -81,6 +84,8 @@
             <?php include __DIR__ . '/admin_detail/tab_overview.php'; ?>
 
             <?php include __DIR__ . '/admin_detail/tab_pages.php'; ?>
+
+            <?php include __DIR__ . '/admin_detail/tab_menus.php'; ?>
 
             <?php include __DIR__ . '/admin_detail/tab_forms.php'; ?>
 

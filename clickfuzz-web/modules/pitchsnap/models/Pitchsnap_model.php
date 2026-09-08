@@ -2176,4 +2176,67 @@ class Pitchsnap_model extends App_Model
         ]);
         return $this->db->affected_rows() > 0;
     }
+
+    // ─── Menu items ───────────────────────────────────────────────────────────
+
+    public function get_menu_items_for_site($site_id, $location = null)
+    {
+        if (!$this->db->table_exists('tblpitchsnap_menus')) { return []; }
+        $this->db->where('site_id', (int) $site_id);
+        if ($location !== null) {
+            $this->db->where('location', $location);
+        }
+        $this->db->order_by('sort_order', 'ASC')->order_by('id', 'ASC');
+        return $this->db->get('tblpitchsnap_menus')->result();
+    }
+
+    public function get_menu_item($id)
+    {
+        return $this->db->where('id', (int) $id)->get('tblpitchsnap_menus')->row();
+    }
+
+    public function get_menu_item_by_cf_id($cf_item_id)
+    {
+        return $this->db->where('cf_item_id', $cf_item_id)->get('tblpitchsnap_menus')->row();
+    }
+
+    public function create_menu_item(array $data)
+    {
+        $now = date('Y-m-d H:i:s');
+        $data['dateadded']   = $now;
+        $data['dateupdated'] = $now;
+        $this->db->insert('tblpitchsnap_menus', $data);
+        return $this->db->insert_id();
+    }
+
+    public function update_menu_item($id, array $data)
+    {
+        $data['dateupdated'] = date('Y-m-d H:i:s');
+        return $this->db->where('id', (int) $id)->update('tblpitchsnap_menus', $data);
+    }
+
+    public function delete_menu_item($id)
+    {
+        return $this->db->where('id', (int) $id)->delete('tblpitchsnap_menus');
+    }
+
+    public function delete_menu_items_for_site($site_id, $location = null)
+    {
+        $this->db->where('site_id', (int) $site_id);
+        if ($location !== null) {
+            $this->db->where('location', $location);
+        }
+        return $this->db->delete('tblpitchsnap_menus');
+    }
+
+    public function has_managed_menus($site_id)
+    {
+        if (!$this->db->table_exists('tblpitchsnap_menus')) { return false; }
+        return $this->db->where('site_id', (int) $site_id)->count_all_results('tblpitchsnap_menus') > 0;
+    }
+
+    public function get_menu_item_by_html_element_id($html_element_id)
+    {
+        return $this->db->where('html_element_id', $html_element_id)->get('tblpitchsnap_menus')->row();
+    }
 }

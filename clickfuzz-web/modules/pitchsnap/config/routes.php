@@ -41,6 +41,9 @@ $route['pitchsnap/form_placement_add/(:num)']      = 'pitchsnap/form_placement_a
 $route['pitchsnap/form_placement_remove/(:num)']   = 'pitchsnap/form_placement_remove/$1';
 
 // Phase 3 — page management
+$route['pitchsnap/menu_save/(:num)']         = 'pitchsnap/menu_save/$1';
+$route['pitchsnap/menu_import_html/(:num)']  = 'pitchsnap/menu_import_html/$1';
+$route['pitchsnap/menu_delete_item/(:num)']  = 'pitchsnap/menu_delete_item/$1';
 $route['pitchsnap/page_add/(:num)']          = 'pitchsnap/page_add/$1';
 $route['pitchsnap/page_edit/(:num)']         = 'pitchsnap/page_edit/$1';
 $route['pitchsnap/page_save/(:num)']         = 'pitchsnap/page_save/$1';

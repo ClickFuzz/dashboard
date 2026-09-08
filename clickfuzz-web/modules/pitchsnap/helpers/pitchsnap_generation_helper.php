@@ -508,6 +508,26 @@ function clickfuzz_web_publish_site($site_id)
     // Separate chrome into partials (_cf/) and stylesheet (assets/style.css); push alongside index.html.
     clickfuzz_web_write_site_chrome($slug, $html);
 
+    // Write site-level .htaccess: enables DirectoryIndex for sub-pages and SSI for chrome partials.
+    $htaccess = implode("\n", [
+        'DirectoryIndex index.html',
+        'DirectorySlash Off',
+        'Options +Includes -Indexes -ExecCGI',
+        'AddOutputFilter INCLUDES .html',
+        'php_flag engine off',
+        '',
+        '<FilesMatch "\.(php[0-9s]?|phtml|phar|pl|py|rb|sh|cgi)$">',
+        '    <IfModule mod_authz_core.c>',
+        '        Require all denied',
+        '    </IfModule>',
+        '    <IfModule !mod_authz_core.c>',
+        '        Order Deny,Allow',
+        '        Deny from all',
+        '    </IfModule>',
+        '</FilesMatch>',
+    ]);
+    clickfuzz_web_site_put($slug, '.htaccess', $htaccess);
+
     $CI->pitchsnap_model->update_site($site_id, [
         'status'       => 'published',
         'publish_type' => 'html',
@@ -545,6 +565,32 @@ function clickfuzz_web_publish_site($site_id)
     }
 
     $pub_url = 'https://' . $hostname . '/';
+
+    // Re-sync _cf/header.html nav with currently published pages.
+    // write_site_chrome just wrote the raw AI nav — this replaces it with the
+    // CF nav so a republish doesn't revert managed menu state.
+    if (!function_exists('clickfuzz_web_build_nav_items')) {
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
+    }
+    $_sync_dir      = dirname(FCPATH) . '/sites/' . $slug;
+    $_sync_real_dir = realpath($_sync_dir) ?: $_sync_dir;
+    $_sync_all      = $CI->pitchsnap_model->get_pages_for_site($site_id, true);
+    $_sync_indexed  = [];
+    foreach ($_sync_all as $_sp) { $_sync_indexed[(int) $_sp->id] = $_sp; }
+    $_sync_pub      = $CI->pitchsnap_model->get_published_pages_for_site($site_id);
+    $_sync_custom   = $CI->pitchsnap_model->get_custom_domain_for_site($site_id);
+    $_sync_base     = $_sync_custom ? 'https://' . $_sync_custom->hostname : 'https://' . $hostname;
+    $_sync_menus    = $CI->pitchsnap_model->get_menu_items_for_site($site_id);
+    if (!empty($_sync_menus)) {
+        if (!function_exists('clickfuzz_web_build_nav_from_menus')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
+        }
+        $_sync_nav_data = clickfuzz_web_build_nav_from_menus($_sync_menus, $_sync_indexed, $_sync_base);
+    } else {
+        $_sync_nav_data = clickfuzz_web_build_nav_items($_sync_indexed, $_sync_base);
+    }
+    $_sync_nav_html = clickfuzz_web_render_primary_nav_html($_sync_nav_data['primary'], $_sync_base . '/');
+    clickfuzz_web_update_all_site_navs($_sync_dir, $_sync_real_dir, $_sync_pub, $_sync_indexed, $_sync_nav_html);
 
     $pub_site = $CI->pitchsnap_model->get_site_by_id($site_id);
     if ($pub_site && !empty($pub_site->client_id)) {
@@ -1134,6 +1180,19 @@ Real Imagery:
 
 HTML_OUTPUT_RULES_PLACEHOLDER
 
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+NAVIGATION STRUCTURE — MANDATORY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+These rules are required for downstream menu management. Do not deviate.
+
+— Primary navigation: must be a <nav> element directly inside <header>, containing only <a> tags with real href values (absolute URLs or root-relative paths like /about). No onclick-only links, no JavaScript-driven navigation.
+— Footer navigation: must be a single <nav> or <ul> element inside <footer>. One footer nav block only — do not repeat or duplicate the nav structure within the footer.
+— Every nav link must have a real, meaningful href — not "#" or "javascript:void(0)" as the final value.
+— Do not use <button> elements as navigation links.
+— Mobile nav toggle (hamburger) is allowed using CSS or minimal JS, but the underlying <a> links must still be present in the DOM with real hrefs.
+— Wrap the primary nav with comment markers: place <!-- cf-nav-start --> immediately before <nav> and <!-- cf-nav-end --> immediately after </nav>.
+— The logo must be in <header> but placed OUTSIDE and BEFORE the <nav> element. Do not place the logo inside <nav>.
+
 COPYRIGHT_YEAR_PLACEHOLDER
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -1202,6 +1261,16 @@ DESIGN REQUIREMENTS:
 - Fast-loading, professional result
 
 HTML_OUTPUT_RULES_PLACEHOLDER
+
+NAVIGATION STRUCTURE — MANDATORY:
+These rules are required for downstream menu management. Do not deviate.
+- Primary navigation: must be a <nav> element directly inside <header>, containing only <a> tags with real href values (absolute URLs or root-relative paths like /about). No onclick-only links, no JavaScript-driven navigation.
+- Footer navigation: must be a single <nav> or <ul> element inside <footer>. One footer nav block only — do not repeat or duplicate the nav structure within the footer.
+- Every nav link must have a real, meaningful href — not "#" or "javascript:void(0)" as the final value.
+- Do not use <button> elements as navigation links.
+- Mobile nav toggle (hamburger) is allowed using CSS or minimal JS, but the underlying <a> links must still be present in the DOM with real hrefs.
+- Wrap the primary nav with comment markers: place <!-- cf-nav-start --> immediately before <nav> and <!-- cf-nav-end --> immediately after </nav>.
+- The logo must be in <header> but placed OUTSIDE and BEFORE the <nav> element. Do not place the logo inside <nav>.
 
 COPYRIGHT_YEAR_PLACEHOLDER
 

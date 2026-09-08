@@ -31,6 +31,7 @@ function abort(int $code): void
     http_response_code($code);
     header('Content-Type: text/plain; charset=utf-8');
     header('Cache-Control: no-store');
+    header('X-CFZ-Runtime: v2-isdir-fix');
     echo $code . ' ' . ($labels[$code] ?? 'Error') . "\n";
     exit;
 }
@@ -179,7 +180,7 @@ if ($rel === '' || substr($uri, -1) === '/') {
 $real_file = realpath($candidate);
 
 // Extensionless path: try as directory index
-if ($real_file === false && pathinfo($candidate, PATHINFO_EXTENSION) === '') {
+if (($real_file === false || is_dir($real_file)) && pathinfo($candidate, PATHINFO_EXTENSION) === '') {
     $real_file = realpath($candidate . '/index.html');
 }
 

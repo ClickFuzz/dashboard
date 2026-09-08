@@ -338,13 +338,16 @@ function clickfuzz_web_extract_site_chrome($homepage_html)
     }
     $body = $m[1];
 
-    // --- Header block: from body start to end of primary nav ---
+    // --- Header block: from body start to end of site header element ---
     // Strategy 1: CF nav end marker (reliable for CF-published sites)
     if (strpos($body, CF_NAV_END) !== false) {
         $pos = strpos($body, CF_NAV_END);
         $result['header'] = substr($body, 0, $pos + strlen(CF_NAV_END));
+    } elseif (preg_match('/<\/header>/i', $body, $hm, PREG_OFFSET_CAPTURE)) {
+        // Strategy 2: end of </header> — captures logo, nav, and hamburger button
+        $result['header'] = substr($body, 0, $hm[0][1] + strlen('</header>'));
     } elseif (preg_match('/<\/nav>/i', $body, $nm, PREG_OFFSET_CAPTURE)) {
-        // Strategy 2: end of first </nav> tag
+        // Strategy 3: fallback to end of first </nav> tag
         $result['header'] = substr($body, 0, $nm[0][1] + 6); // strlen('</nav>') = 6
     } elseif (preg_match('/<\/header>/i', $body, $hm, PREG_OFFSET_CAPTURE)) {
         // Strategy 3: end of </header> — fallback when no <nav> is present
@@ -548,13 +551,14 @@ function clickfuzz_web_publish_page_html($page, $site, $gen)
 
     // Resolve site directory
     $domain    = $site->domain ?? '';
-    $site_slug = ltrim(strstr($domain, '/sites/'), '/sites/');
+    $_slug_after = strstr($domain, '/sites/');
+    $site_slug   = ($_slug_after !== false) ? substr($_slug_after, strlen('/sites/')) : '';
     if (!$site_slug || !preg_match('/^[a-z0-9\-]+$/', $site_slug)) {
         return ['success' => false, 'url' => null, 'published_path' => null, 'error' => 'Invalid site slug — cannot resolve site directory.'];
     }
 
     $site_dir = dirname(FCPATH) . '/sites/' . $site_slug;
-    if (!is_dir($site_dir)) {
+    if (!is_dir($site_dir) && !@mkdir($site_dir, 0755, true)) {
         return ['success' => false, 'url' => null, 'published_path' => null, 'error' => 'Site directory does not exist. Publish the main site first.'];
     }
 
@@ -563,9 +567,12 @@ function clickfuzz_web_publish_page_html($page, $site, $gen)
         return ['success' => false, 'url' => null, 'published_path' => null, 'error' => 'Cannot resolve site directory path.'];
     }
 
-    // Resolve base URL from platform hostname
-    $domain_row   = $CI->pitchsnap_model->get_platform_domain_for_site($site->id);
-    $site_base_url = $domain_row ? 'https://' . $domain_row->hostname : null;
+    // Resolve base URL: prefer custom domain if configured, fall back to platform hostname
+    $domain_row    = $CI->pitchsnap_model->get_platform_domain_for_site($site->id);
+    $custom_domain = $CI->pitchsnap_model->get_custom_domain_for_site($site->id);
+    $site_base_url = $custom_domain
+        ? 'https://' . $custom_domain->hostname
+        : ($domain_row ? 'https://' . $domain_row->hostname : null);
     if (!$site_base_url) {
         return ['success' => false, 'url' => null, 'published_path' => null, 'error' => 'Site platform hostname not found. Publish the main site first.'];
     }
@@ -588,24 +595,28 @@ function clickfuzz_web_publish_page_html($page, $site, $gen)
         return ['success' => false, 'url' => null, 'published_path' => null, 'error' => 'Path traversal detected.'];
     }
 
-    // Build nav from published page registry (include the page being published, treat as published)
+    // Build nav — prefer menus table; fall back to per-page flags for sites with no managed menus
     $published_pages = $CI->pitchsnap_model->get_published_pages_for_site($site->id);
-    // Temporarily include the current page in nav if it has menu_primary set
-    $for_nav = $published_pages;
     $in_published = false;
-    foreach ($for_nav as $pp) { if ((int)$pp->id === (int)$page->id) { $in_published = true; break; } }
-    if (!$in_published && $page->menu_primary) {
-        $temp_page = clone $page;
-        $temp_page->status = 'published';
-        $temp_page->published_path = $url_path;
-        $for_nav[] = $temp_page;
-        $nav_pages_indexed = $pages_indexed;
-        $nav_pages_indexed[(int)$temp_page->id] = $temp_page;
-    } else {
-        $nav_pages_indexed = $pages_indexed;
-    }
+    foreach ($published_pages as $pp) { if ((int)$pp->id === (int)$page->id) { $in_published = true; break; } }
 
-    $nav_data = clickfuzz_web_build_nav_items($nav_pages_indexed, $site_base_url);
+    $menu_items = $CI->pitchsnap_model->get_menu_items_for_site($site->id);
+    if (!empty($menu_items)) {
+        if (!function_exists('clickfuzz_web_build_nav_from_menus')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
+        }
+        $nav_data = clickfuzz_web_build_nav_from_menus($menu_items, $pages_indexed, $site_base_url);
+    } else {
+        // Legacy: build from per-page flags
+        $nav_pages_indexed = $pages_indexed;
+        if (!$in_published && !empty($page->menu_primary)) {
+            $temp_page = clone $page;
+            $temp_page->status = 'published';
+            $temp_page->published_path = $url_path;
+            $nav_pages_indexed[(int)$temp_page->id] = $temp_page;
+        }
+        $nav_data = clickfuzz_web_build_nav_items($nav_pages_indexed, $site_base_url);
+    }
     $nav_html = clickfuzz_web_render_primary_nav_html($nav_data['primary'], $site_base_url . '/');
 
     // Canonical URL
