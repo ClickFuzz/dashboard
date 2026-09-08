@@ -13,7 +13,7 @@
                                 <a href="#tab-general" data-toggle="tab">General</a>
                             </li>
                             <li class="<?php echo $active_tab === 'ghl-destinations' ? 'active' : ''; ?>">
-                                <a href="#tab-ghl-destinations" data-toggle="tab">GHL Destinations</a>
+                                <a href="#tab-ghl-destinations" data-toggle="tab">GHL Mappings</a>
                             </li>
                             <li class="<?php echo $active_tab === 'logs' ? 'active' : ''; ?>">
                                 <a href="#tab-logs" data-toggle="tab">Logs</a>
@@ -516,14 +516,16 @@
                         </div><!-- #tab-general -->
 
                         <!-- ══════════════════════════════════
-                             TAB: GHL Destinations
+                             TAB: GHL Mappings
                              ══════════════════════════════════ -->
                         <div class="tab-pane <?php echo $active_tab === 'ghl-destinations' ? 'active' : ''; ?>" id="tab-ghl-destinations">
 
+                            <!-- ── Client Lead Mappings ── -->
+                            <h5 class="tw-font-semibold mbot10">Client Lead Mappings</h5>
                             <div class="row mbot15">
                                 <div class="col-xs-12">
                                     <p class="text-muted" style="font-size:13px;">
-                                        Global GHL destination definitions. <strong>Single Input</strong> destinations accept one form field value; <strong>Multiple Inputs</strong> destinations aggregate all mapped field values into one GHL custom field.
+                                        Maps website visitor form fields to GHL contact fields. <strong>Single Input</strong> destinations accept one form field value; <strong>Multiple Inputs</strong> destinations aggregate all mapped values into one GHL custom field.
                                     </p>
                                     <button class="btn btn-primary btn-sm" onclick="ghlDestOpenModal(null)">
                                         <i class="fa fa-plus"></i> Add Destination
@@ -566,7 +568,116 @@
                                 </table>
                             </div>
 
+                            <!-- ── Client Account Mappings ── -->
+                            <hr>
+                            <h5 class="tw-font-semibold mbot10">Client Account Mappings</h5>
+                            <p class="text-muted" style="font-size:13px;">
+                                Maps canonical ClickFuzz <code>site_data</code> keys to GHL subaccount Location fields.
+                                When a site is linked to a GHL location, these mappings automatically populate the GHL account.
+                                Values are protected from overwrite once changed after the initial sync.
+                            </p>
+                            <div class="row mbot15">
+                                <div class="col-xs-12">
+                                    <button class="btn btn-primary btn-sm" onclick="ghlAcctMapOpenModal(null)">
+                                        <i class="fa fa-plus"></i> Add Mapping
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="table-responsive">
+                                <table class="table table-condensed table-bordered" id="ghl-acct-map-table" style="font-size:13px;">
+                                    <thead>
+                                        <tr>
+                                            <th>ClickFuzz Data Key</th>
+                                            <th>GHL Resource</th>
+                                            <th>GHL Field</th>
+                                            <th>Transform</th>
+                                            <th style="width:60px;">Active</th>
+                                            <th style="width:110px;">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="ghl-acct-map-tbody">
+                                        <?php foreach ($ghl_account_mappings as $am) { ?>
+                                        <tr id="ghl-acct-map-row-<?php echo (int) $am['id']; ?>">
+                                            <td><code><?php echo e($am['clickfuzz_key']); ?></code></td>
+                                            <td><?php echo e($am['ghl_resource']); ?></td>
+                                            <td><code><?php echo e($am['ghl_field']); ?></code></td>
+                                            <td><?php echo $am['transform'] ? '<code>' . e($am['transform']) . '</code>' : '<span class="text-muted">—</span>'; ?></td>
+                                            <td class="text-center">
+                                                <?php if ($am['active']) { ?>
+                                                <span class="label label-success">Yes</span>
+                                                <?php } else { ?>
+                                                <span class="label label-default">No</span>
+                                                <?php } ?>
+                                            </td>
+                                            <td>
+                                                <button class="btn btn-xs btn-default" onclick="ghlAcctMapOpenModal(<?php echo (int) $am['id']; ?>)">Edit</button>
+                                                <button class="btn btn-xs btn-danger" onclick="ghlAcctMapDelete(<?php echo (int) $am['id']; ?>)">Del</button>
+                                            </td>
+                                        </tr>
+                                        <?php } ?>
+                                        <?php if (empty($ghl_account_mappings)) { ?>
+                                        <tr id="ghl-acct-map-empty"><td colspan="6" class="text-muted text-center">No account mappings yet.</td></tr>
+                                        <?php } ?>
+                                    </tbody>
+                                </table>
+                            </div>
+
                         </div><!-- #tab-ghl-destinations -->
+
+                        <!-- GHL Account Mapping Modal -->
+                        <div class="modal fade" id="ghl-acct-map-modal" tabindex="-1" role="dialog">
+                            <div class="modal-dialog" role="document">
+                                <div class="modal-content">
+                                    <div class="modal-header">
+                                        <button type="button" class="close" data-dismiss="modal">&times;</button>
+                                        <h4 class="modal-title" id="ghl-acct-map-modal-title">Add Account Mapping</h4>
+                                    </div>
+                                    <div class="modal-body">
+                                        <input type="hidden" id="ghl-acct-map-id" value="">
+                                        <div class="form-group">
+                                            <label>ClickFuzz Data Key</label>
+                                            <input type="text" id="ghl-acct-map-cfuzz-key" class="form-control" placeholder="e.g. business.address.postal_code">
+                                            <p class="help-block" style="font-size:11px;">The canonical <code>site_data</code> key from the onboarding flow.</p>
+                                        </div>
+                                        <div class="form-group">
+                                            <label>GHL Resource</label>
+                                            <select id="ghl-acct-map-resource" class="form-control">
+                                                <option value="location">location</option>
+                                            </select>
+                                        </div>
+                                        <div class="form-group">
+                                            <label>GHL Field</label>
+                                            <input type="text" id="ghl-acct-map-field" class="form-control" placeholder="e.g. postalCode">
+                                            <p class="help-block" style="font-size:11px;">The field name in the GHL resource body (camelCase for Location).</p>
+                                        </div>
+                                        <div class="form-group">
+                                            <label>Transform <span class="text-muted">(optional)</span></label>
+                                            <select id="ghl-acct-map-transform" class="form-control">
+                                                <option value="">— None —</option>
+                                                <option value="e164">e164 — normalize phone to E.164</option>
+                                                <option value="country_iso2">country_iso2 — convert to 2-letter ISO country</option>
+                                                <option value="iana_tz">iana_tz — validate IANA timezone</option>
+                                            </select>
+                                        </div>
+                                        <div class="form-group">
+                                            <label>Sort Order</label>
+                                            <input type="number" id="ghl-acct-map-sort" class="form-control" style="max-width:100px;" value="0" min="0">
+                                        </div>
+                                        <div class="form-group">
+                                            <label style="font-weight:normal;">
+                                                <input type="checkbox" id="ghl-acct-map-active" value="1" checked>
+                                                Active
+                                            </label>
+                                        </div>
+                                        <div id="ghl-acct-map-error" class="alert alert-danger" style="display:none;"></div>
+                                    </div>
+                                    <div class="modal-footer">
+                                        <button type="button" class="btn btn-default" data-dismiss="modal">Cancel</button>
+                                        <button type="button" class="btn btn-primary" id="ghl-acct-map-save-btn" onclick="ghlAcctMapSave()">Save</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
 
                         <!-- GHL Destination Modal -->
                         <div class="modal fade" id="ghl-dest-modal" tabindex="-1" role="dialog">
@@ -693,6 +804,112 @@
                             }, 'json').fail(function() { alert('Request failed.'); });
                         }
 
+                        </script>
+
+                        <script>
+                        var _ghlAcctMaps   = <?php echo json_encode(array_values($ghl_account_mappings)); ?>;
+                        var _ghlAcctMapBase = '<?php echo admin_url('pitchsnap'); ?>';
+
+                        function ghlAcctMapOpenModal(id) {
+                            $('#ghl-acct-map-error').hide().text('');
+                            if (id) {
+                                var m = _ghlAcctMaps.find(function(x) { return x.id == id; });
+                                if (!m) { return; }
+                                $('#ghl-acct-map-modal-title').text('Edit Account Mapping');
+                                $('#ghl-acct-map-id').val(m.id);
+                                $('#ghl-acct-map-cfuzz-key').val(m.clickfuzz_key);
+                                $('#ghl-acct-map-resource').val(m.ghl_resource);
+                                $('#ghl-acct-map-field').val(m.ghl_field);
+                                $('#ghl-acct-map-transform').val(m.transform || '');
+                                $('#ghl-acct-map-sort').val(m.sort_order);
+                                $('#ghl-acct-map-active').prop('checked', m.active == 1);
+                            } else {
+                                $('#ghl-acct-map-modal-title').text('Add Account Mapping');
+                                $('#ghl-acct-map-id').val('');
+                                $('#ghl-acct-map-cfuzz-key').val('');
+                                $('#ghl-acct-map-resource').val('location');
+                                $('#ghl-acct-map-field').val('');
+                                $('#ghl-acct-map-transform').val('');
+                                $('#ghl-acct-map-sort').val('0');
+                                $('#ghl-acct-map-active').prop('checked', true);
+                            }
+                            $('#ghl-acct-map-modal').modal('show');
+                        }
+
+                        function ghlAcctMapSave() {
+                            var id        = $('#ghl-acct-map-id').val();
+                            var cfuzzKey  = $.trim($('#ghl-acct-map-cfuzz-key').val());
+                            var resource  = $('#ghl-acct-map-resource').val();
+                            var ghlField  = $.trim($('#ghl-acct-map-field').val());
+                            var transform = $('#ghl-acct-map-transform').val();
+                            var sort      = parseInt($('#ghl-acct-map-sort').val(), 10) || 0;
+                            var active    = $('#ghl-acct-map-active').is(':checked') ? '1' : '0';
+                            if (!cfuzzKey) { $('#ghl-acct-map-error').text('ClickFuzz Key is required.').show(); return; }
+                            if (!ghlField) { $('#ghl-acct-map-error').text('GHL Field is required.').show(); return; }
+                            var btn = $('#ghl-acct-map-save-btn').prop('disabled', true).text('Saving…');
+                            var payload = {
+                                clickfuzz_key: cfuzzKey,
+                                ghl_resource: resource,
+                                ghl_field: ghlField,
+                                transform: transform,
+                                sort_order: sort,
+                                active: active
+                            };
+                            if (id) { payload.id = id; }
+                            payload[_ghlCsrfName] = _ghlCsrfHash;
+                            $.post(_ghlAcctMapBase + '/ghl_account_mapping_save', payload, function(res) {
+                                if (!res.success) {
+                                    $('#ghl-acct-map-error').text(res.message || 'Save failed.').show();
+                                    btn.prop('disabled', false).text('Save');
+                                    return;
+                                }
+                                var m = res.mapping;
+                                var activeLabel = m.active == 1
+                                    ? '<span class="label label-success">Yes</span>'
+                                    : '<span class="label label-default">No</span>';
+                                var transformHtml = m.transform ? '<code>' + $('<div>').text(m.transform).html() + '</code>' : '<span class="text-muted">—</span>';
+                                var row = '<tr id="ghl-acct-map-row-' + m.id + '">'
+                                    + '<td><code>' + $('<div>').text(m.clickfuzz_key).html() + '</code></td>'
+                                    + '<td>' + $('<div>').text(m.ghl_resource).html() + '</td>'
+                                    + '<td><code>' + $('<div>').text(m.ghl_field).html() + '</code></td>'
+                                    + '<td>' + transformHtml + '</td>'
+                                    + '<td class="text-center">' + activeLabel + '</td>'
+                                    + '<td>'
+                                    +   '<button class="btn btn-xs btn-default" onclick="ghlAcctMapOpenModal(' + m.id + ')">Edit</button> '
+                                    +   '<button class="btn btn-xs btn-danger" onclick="ghlAcctMapDelete(' + m.id + ')">Del</button>'
+                                    + '</td>'
+                                    + '</tr>';
+                                if (id) {
+                                    $('#ghl-acct-map-row-' + id).replaceWith(row);
+                                    _ghlAcctMaps = _ghlAcctMaps.map(function(x) { return x.id == id ? m : x; });
+                                } else {
+                                    $('#ghl-acct-map-empty').remove();
+                                    $('#ghl-acct-map-tbody').append(row);
+                                    _ghlAcctMaps.push(m);
+                                }
+                                $('#ghl-acct-map-modal').modal('hide');
+                                btn.prop('disabled', false).text('Save');
+                                _ghlCsrfHash = res.csrf_hash || _ghlCsrfHash;
+                            }, 'json').fail(function() {
+                                $('#ghl-acct-map-error').text('Request failed.').show();
+                                btn.prop('disabled', false).text('Save');
+                            });
+                        }
+
+                        function ghlAcctMapDelete(id) {
+                            if (!confirm('Delete this account mapping?')) { return; }
+                            var payload = {};
+                            payload[_ghlCsrfName] = _ghlCsrfHash;
+                            $.post(_ghlAcctMapBase + '/ghl_account_mapping_delete/' + id, payload, function(res) {
+                                if (!res.success) { alert(res.message || 'Delete failed.'); return; }
+                                $('#ghl-acct-map-row-' + id).remove();
+                                _ghlAcctMaps = _ghlAcctMaps.filter(function(x) { return x.id != id; });
+                                if (_ghlAcctMaps.length === 0) {
+                                    $('#ghl-acct-map-tbody').append('<tr id="ghl-acct-map-empty"><td colspan="6" class="text-muted text-center">No account mappings yet.</td></tr>');
+                                }
+                                _ghlCsrfHash = res.csrf_hash || _ghlCsrfHash;
+                            }, 'json').fail(function() { alert('Request failed.'); });
+                        }
                         </script>
 
                         <!-- ══════════════════════════════════

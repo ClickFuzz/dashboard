@@ -177,6 +177,33 @@ class Pitchsnap extends AdminController
         redirect($detail_url);
     }
 
+    public function finalize_design($id = '')
+    {
+        if (!is_admin()) { access_denied('ClickFuzz Web'); }
+        if ($this->input->method() !== 'post') { redirect(admin_url('pitchsnap/websites')); }
+        $id = (int) $id;
+        if (!$id) { set_alert('danger', 'Invalid website ID.'); redirect(admin_url('pitchsnap/websites')); }
+        $website    = $this->pitchsnap_model->get($id);
+        if (!$website) { show_404(); }
+        $detail_url = admin_url('pitchsnap/detail/' . $id) . '#tab-pages';
+
+        if (!in_array($website->status, ['approved', 'sent', 'viewed'])) {
+            set_alert('warning', 'Cannot approve design — status is: ' . $website->status);
+            redirect($detail_url);
+        }
+
+        $html = $website->generation_result ?? '';
+        if (empty($html) || stripos($html, '<html') === false) {
+            set_alert('danger', 'No valid HTML found. Re-generate before approving.');
+            redirect($detail_url);
+        }
+
+        $this->pitchsnap_model->update($id, ['status' => 'ready_to_publish']);
+        log_activity('ClickFuzz Web: Design approved, ready to publish [Website ID: ' . $id . ']');
+        set_alert('success', 'Design approved — site is ready to publish.');
+        redirect($detail_url);
+    }
+
     public function set_primary($id = '')
     {
         if (!is_admin()) { access_denied('ClickFuzz Web'); }
@@ -278,6 +305,12 @@ class Pitchsnap extends AdminController
             set_alert('danger', 'No site record found. Trigger a generation first so ClickFuzz Web can create the site record.');
             redirect($detail_url);
         }
+        $website = $this->pitchsnap_model->get($id);
+        if (!$website || $website->status !== 'ready_to_publish') {
+            set_alert('warning', 'Approve the design before publishing.');
+            redirect($detail_url);
+        }
+
         if (!function_exists('clickfuzz_web_publish_site')) {
             require_once FCPATH . 'modules/pitchsnap/pitchsnap.php';
         }
@@ -286,7 +319,6 @@ class Pitchsnap extends AdminController
             if (!function_exists('clickfuzz_web_cleanup_generation_history')) {
                 require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
             }
-            $website = $this->pitchsnap_model->get($id);
             if ($website) { clickfuzz_web_cleanup_generation_history((int) $website->lead_id); }
             log_activity('ClickFuzz Web: Site published [Site ID: ' . $site->id . ', URL: ' . $result['url'] . ']');
             set_alert('success', 'Site published at <a href="' . $result['url'] . '" target="_blank">' . $result['url'] . '</a>');
@@ -304,6 +336,10 @@ class Pitchsnap extends AdminController
         if (!$id) { set_alert('danger', 'Invalid website ID.'); redirect(admin_url('pitchsnap/websites')); }
         $detail_url = admin_url('pitchsnap/detail/' . $id) . '#tab-publishing';
         $site = $this->pitchsnap_model->get_site_by_website_id($id);
+        if (!$site) {
+            $entry = $this->pitchsnap_model->get($id);
+            if ($entry && $entry->lead_id) { $site = $this->pitchsnap_model->get_site_by_lead_id($entry->lead_id); }
+        }
         if (!$site) { set_alert('danger', 'No site record found.'); redirect($detail_url); }
         if ($this->pitchsnap_model->is_site_published($site)) { set_alert('danger', 'Publishing method is locked after a successful publish.'); redirect($detail_url); }
         $type = $this->input->post('publish_type', true);
@@ -320,6 +356,10 @@ class Pitchsnap extends AdminController
         if (!$id) { set_alert('danger', 'Invalid website ID.'); redirect(admin_url('pitchsnap/websites')); }
         $detail_url = admin_url('pitchsnap/detail/' . $id) . '#tab-publishing';
         $site = $this->pitchsnap_model->get_site_by_website_id($id);
+        if (!$site) {
+            $entry = $this->pitchsnap_model->get($id);
+            if ($entry && $entry->lead_id) { $site = $this->pitchsnap_model->get_site_by_lead_id($entry->lead_id); }
+        }
         if (!$site) { set_alert('danger', 'No site record found.'); redirect($detail_url); }
 
         $wp_url = rtrim(trim((string) $this->input->post('wp_site_url', true)), '/');
@@ -350,7 +390,16 @@ class Pitchsnap extends AdminController
         if (!$id) { set_alert('danger', 'Invalid website ID.'); redirect(admin_url('pitchsnap/websites')); }
         $detail_url = admin_url('pitchsnap/detail/' . $id) . '#tab-publishing';
         $site = $this->pitchsnap_model->get_site_by_website_id($id);
+        if (!$site) {
+            $entry = $this->pitchsnap_model->get($id);
+            if ($entry && $entry->lead_id) { $site = $this->pitchsnap_model->get_site_by_lead_id($entry->lead_id); }
+        }
         if (!$site) { set_alert('danger', 'No site record found.'); redirect($detail_url); }
+        $website = $this->pitchsnap_model->get($id);
+        if (!$website || $website->status !== 'ready_to_publish') {
+            set_alert('warning', 'Approve the design before deploying.');
+            redirect($detail_url);
+        }
         if (!function_exists('clickfuzz_web_publish_site_wp')) {
             require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
         }
@@ -359,7 +408,6 @@ class Pitchsnap extends AdminController
             if (!function_exists('clickfuzz_web_cleanup_generation_history')) {
                 require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
             }
-            $website = $this->pitchsnap_model->get($id);
             if ($website) { clickfuzz_web_cleanup_generation_history((int) $website->lead_id); }
             log_activity('ClickFuzz Web: Site published to WordPress [Site ID: ' . $site->id . ', URL: ' . $result['url'] . ']');
             set_alert('success', 'Site published to WordPress at <a href="' . e($result['url']) . '" target="_blank">' . e($result['url']) . '</a>');
@@ -909,6 +957,11 @@ class Pitchsnap extends AdminController
             function ($f) { return $f['status'] === 'active'; }
         ));
 
+        // GHL Mappings tab data
+        $data['ghl_destinations']    = $this->pitchsnap_model->get_ghl_destinations();
+        $this->load->model('pitchsnap_ghl_model');
+        $data['ghl_account_mappings'] = $this->pitchsnap_ghl_model->get_account_mappings();
+
         // Build guardrail display values (saved DB value, falling back to hardcoded provider default)
         $gr_names        = ['logo_usage','image_selection','team_placement','team_association','anonymous_team','gallery_usage','credential_usage','owner_story','visual_readability','brand_color_preservation'];
         $manus_defaults  = array_fill_keys($gr_names, false);
@@ -924,10 +977,7 @@ class Pitchsnap extends AdminController
                 $gr_values[$prov][$name] = ($saved === false || $saved === '') ? $gr_defaults[$prov][$name] : (bool)(int)$saved;
             }
         }
-        $data['guardrail_values']   = $gr_values;
-        $data['ghl_destinations']   = $this->pitchsnap_model->get_all_global_ghl_destinations();
-        $this->load->model('pitchsnap_ghl_model');
-        $data['ghl_account_mappings'] = $this->pitchsnap_ghl_model->get_account_mappings();
+        $data['guardrail_values'] = $gr_values;
 
         $this->load->view('pitchsnap/admin_settings', $data);
     }
@@ -1179,29 +1229,37 @@ class Pitchsnap extends AdminController
                 if (stripos($html, '</head>') !== false) { $html = str_ireplace('</head>', $meta . "\n</head>", $html); }
             }
 
-            if (!function_exists('clickfuzz_web_runtime_script_tag')) { require_once FCPATH . 'modules/pitchsnap/pitchsnap.php'; }
-            if (stripos($html, 'pitchsnap/runtime.js') === false) {
-                $site   = $this->pitchsnap_model->get_site_by_website_id($id);
-                $widget = clickfuzz_web_runtime_script_tag($website->preview_token, $site ? $site->site_token : '');
-                if (stripos($html, '</body>') !== false) { $html = str_ireplace('</body>', $widget . "\n</body>", $html); }
-                else { $html .= "\n" . $widget; }
+            // Create N+1 version; the new row gets a fresh preview_token
+            $new_id = $this->pitchsnap_model->create_version_from($id);
+            if (!$new_id) {
+                set_alert('danger', 'Could not create new version. HTML not saved.');
+                redirect(admin_url('pitchsnap/detail/' . $id) . '#tab-pages');
             }
+            $new_website = $this->pitchsnap_model->get($new_id);
 
-            $this->pitchsnap_model->save_html($id, $html);
-            if (in_array($website->status, ['approved', 'sent', 'viewed'])) {
-                $this->pitchsnap_model->update($id, ['status' => 'review_required']);
-            }
+            if (!function_exists('clickfuzz_web_runtime_script_tag')) { require_once FCPATH . 'modules/pitchsnap/pitchsnap.php'; }
+            // Strip existing runtime tag (carries old preview_token) and re-inject with N+1 token
+            $html = preg_replace('/<script[^>]+pitchsnap\/runtime\.js[^>]*>\s*<\/script>/i', '', $html);
+            $site   = $this->pitchsnap_model->get_site_by_website_id($id);
+            $widget = clickfuzz_web_runtime_script_tag($new_website->preview_token, $site ? $site->site_token : '');
+            if (stripos($html, '</body>') !== false) { $html = str_ireplace('</body>', $widget . "\n</body>", $html); }
+            else { $html .= "\n" . $widget; }
+
+            $this->pitchsnap_model->save_html($new_id, $html, 'html_edit');
+            $this->pitchsnap_model->update($new_id, ['status' => 'review_required']);
+            $this->pitchsnap_model->set_primary_version($new_id, $website->lead_id);
+
             if (!function_exists('clickfuzz_web_deploy_preview')) { require_once FCPATH . 'modules/pitchsnap/pitchsnap.php'; }
-            $deploy = clickfuzz_web_deploy_preview($website->preview_token, $html);
+            $deploy = clickfuzz_web_deploy_preview($new_website->preview_token, $html);
             if ($deploy['success']) {
-                if (($website->preview_url ?? '') !== $deploy['url']) { $this->pitchsnap_model->set_preview_url($id, $deploy['url']); }
-                log_activity('ClickFuzz Web: HTML edited and redeployed [Website ID: ' . $id . ']');
-                set_alert('success', 'HTML saved and preview updated.');
+                $this->pitchsnap_model->set_preview_url($new_id, $deploy['url']);
+                log_activity('ClickFuzz Web: HTML edited — new version created [Website ID: ' . $new_id . ', from: ' . $id . ']');
+                set_alert('success', 'HTML saved as new version and preview updated.');
             } else {
-                log_activity('ClickFuzz Web: HTML edited but deploy failed [Website ID: ' . $id . '] ' . $deploy['error']);
+                log_activity('ClickFuzz Web: HTML edited but deploy failed [Website ID: ' . $new_id . '] ' . $deploy['error']);
                 set_alert('warning', 'HTML saved to database but preview deploy failed: ' . $deploy['error']);
             }
-            redirect(admin_url('pitchsnap/detail/' . $id) . '#tab-pages');
+            redirect(admin_url('pitchsnap/detail/' . $new_id) . '#tab-pages');
         }
 
         $this->load->model('leads_model');
@@ -1258,7 +1316,15 @@ class Pitchsnap extends AdminController
         $html = $result['result'];
         if (preg_match('/^```(?:html)?\s*([\s\S]+?)\s*```$/i', trim($html), $m)) { $html = $m[1]; }
 
-        // Strip all external scripts, re-inject canonical ClickFuzz Web widget with site_token
+        // Create N+1 version; N remains primary while we work
+        $new_id = $this->pitchsnap_model->create_version_from($id);
+        if (!$new_id) {
+            $this->pitchsnap_model->unlock_modification($id);
+            return $this->_json(['success' => false, 'message' => 'Could not create new version row.']);
+        }
+        $new_website = $this->pitchsnap_model->get($new_id);
+
+        // Strip all external scripts, re-inject canonical ClickFuzz Web widget with N+1 token
         $_ps_color = '';
         if (preg_match('/<script[^>]+pitchsnap\/runtime\.js[^>]*\bdata-primary-color=["\']([ -~]{1,20})["\'"][^>]*>/i', $html, $_m)) {
             $_c = trim($_m[1]);
@@ -1267,7 +1333,7 @@ class Pitchsnap extends AdminController
         $html = preg_replace('/<script[^>]+src=["\'][^"\']*["\'][^>]*>\s*<\/script>/i', '', $html);
         if (!function_exists('clickfuzz_web_runtime_script_tag')) { require_once FCPATH . 'modules/pitchsnap/pitchsnap.php'; }
         $site   = $this->pitchsnap_model->get_site_by_website_id($id);
-        $widget = clickfuzz_web_runtime_script_tag($website->preview_token, $site ? $site->site_token : '', $_ps_color);
+        $widget = clickfuzz_web_runtime_script_tag($new_website->preview_token, $site ? $site->site_token : '', $_ps_color);
         if (stripos($html, '</body>') !== false) { $html = str_ireplace('</body>', $widget . "\n</body>", $html); }
         else { $html .= "\n" . $widget; }
 
@@ -1281,21 +1347,21 @@ class Pitchsnap extends AdminController
             return $this->_json(['success' => false, 'message' => 'AI returned an incomplete or invalid HTML document.']);
         }
 
-        $this->pitchsnap_model->save_html($id, $html);
-        if (in_array($website->status, ['approved', 'sent', 'viewed'])) {
-            $this->pitchsnap_model->update($id, ['status' => 'review_required']);
-        }
+        $this->pitchsnap_model->save_html($new_id, $html, 'anthropic_modify');
+        $this->pitchsnap_model->update($new_id, ['status' => 'review_required']);
+        $this->pitchsnap_model->set_primary_version($new_id, $website->lead_id);
+
         if (!function_exists('clickfuzz_web_deploy_preview')) { require_once FCPATH . 'modules/pitchsnap/pitchsnap.php'; }
-        $deploy = clickfuzz_web_deploy_preview($website->preview_token, $html);
-        if ($deploy['success'] && ($website->preview_url ?? '') !== $deploy['url']) { $this->pitchsnap_model->set_preview_url($id, $deploy['url']); }
+        $deploy = clickfuzz_web_deploy_preview($new_website->preview_token, $html);
+        if ($deploy['success']) { $this->pitchsnap_model->set_preview_url($new_id, $deploy['url']); }
         $this->pitchsnap_model->unlock_modification($id);
 
         if (!$deploy['success']) {
-            log_activity('ClickFuzz Web: Modification saved but deploy failed [Website ID: ' . $id . '] ' . $deploy['error']);
+            log_activity('ClickFuzz Web: Modification saved but deploy failed [Website ID: ' . $new_id . '] ' . $deploy['error']);
             return $this->_json(['success' => true, 'message' => 'Changes saved but preview could not be redeployed: ' . $deploy['error']]);
         }
 
-        log_activity('ClickFuzz Web: HTML modification applied [Website ID: ' . $id . ']');
+        log_activity('ClickFuzz Web: HTML modification applied — new version [Website ID: ' . $new_id . ', from: ' . $id . ']');
         return $this->_json(['success' => true, 'message' => 'Changes applied and preview updated.']);
     }
 
@@ -1319,8 +1385,24 @@ class Pitchsnap extends AdminController
         }
         $location_name = $result['data']['location']['name'] ?? $location_id;
         $this->load->model('pitchsnap_ghl_model');
+
+        // Detect location change — if linking a different location, clear the sync log
+        $existing = $this->pitchsnap_ghl_model->get_by_site($site_id);
+        $location_changed = !$existing || ($existing->ghl_location_id !== $location_id);
+        if ($location_changed && $existing) {
+            $this->pitchsnap_ghl_model->clear_sync_log_for_site($site_id);
+        }
+
         $this->pitchsnap_ghl_model->mark_connected($site_id, $location_id, $location_name);
         log_activity('ClickFuzz Web: GHL location linked [Site ID: ' . $site_id . ', Location: ' . $location_id . ']');
+
+        // Trigger A: force sync when location changed, normal sync otherwise
+        try {
+            $ghl->sync_site_to_location($site_id, $location_changed);
+        } catch (Exception $e) {
+            log_activity('ClickFuzz Web: GHL account sync error after link [Site ID: ' . $site_id . ']: ' . $e->getMessage());
+        }
+
         return $this->_json(['success' => true, 'message' => 'Linked: ' . $location_name, 'location_name' => $location_name]);
     }
 
@@ -1349,70 +1431,34 @@ class Pitchsnap extends AdminController
         return $this->_json(['success' => true, 'message' => 'Connection verified. Location: ' . $location_name]);
     }
 
-    // ─── Menu actions ─────────────────────────────────────────────────────────
-
-    public function ghl_account_mappings_json()
-    {
-        if (!is_admin()) { return $this->_json(['success' => false]); }
-        $this->load->model('pitchsnap_ghl_model');
-        $mappings = $this->pitchsnap_ghl_model->get_account_mappings();
-        return $this->_json(['success' => true, 'mappings' => array_values($mappings)]);
-    }
-
-    public function ghl_account_mapping_save()
-    {
-        if (!is_admin()) { return $this->_json(['success' => false]); }
-        if ($this->input->method() !== 'post') { return $this->_json(['success' => false]); }
-        $id           = (int) $this->input->post('id');
-        $cfuzz_key    = trim($this->input->post('clickfuzz_key', true));
-        $ghl_resource = trim($this->input->post('ghl_resource', true)) ?: 'location';
-        $ghl_field    = trim($this->input->post('ghl_field', true));
-        $transform    = trim($this->input->post('transform', true)) ?: null;
-        $sort_order   = (int) $this->input->post('sort_order');
-        $active       = $this->input->post('active') === '0' ? 0 : 1;
-        if ($cfuzz_key === '' || $ghl_field === '') {
-            return $this->_json(['success' => false, 'message' => 'ClickFuzz Key and GHL Field are required.']);
-        }
-        $this->load->model('pitchsnap_ghl_model');
-        $data = [
-            'clickfuzz_key' => $cfuzz_key,
-            'ghl_resource'  => $ghl_resource,
-            'ghl_field'     => $ghl_field,
-            'transform'     => $transform ?: null,
-            'sort_order'    => $sort_order,
-            'active'        => $active,
-        ];
-        if ($id) {
-            $this->pitchsnap_ghl_model->update_account_mapping($id, $data);
-        } else {
-            $id = $this->pitchsnap_ghl_model->create_account_mapping($data);
-        }
-        $mapping = $this->pitchsnap_ghl_model->get_account_mapping($id);
-        return $this->_json(['success' => true, 'mapping' => $mapping, 'csrf_hash' => $this->security->get_csrf_hash()]);
-    }
-
-    public function ghl_account_mapping_delete($id = '')
-    {
-        if (!is_admin()) { return $this->_json(['success' => false]); }
-        if ($this->input->method() !== 'post') { return $this->_json(['success' => false]); }
-        $id = (int) $id;
-        if (!$id) { return $this->_json(['success' => false]); }
-        $this->load->model('pitchsnap_ghl_model');
-        $this->pitchsnap_ghl_model->delete_account_mapping($id);
-        return $this->_json(['success' => true, 'csrf_hash' => $this->security->get_csrf_hash()]);
-    }
-
-    public function ghl_force_sync_site($id = '')
+    public function ghl_save_runtime_config($id = '')
     {
         if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
-        if ($this->input->method() !== 'post') { return $this->_json(['success' => false]); }
+        if (!$this->input->post()) { return $this->_json(['success' => false, 'message' => 'Invalid request.']); }
         $site_id = (int) $id;
-        if (!$site_id) { return $this->_json(['success' => false, 'message' => 'Invalid site.']); }
-        require_once FCPATH . 'modules/pitchsnap/libraries/Pitchsnap_ghl.php';
-        $ghl    = new Pitchsnap_ghl();
-        $result = $ghl->sync_site_to_location($site_id, true);
-        return $this->_json(array_merge($result, ['csrf_hash' => $this->security->get_csrf_hash()]));
+        if (!$site_id) { return $this->_json(['success' => false, 'message' => 'Invalid site ID.']); }
+
+        $site = $this->pitchsnap_model->get_site_by_id($site_id);
+        if (!$site) { return $this->_json(['success' => false, 'message' => 'Site not found.']); }
+
+        $lc_phone            = trim((string) $this->input->post('lc_phone_number',   true));
+        $tracking_id         = trim((string) $this->input->post('ghl_tracking_id',   true));
+        $chat_widget_id      = trim((string) $this->input->post('chat_widget_id',    true));
+        $chat_widget_enabled = $this->input->post('chat_widget_enabled') ? 1 : 0;
+
+        $this->load->model('pitchsnap_ghl_model');
+        $this->pitchsnap_ghl_model->save_runtime_config($site_id, [
+            'lc_phone_number'    => $lc_phone       !== '' ? $lc_phone       : null,
+            'ghl_tracking_id'    => $tracking_id    !== '' ? $tracking_id    : null,
+            'chat_widget_id'     => $chat_widget_id !== '' ? $chat_widget_id : null,
+            'chat_widget_enabled' => $chat_widget_enabled,
+        ]);
+
+        log_activity('ClickFuzz Web: GHL runtime config saved [Site ID: ' . $site_id . ']');
+        return $this->_json(['success' => true, 'message' => 'Runtime configuration saved.']);
     }
+
+    // ─── Menu actions ─────────────────────────────────────────────────────────
 
     /**
      * Save the entire menu state for one location (primary or footer).
@@ -3141,6 +3187,73 @@ class Pitchsnap extends AdminController
         if (!$id) { return $this->_json(['success' => false]); }
         $this->pitchsnap_model->delete_ghl_destination($id);
         return $this->_json(['success' => true, 'csrf_hash' => $this->security->get_csrf_hash()]);
+    }
+
+    // -----------------------------------------------------------------------
+    // GHL Account Mappings (site_data → GHL Location)
+    // -----------------------------------------------------------------------
+
+    public function ghl_account_mappings_json()
+    {
+        if (!is_admin()) { return $this->_json(['success' => false]); }
+        $this->load->model('pitchsnap_ghl_model');
+        $mappings = $this->pitchsnap_ghl_model->get_account_mappings();
+        return $this->_json(['success' => true, 'mappings' => array_values($mappings)]);
+    }
+
+    public function ghl_account_mapping_save()
+    {
+        if (!is_admin()) { return $this->_json(['success' => false]); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false]); }
+        $id           = (int) $this->input->post('id');
+        $cfuzz_key    = trim($this->input->post('clickfuzz_key', true));
+        $ghl_resource = trim($this->input->post('ghl_resource', true)) ?: 'location';
+        $ghl_field    = trim($this->input->post('ghl_field', true));
+        $transform    = trim($this->input->post('transform', true)) ?: null;
+        $sort_order   = (int) $this->input->post('sort_order');
+        $active       = $this->input->post('active') === '0' ? 0 : 1;
+        if ($cfuzz_key === '' || $ghl_field === '') {
+            return $this->_json(['success' => false, 'message' => 'ClickFuzz Key and GHL Field are required.']);
+        }
+        $this->load->model('pitchsnap_ghl_model');
+        $data = [
+            'clickfuzz_key' => $cfuzz_key,
+            'ghl_resource'  => $ghl_resource,
+            'ghl_field'     => $ghl_field,
+            'transform'     => $transform ?: null,
+            'sort_order'    => $sort_order,
+            'active'        => $active,
+        ];
+        if ($id) {
+            $this->pitchsnap_ghl_model->update_account_mapping($id, $data);
+        } else {
+            $id = $this->pitchsnap_ghl_model->create_account_mapping($data);
+        }
+        $mapping = $this->pitchsnap_ghl_model->get_account_mapping($id);
+        return $this->_json(['success' => true, 'mapping' => $mapping, 'csrf_hash' => $this->security->get_csrf_hash()]);
+    }
+
+    public function ghl_account_mapping_delete($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false]); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false]); }
+        $id = (int) $id;
+        if (!$id) { return $this->_json(['success' => false]); }
+        $this->load->model('pitchsnap_ghl_model');
+        $this->pitchsnap_ghl_model->delete_account_mapping($id);
+        return $this->_json(['success' => true, 'csrf_hash' => $this->security->get_csrf_hash()]);
+    }
+
+    public function ghl_force_sync_site($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false]); }
+        $site_id = (int) $id;
+        if (!$site_id) { return $this->_json(['success' => false, 'message' => 'Invalid site.']); }
+        require_once FCPATH . 'modules/pitchsnap/libraries/Pitchsnap_ghl.php';
+        $ghl    = new Pitchsnap_ghl();
+        $result = $ghl->sync_site_to_location($site_id, true);
+        return $this->_json(array_merge($result, ['csrf_hash' => $this->security->get_csrf_hash()]));
     }
 
     // POST pitchsnap/form_save/{site_id}  (create or update)

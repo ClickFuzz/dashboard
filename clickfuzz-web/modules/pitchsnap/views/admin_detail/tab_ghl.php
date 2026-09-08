@@ -76,22 +76,66 @@
                                 onclick="ps_ghl_test(<?php echo (int) $site->id; ?>)">
                             <i class="fa fa-plug"></i> Test Connection
                         </button>
+                        <button class="btn btn-primary btn-xs" id="ps_ghl_sync_btn"
+                                onclick="ps_ghl_force_sync(<?php echo (int) $site->id; ?>)"
+                                style="margin-left:4px;">
+                            <i class="fa fa-refresh"></i> Update GHL Data
+                        </button>
                         <?php endif; ?>
 
                         <div id="ps_ghl_status" style="margin-top:8px; font-size:12px;"></div>
 
-                        <div style="margin-top:14px;">
-                            <label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">GHL External Tracking ID</label>
-                            <div class="input-group input-group-sm" style="max-width:360px;">
-                                <input type="text" id="ps_ghl_tracking_id" class="form-control"
-                                       placeholder="tk_xxxxxxxxxxxxxxxxxxxxxxxx"
-                                       value="<?php echo e(get_option('pitchsnap_ghl_tracking_id_' . (int) $site->id) ?: ''); ?>">
-                                <span class="input-group-btn">
-                                    <button class="btn btn-default btn-sm" onclick="ps_ghl_save_tracking(<?php echo (int) $site->id; ?>)">Save</button>
-                                </span>
-                            </div>
-                            <p class="text-muted" style="font-size:11px;margin-top:3px;">GHL sub-account → Settings → External Tracking → copy the <code>tk_</code> ID.</p>
+                        <hr style="margin:16px 0;">
+                        <h6 class="tw-font-semibold mbot8">Runtime Configuration</h6>
+
+                        <div class="form-group" style="margin-bottom:8px;">
+                            <label style="font-size:12px; font-weight:600;">LeadConnector Phone Number</label>
+                            <input type="text"
+                                   id="ps_lc_phone_number"
+                                   class="form-control input-sm"
+                                   style="max-width:240px;"
+                                   placeholder="e.g. 720-555-9876"
+                                   value="<?php echo (!empty($ghl_link) && !empty($ghl_link->lc_phone_number)) ? e($ghl_link->lc_phone_number) : ''; ?>">
+                            <p class="text-muted" style="font-size:11px; margin:2px 0 0;">Replaces the original business phone on published pages.</p>
                         </div>
+
+                        <div class="form-group" style="margin-bottom:8px;">
+                            <label style="font-size:12px; font-weight:600;">GHL External Tracking ID</label>
+                            <input type="text"
+                                   id="ps_ghl_tracking_id"
+                                   class="form-control input-sm"
+                                   style="max-width:300px;"
+                                   placeholder="e.g. tk_xxxxxxxxxxxxxxxxx"
+                                   value="<?php echo (!empty($ghl_link) && !empty($ghl_link->ghl_tracking_id)) ? e($ghl_link->ghl_tracking_id) : ''; ?>">
+                            <p class="text-muted" style="font-size:11px; margin:2px 0 0;">Found in GHL → Settings → Tracking &amp; Analytics.</p>
+                        </div>
+
+                        <div class="form-group" style="margin-bottom:8px;">
+                            <label style="font-size:12px; font-weight:600;">GHL Chat Widget ID</label>
+                            <input type="text"
+                                   id="ps_chat_widget_id"
+                                   class="form-control input-sm"
+                                   style="max-width:300px;"
+                                   placeholder="Widget ID from GHL Chat Widget settings"
+                                   value="<?php echo (!empty($ghl_link) && !empty($ghl_link->chat_widget_id)) ? e($ghl_link->chat_widget_id) : ''; ?>">
+                        </div>
+
+                        <div class="form-group" style="margin-bottom:10px;">
+                            <label style="font-size:12px; font-weight:600;">
+                                <input type="checkbox"
+                                       id="ps_chat_widget_enabled"
+                                       value="1"
+                                       <?php echo (!empty($ghl_link) && !empty($ghl_link->chat_widget_enabled)) ? 'checked' : ''; ?>>
+                                Enable Chat Widget on published site
+                            </label>
+                        </div>
+
+                        <button class="btn btn-primary btn-sm" id="ps_ghl_save_runtime_btn"
+                                onclick="ps_ghl_save_runtime(<?php echo (int) $site->id; ?>)">
+                            Save Runtime Config
+                        </button>
+                        <div id="ps_ghl_runtime_status" style="margin-top:8px; font-size:12px;"></div>
+
 
                         <?php else: ?>
                         <p class="text-muted" style="font-size:13px;">
@@ -131,6 +175,36 @@ function ps_ghl_link(site_id) {
     });
 }
 
+function ps_ghl_save_runtime(site_id) {
+    var btn = $('#ps_ghl_save_runtime_btn');
+    btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Saving…');
+    $('#ps_ghl_runtime_status').html('');
+    $.ajax({
+        url:      admin_url + 'pitchsnap/ghl_save_runtime_config/' + site_id,
+        type:     'POST',
+        dataType: 'json',
+        data: {
+            lc_phone_number:     $('#ps_lc_phone_number').val().trim(),
+            ghl_tracking_id:     $('#ps_ghl_tracking_id').val().trim(),
+            chat_widget_id:      $('#ps_chat_widget_id').val().trim(),
+            chat_widget_enabled: $('#ps_chat_widget_enabled').is(':checked') ? '1' : '',
+            <?php echo $this->security->get_csrf_token_name(); ?>: '<?php echo $this->security->get_csrf_hash(); ?>'
+        },
+        success: function(r) {
+            btn.prop('disabled', false).html('Save Runtime Config');
+            if (r.success) {
+                $('#ps_ghl_runtime_status').html('<span class="text-success">' + r.message + '</span>');
+            } else {
+                $('#ps_ghl_runtime_status').html('<span class="text-danger">' + r.message + '</span>');
+            }
+        },
+        error: function() {
+            btn.prop('disabled', false).html('Save Runtime Config');
+            $('#ps_ghl_runtime_status').html('<span class="text-danger">Request failed. Please try again.</span>');
+        }
+    });
+}
+
 function ps_ghl_save_tracking(site_id) {
     var val = $('#ps_ghl_tracking_id').val().trim();
     $.ajax({
@@ -146,6 +220,36 @@ function ps_ghl_save_tracking(site_id) {
             else { alert_float('danger', r.message || 'Save failed.'); }
         },
         error: function() { alert_float('danger', 'Request failed.'); }
+    });
+}
+
+function ps_ghl_force_sync(site_id) {
+    var btn = $('#ps_ghl_sync_btn');
+    btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Syncing…');
+    $('#ps_ghl_status').html('');
+    $.ajax({
+        url:      admin_url + 'pitchsnap/ghl_force_sync_site/' + site_id,
+        type:     'POST',
+        dataType: 'json',
+        data: {
+            <?php echo $this->security->get_csrf_token_name(); ?>: '<?php echo $this->security->get_csrf_hash(); ?>'
+        },
+        success: function(r) {
+            if (r.success) {
+                var msg = r.synced > 0 ? r.synced + ' field(s) synced to GHL.' : 'Nothing to sync (no site data found).';
+                alert_float('success', msg);
+                $('#ps_ghl_status').html('<span class="text-success">' + msg + '</span>');
+            } else {
+                var err = r.error || 'Sync failed.';
+                $('#ps_ghl_status').html('<span class="text-danger">' + err + '</span>');
+                alert_float('danger', err);
+            }
+            btn.prop('disabled', false).html('<i class="fa fa-refresh"></i> Update GHL Data');
+        },
+        error: function() {
+            $('#ps_ghl_status').html('<span class="text-danger">Request failed.</span>');
+            btn.prop('disabled', false).html('<i class="fa fa-refresh"></i> Update GHL Data');
+        }
     });
 }
 

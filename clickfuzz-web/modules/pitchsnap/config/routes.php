@@ -12,11 +12,19 @@ $route['pitchsnap/chat']       = 'pitchsnap_runtime/chat';
 $route['pitchsnap/purchase']          = 'pitchsnap_runtime/purchase';
 $route['pitchsnap/agreement/(:any)'] = 'pitchsnap_runtime/agreement/$1';
 $route['pitchsnap/accept_agreement']             = 'pitchsnap_runtime/accept_agreement';
-$route['pitchsnap/subscription_complete/(:any)']        = 'pitchsnap_runtime/subscription_complete/$1';
-$route['pitchsnap/payment_complete/(:num)/(:any)']      = 'pitchsnap_runtime/payment_complete/$1/$2';
-$route['pitchsnap/track_view/(:any)']                   = 'pitchsnap_runtime/track_view/$1';
+$route['pitchsnap/subscription_complete/(:any)']   = 'pitchsnap_runtime/subscription_complete/$1';
+$route['pitchsnap/payment_complete/(:num)/(:any)'] = 'pitchsnap_runtime/payment_complete/$1/$2';
+$route['pitchsnap/track_view/(:any)']              = 'pitchsnap_runtime/track_view/$1';
+$route['pitchsnap/site_script/(:any)']             = 'pitchsnap_runtime/site_script/$1';
 
 $route['pitchsnap/redesigns']  = 'pitchsnap/websites';
+
+// Final design approval — triggers canonicalization (Manus) or validates (Anthropic)
+$route['pitchsnap/finalize_design/(:num)'] = 'pitchsnap/finalize_design/$1';
+
+// AI Modify — send modification instruction to existing Manus task
+$route['pitchsnap/modify_generation/(:num)'] = 'pitchsnap_generation/modify/$1';
+
 
 // Forms — public runtime endpoints
 $route['pitchsnap/form_render/(:num)'] = 'pitchsnap_runtime/form_render/$1';

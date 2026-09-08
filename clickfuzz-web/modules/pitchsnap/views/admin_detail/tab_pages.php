@@ -96,6 +96,13 @@ if (!function_exists('ps_badge')) {
                         <?php } ?>
 
                         <?php } elseif (in_array($s, ['approved', 'sent', 'viewed'])) { ?>
+                        <form method="POST" action="<?php echo admin_url('pitchsnap/finalize_design/' . (int) $redesign->id); ?>" style="display:inline;">
+                            <input type="hidden" name="<?php echo $this->security->get_csrf_token_name(); ?>" value="<?php echo $this->security->get_csrf_hash(); ?>">
+                            <button type="submit" class="btn btn-success mright5"
+                                    onclick="return confirm('Approve this design for publishing?');">
+                                <i class="fa fa-check-circle"></i> Approve Design
+                            </button>
+                        </form>
                         <a href="<?php echo admin_url('pitchsnap/regenerate/' . (int) $redesign->id); ?>"
                            class="btn btn-default mright5"
                            onclick="return confirm('Create a new version from this one?');">
@@ -109,6 +116,12 @@ if (!function_exists('ps_badge')) {
                             <i class="fa fa-magic"></i> AI Modify
                         </button>
                         <?php } ?>
+
+                        <?php } elseif ($s === 'ready_to_publish') { ?>
+                        <p class="text-success" style="margin-bottom:8px;">
+                            <i class="fa fa-check-circle"></i> <strong>Design approved — ready to publish.</strong>
+                            Go to the <a href="#tab-publishing">Publishing tab</a> to publish or deploy this site.
+                        </p>
 
                         <?php } elseif ($s === 'failed') { ?>
                         <button class="btn btn-primary mright5" onclick="ps_queue_generate(<?php echo (int) $redesign->id; ?>)">
@@ -136,6 +149,15 @@ if (!function_exists('ps_badge')) {
                         <!-- AI Modify panel -->
                         <?php if (!empty($redesign->generation_result)) { ?>
                         <div id="ps_modify_panel" style="display:none; margin-top:12px; padding-top:12px; border-top:1px solid #eee;">
+                        <?php if (($redesign->provider ?? '') === 'manus' && !empty($redesign->provider_project_id)) { ?>
+                            <p class="text-muted" style="font-size:12px; margin-bottom:6px;">Describe the changes to apply. The instruction will be sent to Manus, which will update and republish the site (takes a few minutes).</p>
+                            <textarea id="ps_modify_request" class="form-control" rows="3"
+                                      placeholder="e.g. Change the primary color to dark green and make the hero headline larger"></textarea>
+                            <button class="btn btn-primary btn-sm mtop10" onclick="cfManusModify(<?php echo (int) $redesign->id; ?>)">
+                                <i class="fa fa-magic"></i> Apply Changes
+                            </button>
+                            <span id="ps_modify_status" class="text-muted" style="font-size:12px; margin-left:10px;"></span>
+                        <?php } else { ?>
                             <p class="text-muted" style="font-size:12px; margin-bottom:6px;">Describe the changes to apply. The AI will edit only what you specify and return the full updated HTML.</p>
                             <textarea id="ps_modify_request" class="form-control" rows="3"
                                       placeholder="e.g. Change the hero headline to 'Trusted Local Plumbers'…"></textarea>
@@ -143,8 +165,47 @@ if (!function_exists('ps_badge')) {
                                 <i class="fa fa-magic"></i> Apply Changes
                             </button>
                             <span id="ps_modify_status" class="text-muted" style="font-size:12px; margin-left:10px;"></span>
+                        <?php } ?>
                         </div>
                         <?php } ?>
+<script>
+function cfManusModify(websiteId) {
+    var instruction = document.getElementById('ps_modify_request').value.trim();
+    if (!instruction) { alert_float('warning', 'Please describe the changes you want.'); return; }
+    var btn = event.target;
+    var orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Sending…';
+    document.getElementById('ps_modify_status').innerHTML = '';
+    var data = new FormData();
+    data.append('instruction', instruction);
+    data.append('<?php echo $this->security->get_csrf_token_name(); ?>', '<?php echo $this->security->get_csrf_hash(); ?>');
+    fetch('<?php echo site_url("pitchsnap/modify_generation/" . (int) $redesign->id); ?>', { method: 'POST', body: data })
+        .then(function(r) {
+            var status = r.status;
+            return r.text().then(function(text) {
+                try { return JSON.parse(text); }
+                catch(e) { throw new Error('HTTP ' + status + ': ' + text.substring(0, 300)); }
+            });
+        })
+        .then(function(resp) {
+            btn.disabled = false;
+            btn.innerHTML = orig;
+            if (resp.success) {
+                alert_float('success', resp.message);
+                document.getElementById('ps_modify_request').value = '';
+                document.getElementById('ps_modify_status').innerHTML = '';
+            } else {
+                alert_float('danger', resp.message);
+            }
+        })
+        .catch(function(e) {
+            btn.disabled = false;
+            btn.innerHTML = orig;
+            alert_float('danger', 'Error: ' + (e.message || 'unknown'));
+        });
+}
+</script>
 
                         <!-- Rendered prompt (collapsible) -->
                         <?php if (!empty($redesign->generation_prompt)) { ?>

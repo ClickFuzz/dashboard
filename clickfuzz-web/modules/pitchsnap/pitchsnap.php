@@ -209,6 +209,7 @@ function clickfuzz_web_db_upgrade()
         'model_used'          => "ALTER TABLE `{$t}` ADD COLUMN `model_used` VARCHAR(100) DEFAULT NULL AFTER `provider`",
         'provider_website_id' => "ALTER TABLE `{$t}` ADD COLUMN `provider_website_id` VARCHAR(255) DEFAULT NULL AFTER `provider_project_id`",
         'generation_result'   => "ALTER TABLE `{$t}` ADD COLUMN `generation_result` LONGTEXT DEFAULT NULL AFTER `generation_error`",
+        'generation_source'   => "ALTER TABLE `{$t}` ADD COLUMN `generation_source` VARCHAR(255) DEFAULT NULL AFTER `generation_result`",
     ];
 
     foreach ($cols as $col => $sql) {
@@ -1639,7 +1640,7 @@ function clickfuzz_web_db_upgrade()
                 ->where('ghl_field', $ghl_field)
                 ->get($tm42)->row_array();
             if (!$exists) {
-                $CI->db->insert($tm46, [
+                $CI->db->insert($tm42, [
                     'clickfuzz_key' => $cfuzz_key,
                     'ghl_resource'  => $resource,
                     'ghl_field'     => $ghl_field,
