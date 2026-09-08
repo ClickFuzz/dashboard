@@ -105,11 +105,14 @@ www.customer.com
 - **DA user:** `xqsfhrlj`
 - **Runtime root:** `/home/xqsfhrlj/domains/sites.clickfuzz.com/public_html/`
 - **Site storage:** `/home/xqsfhrlj/domains/sites.clickfuzz.com/public_html/sites/`
-- `index.php` (commit `1457b10`), front-controller `.htaccess`, and storage `.htaccess` manually deployed.
+- `index.php` (commit `b38c8b4`, deployed 2026-09-08), front-controller `.htaccess`, and storage `.htaccess` manually deployed.
 - Generated HTML site directories manually copied to `sites/`.
 - `runtime-config.php` exists on the server with DB credentials. **Never commit to git.**
 - DB is on old server `104.152.168.38`. Remote MySQL access for `104.152.168.40` manually enabled in DA.
 - Existing DA MCP (`clgorman` / `homesincda.com:2222`) cannot access the new account — deployment is manual via the new account's DA panel or SFTP.
+- **Runtime deployment process (important):** The FTP account (`publish@sites.clickfuzz.com`) is chrooted to `public_html/sites/` — it can only reach site content, NOT `public_html/index.php`. To deploy an updated runtime, manually upload `modules/pitchsnap/hosted-runtime/index.php` to `/home/xqsfhrlj/domains/sites.clickfuzz.com/public_html/index.php` via the CrocWeb DirectAdmin file manager. Do NOT use the automated FTP mechanism for the runtime.
+- **`public_html/sites/index.php`:** accidental artifact from failed deploy attempts (2026-09-08). PHP execution is disabled in that directory by `sites/.htaccess` — it is dead code. Safe to delete or ignore.
+- **`is_dir` fix (2026-09-08):** Extensionless paths mapping to site subdirectories (e.g. `/ac-repair`) previously returned 404 because `realpath()` returns the directory path (not `false`) for real directories, bypassing the `index.html` fallback. Fixed in `hosted-runtime/index.php` (commit `b38c8b4`): condition changed from `$real_file === false` to `$real_file === false || is_dir($real_file)`. Deployed and verified live — `/ac-repair` and `/ac-repair/` both return 200.
 
 ### Cloudflare Worker (active 2026-08-26)
 
@@ -209,7 +212,7 @@ See `docs/workstreams/` for detailed subsystem history and status.
 | `claude/site-management` | `worktrees/dashboard/site-management` | **Clean** — 6-tab detail page work merged into main. No uncommitted changes. |
 | `claude/convert-to-wp` | `worktrees/dashboard/convert-to-wp` | **Parked** — Reset to main (2026-08-30). Old auth-model code wiped. Clean baseline. |
 | `claude/wp-connector` | `worktrees/dashboard/wp-connector` | **Merged** — v2 fast-forward merged to main (2026-08-30). WP connector confirmed working end-to-end. |
-| `claude/pages-publish` | `worktrees/dashboard/pages-publish` | **Fresh** — from `7d3618f` (2026-08-30). Pages publishing workflow — HTML and WordPress. |
+| `claude/pages-publish` | `worktrees/dashboard/pages-publish` | **In progress** — pages publishing workflow + hosted-runtime `is_dir` fix. Uncommitted: `hosted-runtime/index.php` (diagnostic header), `pitchsnap_generation_helper.php`, `pitchsnap_page_publish_helper.php`. Not yet merged to main. |
 
 ---
 

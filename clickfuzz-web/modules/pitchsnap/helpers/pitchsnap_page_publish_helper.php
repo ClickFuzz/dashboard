@@ -338,16 +338,19 @@ function clickfuzz_web_extract_site_chrome($homepage_html)
     }
     $body = $m[1];
 
-    // --- Header block: from body start to end of primary nav ---
+    // --- Header block: from body start to end of site header element ---
     // Strategy 1: CF nav end marker (reliable for CF-published sites)
     if (strpos($body, CF_NAV_END) !== false) {
         $pos = strpos($body, CF_NAV_END);
         $result['header'] = substr($body, 0, $pos + strlen(CF_NAV_END));
+    } elseif (preg_match('/<\/header>/i', $body, $hm, PREG_OFFSET_CAPTURE)) {
+        // Strategy 2: end of </header> — captures logo, nav, and hamburger button
+        $result['header'] = substr($body, 0, $hm[0][1] + strlen('</header>'));
     } elseif (preg_match('/<\/nav>/i', $body, $nm, PREG_OFFSET_CAPTURE)) {
-        // Strategy 2: end of first </nav> tag
+        // Strategy 3: fallback to end of first </nav> tag
         $result['header'] = substr($body, 0, $nm[0][1] + 6); // strlen('</nav>') = 6
     }
-    // else: no nav found — $result['header'] remains ''
+    // else: no header/nav found — $result['header'] remains ''
 
     // --- Footer block: from last site-footer signal to end of body ---
     // Strategy 1: CF footer nav marker
@@ -545,13 +548,14 @@ function clickfuzz_web_publish_page_html($page, $site, $gen)
 
     // Resolve site directory
     $domain    = $site->domain ?? '';
-    $site_slug = ltrim(strstr($domain, '/sites/'), '/sites/');
+    $_slug_after = strstr($domain, '/sites/');
+    $site_slug   = ($_slug_after !== false) ? substr($_slug_after, strlen('/sites/')) : '';
     if (!$site_slug || !preg_match('/^[a-z0-9\-]+$/', $site_slug)) {
         return ['success' => false, 'url' => null, 'published_path' => null, 'error' => 'Invalid site slug — cannot resolve site directory.'];
     }
 
     $site_dir = dirname(FCPATH) . '/sites/' . $site_slug;
-    if (!is_dir($site_dir)) {
+    if (!is_dir($site_dir) && !@mkdir($site_dir, 0755, true)) {
         return ['success' => false, 'url' => null, 'published_path' => null, 'error' => 'Site directory does not exist. Publish the main site first.'];
     }
 
@@ -560,9 +564,12 @@ function clickfuzz_web_publish_page_html($page, $site, $gen)
         return ['success' => false, 'url' => null, 'published_path' => null, 'error' => 'Cannot resolve site directory path.'];
     }
 
-    // Resolve base URL from platform hostname
-    $domain_row   = $CI->pitchsnap_model->get_platform_domain_for_site($site->id);
-    $site_base_url = $domain_row ? 'https://' . $domain_row->hostname : null;
+    // Resolve base URL: prefer custom domain if configured, fall back to platform hostname
+    $domain_row    = $CI->pitchsnap_model->get_platform_domain_for_site($site->id);
+    $custom_domain = $CI->pitchsnap_model->get_custom_domain_for_site($site->id);
+    $site_base_url = $custom_domain
+        ? 'https://' . $custom_domain->hostname
+        : ($domain_row ? 'https://' . $domain_row->hostname : null);
     if (!$site_base_url) {
         return ['success' => false, 'url' => null, 'published_path' => null, 'error' => 'Site platform hostname not found. Publish the main site first.'];
     }
