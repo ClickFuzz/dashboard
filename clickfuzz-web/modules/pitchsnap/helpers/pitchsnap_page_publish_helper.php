@@ -231,6 +231,68 @@ function clickfuzz_web_render_primary_nav_html(array $primary_items, $home_url)
 }
 
 /**
+ * Renders the primary nav with data-clickfuzz-menu-id attributes stamped on each link.
+ * Used during initial publish so runtime menu control works immediately.
+ *
+ * Items must come from clickfuzz_web_build_nav_from_menus() — each entry has an 'item'
+ * key (the DB row) with cf_item_id. Items without cf_item_id receive no attribute.
+ *
+ * Returns ['html' => string, 'id_map' => [cf_item_id => html_element_id]]
+ */
+function clickfuzz_web_render_nav_with_menu_ids(array $primary_items, $home_url)
+{
+    if (!function_exists('clickfuzz_web_generate_uuid')) {
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
+    }
+
+    $id_map = [];
+    $lines  = [];
+    $lines[] = CF_NAV_START;
+    $lines[] = '<nav class="cf-site-nav" aria-label="Primary">';
+    $lines[] = '<ul>';
+    $lines[] = '<li><a href="' . htmlspecialchars(rtrim($home_url, '/') . '/', ENT_QUOTES, 'UTF-8') . '">Home</a></li>';
+
+    foreach ($primary_items as $item) {
+        $url   = htmlspecialchars($item['url'], ENT_QUOTES, 'UTF-8');
+        $label = htmlspecialchars($item['label'], ENT_QUOTES, 'UTF-8');
+        $cf_id = isset($item['item']->cf_item_id) ? (string) $item['item']->cf_item_id : '';
+        if ($cf_id) {
+            $eid         = clickfuzz_web_generate_uuid();
+            $id_map[$cf_id] = $eid;
+            $data_attr   = ' data-clickfuzz-menu-id="' . htmlspecialchars($eid, ENT_QUOTES, 'UTF-8') . '"';
+        } else {
+            $data_attr = '';
+        }
+
+        if (!empty($item['children'])) {
+            $lines[] = '<li class="cf-has-children"><a href="' . $url . '"' . $data_attr . '>' . $label . '</a><ul>';
+            foreach ($item['children'] as $child) {
+                $curl    = htmlspecialchars($child['url'], ENT_QUOTES, 'UTF-8');
+                $clabel  = htmlspecialchars($child['label'], ENT_QUOTES, 'UTF-8');
+                $c_cf_id = isset($child['item']->cf_item_id) ? (string) $child['item']->cf_item_id : '';
+                if ($c_cf_id) {
+                    $c_eid         = clickfuzz_web_generate_uuid();
+                    $id_map[$c_cf_id] = $c_eid;
+                    $c_data_attr   = ' data-clickfuzz-menu-id="' . htmlspecialchars($c_eid, ENT_QUOTES, 'UTF-8') . '"';
+                } else {
+                    $c_data_attr = '';
+                }
+                $lines[] = '<li><a href="' . $curl . '"' . $c_data_attr . '>' . $clabel . '</a></li>';
+            }
+            $lines[] = '</ul></li>';
+        } else {
+            $lines[] = '<li><a href="' . $url . '"' . $data_attr . '>' . $label . '</a></li>';
+        }
+    }
+
+    $lines[] = '</ul>';
+    $lines[] = '</nav>';
+    $lines[] = CF_NAV_END;
+
+    return ['html' => implode("\n", $lines), 'id_map' => $id_map];
+}
+
+/**
  * Renders a flat footer nav block with markers.
  */
 function clickfuzz_web_render_footer_nav_html(array $footer_items)
@@ -364,19 +426,14 @@ function clickfuzz_web_extract_site_chrome($homepage_html)
     $body = $m[1];
 
     // --- Header block: from body start to end of site header element ---
-    // Strategy 1: CF nav end marker (reliable for CF-published sites)
-    if (strpos($body, CF_NAV_END) !== false) {
-        $pos = strpos($body, CF_NAV_END);
-        $result['header'] = substr($body, 0, $pos + strlen(CF_NAV_END));
-    } elseif (preg_match('/<\/header>/i', $body, $hm, PREG_OFFSET_CAPTURE)) {
-        // Strategy 2: end of </header> — captures logo, nav, and hamburger button
+    // Strategy 1: end of </header> — captures the complete header including logo,
+    // nav, hamburger button, and mobile-menu div. CF_NAV_END sits inside <nav> and
+    // must NOT be used as the cut point — it precedes closing </div></header> tags.
+    if (preg_match('/<\/header>/i', $body, $hm, PREG_OFFSET_CAPTURE)) {
         $result['header'] = substr($body, 0, $hm[0][1] + strlen('</header>'));
     } elseif (preg_match('/<\/nav>/i', $body, $nm, PREG_OFFSET_CAPTURE)) {
-        // Strategy 3: fallback to end of first </nav> tag
+        // Strategy 2: fallback to end of first </nav> tag
         $result['header'] = substr($body, 0, $nm[0][1] + 6); // strlen('</nav>') = 6
-    } elseif (preg_match('/<\/header>/i', $body, $hm, PREG_OFFSET_CAPTURE)) {
-        // Strategy 3: end of </header> — fallback when no <nav> is present
-        $result['header'] = substr($body, 0, $hm[0][1] + strlen('</header>'));
     }
     // else: no recognisable header found — $result['header'] remains ''
 
@@ -449,11 +506,14 @@ function clickfuzz_web_render_full_page_html($page, $site, $gen, $canonical_url,
 
     $noindex = (bool) ($page->noindex_page ?? 0);
 
+    // Generation helper provides body normalization and CSS sanitization.
+    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_generation_helper.php';
+
     $css_link  = $css_url
         ? '<link rel="stylesheet" href="' . htmlspecialchars($css_url, ENT_QUOTES, 'UTF-8') . '">'
         : '';
     $css_block = !empty($gen->css_content)
-        ? '<style>' . $gen->css_content . '</style>'
+        ? '<style>' . clickfuzz_web_sanitize_page_css($gen->css_content) . '</style>'
         : '';
     $js_block = !empty($gen->js_content)
         ? '<script>' . $gen->js_content . '</script>'
@@ -461,7 +521,6 @@ function clickfuzz_web_render_full_page_html($page, $site, $gen, $canonical_url,
 
     // Normalize body content at render time — handles existing stored generations
     // that may contain site chrome from the old prompt.
-    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_generation_helper.php';
     $body_content = clickfuzz_web_normalize_page_body_html($gen->html_content);
 
     // Normalize copyright year in page body
@@ -499,7 +558,9 @@ function clickfuzz_web_render_full_page_html($page, $site, $gen, $canonical_url,
         $body_parts[] = $header_html;
     }
     $body_parts[] = '<main class="cf-page-content">';
+    $body_parts[] = '<div class="cf-pg">';
     $body_parts[] = $body_content;
+    $body_parts[] = '</div>';
     $body_parts[] = '</main>';
     if ($use_ssi) {
         $body_parts[] = '<!--#include virtual="/_cf/footer.html"-->';
@@ -659,9 +720,18 @@ function clickfuzz_web_publish_page_html($page, $site, $gen)
     $css_url = '';
 
     if (file_exists($cf_dir . '/header.html')) {
-        // _cf/ partials exist — render with SSI includes.
+        // _cf/ partials exist locally — render with SSI includes.
         // Nav is served live from _cf/header.html; update_all_site_navs keeps it current.
         $canonical_head_ext = @file_get_contents($cf_dir . '/head.html') ?: '';
+        $canonical_header   = ''; // SSI handles header at serve time
+        $canonical_footer   = ''; // SSI handles footer at serve time
+        $use_ssi = true;
+        $css_url = rtrim($site_base_url, '/') . '/assets/style.css';
+    } elseif ($site->status === 'published' && get_option('pitchsnap_publish_ftp_host')) {
+        // Site is published via FTP — _cf/ partials exist on the remote server
+        // (written by clickfuzz_web_write_site_chrome during homepage publish).
+        // Local partials may be absent (e.g. after server migration), but remote partials are live.
+        $canonical_head_ext = '';
         $canonical_header   = ''; // SSI handles header at serve time
         $canonical_footer   = ''; // SSI handles footer at serve time
         $use_ssi = true;
@@ -1084,6 +1154,10 @@ function clickfuzz_web_publish_page_wp($page, $site, $gen, $parent_wp_page_id = 
             'error' => 'Connector created the page (ID ' . $new_wp_id . ') but status is "' . $returned_status . '" — expected "publish". Check WordPress user capabilities or permalink settings.'];
     }
 
+    // Write a local preview file so page_preview() Priority 0 can serve it directly.
+    // Fails silently — WP push already succeeded; a missing preview file is non-fatal.
+    clickfuzz_web_write_page_preview_file($page, $site, $gen);
+
     return [
         'success'                 => true,
         'url'                     => $wp_page_url,
@@ -1092,6 +1166,90 @@ function clickfuzz_web_publish_page_wp($page, $site, $gen, $parent_wp_page_id = 
         'wp_footer_menu_item_id'  => null,
         'error'                   => null,
     ];
+}
+
+// ---------------------------------------------------------------------------
+// Local preview file writer
+// ---------------------------------------------------------------------------
+
+/**
+ * Assembles the full page HTML and writes it to sites/[slug]/[page-slug]/index.html
+ * on the dashboard server. This is the source for page_preview() Priority 0 — the
+ * preview serves this file directly instead of re-assembling from DB each time.
+ *
+ * Called by clickfuzz_web_publish_page_wp() (WP sites have no other local file).
+ * clickfuzz_web_publish_page_html() already writes the live file, so Priority 0
+ * covers HTML sites automatically.
+ *
+ * Fails silently — caller should not fail on a preview file write error.
+ *
+ * @param  object $page
+ * @param  object $site
+ * @param  object $gen
+ * @return bool
+ */
+function clickfuzz_web_write_page_preview_file($page, $site, $gen)
+{
+    $domain    = $site->domain ?? '';
+    $_ds       = strstr($domain, '/sites/');
+    $site_slug = $_ds !== false ? substr($_ds, strlen('/sites/')) : '';
+    if (!$site_slug || !preg_match('/^[a-z0-9\-]+$/', $site_slug)) { return false; }
+    if (empty($page->slug)) { return false; }
+
+    $site_dir = dirname(FCPATH) . '/sites/' . $site_slug;
+    $page_dir = $site_dir . '/' . $page->slug;
+
+    // Get site chrome: prefer local _cf/ partials (fastest, most accurate)
+    $canonical_header = '';
+    $canonical_footer = '';
+    $shared_head      = '';
+
+    $cf_hdr = $site_dir . '/_cf/header.html';
+    $cf_ftr = $site_dir . '/_cf/footer.html';
+    $cf_css = $site_dir . '/assets/style.css';
+
+    if (file_exists($cf_hdr)) {
+        $canonical_header = (string) (@file_get_contents($cf_hdr) ?: '');
+        $canonical_footer = (string) (@file_get_contents($cf_ftr) ?: '');
+        $site_css         = file_exists($cf_css) ? ((string) (@file_get_contents($cf_css) ?: '')) : '';
+        $shared_head      = $site_css ? '<style>' . $site_css . '</style>' : '';
+    } elseif (!empty($site->source_website_id)) {
+        // Fall back: parse chrome from source website generation HTML
+        $CI       = &get_instance();
+        $redesign = $CI->pitchsnap_model->get((int) $site->source_website_id);
+        if ($redesign && !empty($redesign->generation_result)) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_generation_helper.php';
+            $chrome           = clickfuzz_web_extract_site_chrome($redesign->generation_result);
+            $canonical_header = $chrome['header'] ?? '';
+            $canonical_footer = $chrome['footer'] ?? '';
+            $shared_head      = $chrome['head_inner'] ?? '';
+            // Embed any inline <style> blocks from the homepage
+            $css_chunks = [];
+            if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $redesign->generation_result, $cm)) {
+                foreach ($cm[1] as $chunk) {
+                    $t = trim($chunk);
+                    if ($t !== '') { $css_chunks[] = $t; }
+                }
+            }
+            if ($css_chunks) {
+                $shared_head .= "\n<style>" . implode("\n", $css_chunks) . '</style>';
+            }
+        }
+    }
+
+    $html = clickfuzz_web_render_full_page_html(
+        $page, $site, $gen,
+        '', // no canonical URL in preview copy
+        $canonical_header,
+        $canonical_footer,
+        $shared_head
+    );
+
+    if (!is_dir($page_dir)) {
+        @mkdir($page_dir, 0755, true);
+    }
+
+    return @file_put_contents($page_dir . '/index.html', $html) !== false;
 }
 
 // ---------------------------------------------------------------------------

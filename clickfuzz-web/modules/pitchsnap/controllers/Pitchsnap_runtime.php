@@ -1519,6 +1519,96 @@ class Pitchsnap_runtime extends CI_Controller
         }
     }
 
+    /**
+     * Public endpoint: returns primary menu config for a published site.
+     * Used by the runtime JS to apply Menu Editor changes without a file rewrite.
+     *
+     * Authorization: the site_token in the URL is the credential — no cookie/session needed.
+     * The database (not data-site-mode from the browser) is authoritative for publish state.
+     *
+     * GET pitchsnap/menu_config/{site_token}
+     * Returns: { success: true, items: [{cf_item_id, html_element_id, label, url, sort_order, target_blank}] }
+     */
+    public function menu_config($site_token = '')
+    {
+        $this->output
+            ->set_header('Access-Control-Allow-Origin: *')
+            ->set_header('Access-Control-Allow-Methods: GET, OPTIONS')
+            ->set_header('Access-Control-Allow-Headers: Content-Type');
+
+        if ($this->input->server('REQUEST_METHOD') === 'OPTIONS') {
+            $this->output->set_status_header(204)->set_output('');
+            return;
+        }
+
+        $site_token = trim((string) $site_token);
+        if (!$site_token || !preg_match('/^[a-f0-9]{64}$/', $site_token)) {
+            $this->_json(['success' => false]);
+            return;
+        }
+
+        $this->_load_model();
+        $site = $this->pitchsnap_model->get_site_by_token($site_token);
+
+        // Database is the authoritative source of published state — never trust client-supplied mode
+        if (!$site || !$this->pitchsnap_model->is_site_published($site)) {
+            $this->_json(['success' => false]);
+            return;
+        }
+
+        $raw_items = $this->pitchsnap_model->get_menu_items_for_site((int) $site->id, 'primary');
+        if (empty($raw_items)) {
+            $this->_json(['success' => true, 'items' => []]);
+            return;
+        }
+
+        // Resolve base URL for page-type items
+        $custom   = $this->pitchsnap_model->get_custom_domain_for_site((int) $site->id);
+        $platform = $this->pitchsnap_model->get_platform_domain_for_site((int) $site->id);
+        if ($custom) {
+            $base_url = 'https://' . $custom->hostname;
+        } elseif ($platform) {
+            $base_url = 'https://' . $platform->hostname;
+        } else {
+            $base_url = '';
+        }
+
+        if (!function_exists('clickfuzz_web_build_nav_from_menus')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
+        }
+        $pages_all     = $this->pitchsnap_model->get_pages_for_site((int) $site->id, true);
+        $pages_indexed = [];
+        foreach ($pages_all as $p) { $pages_indexed[(int) $p->id] = $p; }
+
+        $nav_data = clickfuzz_web_build_nav_from_menus($raw_items, $pages_indexed, $base_url);
+
+        $items = [];
+        foreach ($nav_data['primary'] as $entry) {
+            $mi      = $entry['item'];
+            $items[] = [
+                'cf_item_id'      => (string) $mi->cf_item_id,
+                'html_element_id' => (string) ($mi->html_element_id ?? ''),
+                'label'           => (string) $entry['label'],
+                'url'             => (string) $entry['url'],
+                'sort_order'      => (int) $mi->sort_order,
+                'target_blank'    => (int) ($mi->target_blank ?? 0),
+            ];
+            foreach ($entry['children'] as $child) {
+                $cmi     = $child['item'];
+                $items[] = [
+                    'cf_item_id'      => (string) $cmi->cf_item_id,
+                    'html_element_id' => (string) ($cmi->html_element_id ?? ''),
+                    'label'           => (string) $child['label'],
+                    'url'             => (string) $child['url'],
+                    'sort_order'      => (int) $cmi->sort_order,
+                    'target_blank'    => (int) ($cmi->target_blank ?? 0),
+                ];
+            }
+        }
+
+        $this->_json(['success' => true, 'items' => $items]);
+    }
+
     private function _cors()
     {
         $this->output
