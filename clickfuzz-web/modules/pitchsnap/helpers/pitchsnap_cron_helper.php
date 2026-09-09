@@ -320,7 +320,9 @@ function clickfuzz_web_cron_run()
 
     // -----------------------------------------------------------------------
     // Phase 4: Generate internal pages queued for AI generation
-    //          Pages with generation_status='generating' → Anthropic sync
+    //          Pages with generation_status='generating'
+    //          → Anthropic: sync, completes in this phase
+    //          → Manus: async start only; polling handled in Phase 4.5
     // -----------------------------------------------------------------------
 
     require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_generation_helper.php';
@@ -335,6 +337,15 @@ function clickfuzz_web_cron_run()
             log_activity('ClickFuzz Web: Page generation exception [Page #' . $page->id . '] ' . $e->getMessage());
         }
     }
+
+    // -----------------------------------------------------------------------
+    // Phase 4.5: Poll Manus async page tasks
+    //            manus_polling  → stopped → publish → manus_publishing
+    //            manus_publishing → published → fetch HTML → persist → generated
+    // -----------------------------------------------------------------------
+
+    clickfuzz_web_poll_manus_page_tasks();
+    clickfuzz_web_poll_manus_page_publishing();
 
     // -----------------------------------------------------------------------
     // Phase 5: Poll pending Cloudflare Custom Hostname statuses

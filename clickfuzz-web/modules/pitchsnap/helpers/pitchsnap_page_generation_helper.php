@@ -57,7 +57,7 @@ function clickfuzz_web_queue_page_generation($page_id)
 // ---------------------------------------------------------------------------
 
 /**
- * Generates a page and stores the result in tblpitchsnap_page_generations.
+ * Dispatches page generation to the correct provider (Anthropic sync or Manus async).
  * Called by the cron runner for each page with generation_status='generating'.
  *
  * @param  object $page  Row from tblpitchsnap_pages
@@ -65,12 +65,6 @@ function clickfuzz_web_queue_page_generation($page_id)
 function clickfuzz_web_generate_page($page)
 {
     $CI =& get_instance();
-
-    // Load required libraries
-    if (!isset($CI->pitchsnap_anthropic)) {
-        require_once FCPATH . 'modules/pitchsnap/libraries/Pitchsnap_anthropic.php';
-        $CI->pitchsnap_anthropic = new Pitchsnap_anthropic();
-    }
 
     // Gather context
     $site     = $CI->pitchsnap_model->get_site_by_id($page->site_id);
@@ -97,10 +91,21 @@ function clickfuzz_web_generate_page($page)
 
     $page_media = $CI->pitchsnap_model->get_media_for_page((int) $page->id);
 
-    // Build prompt
-    $prompt = clickfuzz_web_build_page_prompt($page, $site, $lead, $redesign, $parent_pages, $page_media);
+    // Use the same provider that generated the original site
+    $provider = (!empty($redesign->provider) && $redesign->provider === 'manus') ? 'manus' : 'anthropic';
 
-    // Call Anthropic
+    if ($provider === 'manus') {
+        clickfuzz_web_start_manus_page_generation($page, $site, $lead, $redesign, $parent_pages, $page_media);
+        return;
+    }
+
+    // Anthropic synchronous path
+    if (!isset($CI->pitchsnap_anthropic)) {
+        require_once FCPATH . 'modules/pitchsnap/libraries/Pitchsnap_anthropic.php';
+        $CI->pitchsnap_anthropic = new Pitchsnap_anthropic();
+    }
+
+    $prompt = clickfuzz_web_build_page_prompt($page, $site, $lead, $redesign, $parent_pages, $page_media);
     $result = $CI->pitchsnap_anthropic->generate($prompt);
 
     if (!$result['success']) {
@@ -109,7 +114,6 @@ function clickfuzz_web_generate_page($page)
         return;
     }
 
-    // Extract structured output from the AI response
     $parsed = clickfuzz_web_extract_page_output($result['result']);
 
     if (empty($parsed['body_html'])) {
@@ -118,8 +122,6 @@ function clickfuzz_web_generate_page($page)
         return;
     }
 
-    // Strip document wrappers, then remove the site chrome the AI was asked to include.
-    // Storing only the page-specific middle content prevents double chrome at render time.
     $normalized_body = clickfuzz_web_normalize_page_body_html($parsed['body_html']);
     $normalized_body = clickfuzz_web_strip_page_chrome($normalized_body);
     if (empty($normalized_body)) {
@@ -128,30 +130,215 @@ function clickfuzz_web_generate_page($page)
         return;
     }
 
-    // Store generation record
-    $gen_id = $CI->pitchsnap_model->create_page_generation($page->id, $page->site_id, [
-        'html_content'            => $normalized_body,
-        'css_content'             => $parsed['page_css'] ?? '',
-        'js_content'              => $parsed['page_js'] ?? '',
-        'meta_title_generated'    => $parsed['meta_title'] ?? '',
+    clickfuzz_web_persist_page_generation($page->id, $page->site_id, $normalized_body, $parsed, $prompt);
+    log_activity('ClickFuzz Web: Page generated [Page #' . $page->id . ']');
+}
+
+/**
+ * Saves a completed page generation record, sets it as current, and marks success.
+ * Shared by both Anthropic and Manus completion paths.
+ *
+ * @param  int    $page_id
+ * @param  int    $site_id
+ * @param  string $body_html  Normalized body content
+ * @param  array  $parsed     Keys: page_css, page_js, meta_title, meta_description (optional)
+ * @param  string $prompt     Prompt snapshot for audit trail
+ * @return bool
+ */
+function clickfuzz_web_persist_page_generation($page_id, $site_id, $body_html, $parsed, $prompt)
+{
+    $CI =& get_instance();
+
+    $gen_id = $CI->pitchsnap_model->create_page_generation((int) $page_id, (int) $site_id, [
+        'html_content'               => $body_html,
+        'css_content'                => $parsed['page_css'] ?? '',
+        'js_content'                 => $parsed['page_js'] ?? '',
+        'meta_title_generated'       => $parsed['meta_title'] ?? '',
         'meta_description_generated' => $parsed['meta_description'] ?? '',
-        'prompt_snapshot'         => $prompt,
-        'is_current'              => 0,
-        'status'                  => 'draft',
+        'prompt_snapshot'            => $prompt,
+        'is_current'                 => 0,
+        'status'                     => 'draft',
     ]);
 
     if (!$gen_id) {
-        $CI->pitchsnap_model->mark_page_generation_failed($page->id, 'Failed to save generation record to database.');
+        $CI->pitchsnap_model->mark_page_generation_failed($page_id, 'Failed to save generation record to database.');
+        return false;
+    }
+
+    $CI->pitchsnap_model->set_current_page_generation((int) $page_id, $gen_id);
+    $CI->pitchsnap_model->mark_page_generation_success($page_id);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Manus async page generation
+// ---------------------------------------------------------------------------
+
+/**
+ * Starts a Manus task for a page. Sets generation_status='manus_polling' on success.
+ */
+function clickfuzz_web_start_manus_page_generation($page, $site, $lead, $redesign, $parent_pages, $page_media)
+{
+    $CI =& get_instance();
+
+    if (!class_exists('Pitchsnap_generator')) {
+        require_once FCPATH . 'modules/pitchsnap/libraries/Pitchsnap_generator.php';
+    }
+
+    $prompt    = clickfuzz_web_build_manus_page_prompt($page, $site, $lead, $redesign, $parent_pages, $page_media);
+    $generator = new Pitchsnap_generator('manus');
+    $result    = $generator->start($prompt);
+
+    if (!$result['success']) {
+        $CI->pitchsnap_model->mark_page_generation_failed($page->id, 'Manus task start failed: ' . ($result['error'] ?? ''));
+        log_activity('ClickFuzz Web: Manus page task start failed [Page #' . $page->id . '] ' . ($result['error'] ?? ''));
         return;
     }
 
-    // Mark this version as current
-    $CI->pitchsnap_model->set_current_page_generation($page->id, $gen_id);
+    $CI->pitchsnap_model->save_page_manus_task_started($page->id, $result['task_id']);
+    log_activity('ClickFuzz Web: Manus page task started [Page #' . $page->id . ', Task: ' . $result['task_id'] . ']');
+}
 
-    // Update page status
-    $CI->pitchsnap_model->mark_page_generation_success($page->id);
+/**
+ * Polls all pages in manus_polling status. When stopped, initiates publish.
+ */
+function clickfuzz_web_poll_manus_page_tasks()
+{
+    $CI =& get_instance();
 
-    log_activity('ClickFuzz Web: Page generated [Page #' . $page->id . ', Generation #' . $gen_id . ']');
+    if (!class_exists('Pitchsnap_generator')) {
+        require_once FCPATH . 'modules/pitchsnap/libraries/Pitchsnap_generator.php';
+    }
+
+    $pages = $CI->pitchsnap_model->get_pages_for_manus_polling(5);
+    foreach ($pages as $page) {
+        try {
+            $generator = new Pitchsnap_generator('manus');
+            $poll      = $generator->poll_task($page->manus_task_id);
+
+            if ($poll['status'] === 'stopped') {
+                $pub = $generator->publish($page->manus_task_id);
+                if ($pub['success']) {
+                    $CI->pitchsnap_model->save_page_manus_publish_started($page->id, $pub['website_id']);
+                    log_activity('ClickFuzz Web: Manus page publish started [Page #' . $page->id . ', Website: ' . $pub['website_id'] . ']');
+                } else {
+                    $CI->pitchsnap_model->mark_page_generation_failed($page->id, 'Manus publish failed: ' . $pub['error']);
+                    log_activity('ClickFuzz Web: Manus page publish failed [Page #' . $page->id . '] ' . $pub['error']);
+                }
+            } elseif ($poll['status'] === 'error') {
+                $CI->pitchsnap_model->mark_page_generation_failed($page->id, 'Manus task error: ' . ($poll['error'] ?? 'unknown'));
+                log_activity('ClickFuzz Web: Manus page task error [Page #' . $page->id . ']');
+            }
+            // 'running' / 'waiting' → leave, poll next cron cycle
+        } catch (Exception $e) {
+            $CI->pitchsnap_model->mark_page_generation_failed($page->id, $e->getMessage());
+            log_activity('ClickFuzz Web: Manus page poll exception [Page #' . $page->id . '] ' . $e->getMessage());
+        }
+    }
+}
+
+/**
+ * Polls all pages in manus_publishing status. When published, fetches HTML and finalizes.
+ */
+function clickfuzz_web_poll_manus_page_publishing()
+{
+    $CI =& get_instance();
+
+    if (!class_exists('Pitchsnap_generator')) {
+        require_once FCPATH . 'modules/pitchsnap/libraries/Pitchsnap_generator.php';
+    }
+
+    $pages = $CI->pitchsnap_model->get_pages_for_manus_publishing(5);
+    foreach ($pages as $page) {
+        try {
+            $generator = new Pitchsnap_generator('manus');
+            $status    = $generator->poll_publish($page->manus_website_id);
+
+            if ($status['status'] === 'published') {
+                $fetch = clickfuzz_web_fetch_manus_html($status['url']);
+                if (!$fetch['success']) {
+                    $CI->pitchsnap_model->mark_page_generation_failed($page->id, 'Manus HTML fetch failed: ' . $fetch['error']);
+                    log_activity('ClickFuzz Web: Manus page HTML fetch failed [Page #' . $page->id . ']');
+                    continue;
+                }
+
+                $html = $fetch['html'];
+                // Strip any preamble before <!DOCTYPE
+                if (($dp = stripos($html, '<!doctype')) !== false && $dp > 0) {
+                    $html = substr($html, $dp);
+                }
+
+                $extracted = clickfuzz_web_extract_manus_page_html($html);
+                $body_html = clickfuzz_web_normalize_page_body_html($extracted['body_html']);
+                $body_html = clickfuzz_web_strip_page_chrome($body_html);
+
+                if (empty($body_html)) {
+                    $CI->pitchsnap_model->mark_page_generation_failed($page->id, 'Manus page body was empty after extraction.');
+                    log_activity('ClickFuzz Web: Manus page extraction empty [Page #' . $page->id . ']');
+                    continue;
+                }
+
+                $parsed = ['page_css' => $extracted['page_css'], 'page_js' => '', 'meta_title' => '', 'meta_description' => ''];
+                $saved  = clickfuzz_web_persist_page_generation($page->id, $page->site_id, $body_html, $parsed, '');
+                if ($saved) {
+                    log_activity('ClickFuzz Web: Manus page generated [Page #' . $page->id . ']');
+                }
+
+            } elseif ($status['status'] === 'failed' || $status['status'] === 'error') {
+                $CI->pitchsnap_model->mark_page_generation_failed($page->id, 'Manus page deployment failed.');
+                log_activity('ClickFuzz Web: Manus page deployment failed [Page #' . $page->id . ']');
+            }
+            // 'publishing' → leave for next cycle
+        } catch (Exception $e) {
+            $CI->pitchsnap_model->mark_page_generation_failed($page->id, $e->getMessage());
+            log_activity('ClickFuzz Web: Manus page publish poll exception [Page #' . $page->id . '] ' . $e->getMessage());
+        }
+    }
+}
+
+/**
+ * Extracts page body and CSS from a full Manus-published HTML page.
+ *
+ * @param  string $html  Full HTML page from Manus
+ * @return array  ['body_html' => string, 'page_css' => string]
+ */
+function clickfuzz_web_extract_manus_page_html($html)
+{
+    $page_css  = '';
+    $body_html = '';
+
+    // Extract <style> blocks from <head>
+    if (preg_match('/<head[^>]*>([\s\S]*?)<\/head>/i', $html, $head_m)) {
+        $css_chunks = [];
+        if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $head_m[1], $sm)) {
+            foreach ($sm[1] as $chunk) {
+                $chunk = trim($chunk);
+                if ($chunk !== '') { $css_chunks[] = $chunk; }
+            }
+        }
+        $page_css = implode("\n\n", $css_chunks);
+    }
+
+    // Extract <body> content
+    if (preg_match('/<body[^>]*>([\s\S]*?)<\/body>/i', $html, $body_m)) {
+        $body_html = $body_m[1];
+    } else {
+        // Fallback: strip head entirely and use remainder
+        $body_html = preg_replace('/<head[^>]*>[\s\S]*?<\/head>/i', '', $html);
+        $body_html = preg_replace('/<!DOCTYPE[^>]*>/i', '', $body_html);
+        $body_html = preg_replace('/<\/?html[^>]*>/i', '', $body_html);
+    }
+
+    // Also collect any inline <style> blocks in the body into page_css
+    if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $body_html, $bsm)) {
+        foreach ($bsm[1] as $chunk) {
+            $chunk = trim($chunk);
+            if ($chunk !== '') { $page_css .= "\n\n" . $chunk; }
+        }
+        $body_html = preg_replace('/<style[^>]*>[\s\S]*?<\/style>/i', '', $body_html);
+    }
+
+    return ['body_html' => trim($body_html), 'page_css' => trim($page_css)];
 }
 
 // ---------------------------------------------------------------------------
@@ -361,7 +548,7 @@ Reference images by number (e.g. "Image 1") in the content description, and use 
 {$video_url}
 
 ## Site Chrome — DO NOT RECREATE
-The following header and footer are the canonical site chrome rendered on every page. Your body_html output will be placed BETWEEN them inside <main class="cf-page-content">. Match their design, colors, fonts, and component patterns exactly. Do NOT include them in your output.
+The following header and footer are the canonical site chrome rendered on every page. Your body_html output will be placed BETWEEN them inside <main class="cf-page-content"><div class="cf-pg">. Match their design, colors, fonts, and component patterns exactly. Do NOT include them in your output.
 
 ### Site Header (rendered above your content)
 ```html
@@ -388,19 +575,39 @@ CRITICAL: Do NOT introduce colors outside this palette for any new content you g
 Respond ONLY with the following XML-like delimited sections. Do not include any other text, explanation, or markdown outside these tags.
 
 <body_html>
-The page-specific content ONLY. This content will be placed inside <main class="cf-page-content"> between the site header and footer shown above.
+The page-specific content ONLY. This content will be placed inside <div class="cf-pg"> (inside <main class="cf-page-content">) between the site header and footer shown above.
 
 IMPORTANT — DO NOT include:
 - The site header or any <header> element
 - The primary site navigation or any site-level <nav> element
 - The site footer or any <footer> element
 - <html>, <head>, or <body> tags
+- <style> tags of any kind — ALL CSS goes in <page_css> below
 
 Generate only the unique sections for this specific page: hero/banner, content sections, feature lists, testimonials, FAQs, CTAs, etc. Use the design system CSS above to match the visual style (colors, typography, component patterns). Optimize for the primary keyword. Include the phone number and business name prominently.
 </body_html>
 
 <page_css>
-Any additional CSS specific to this page (can be empty if styles are inlined above).
+ALL CSS for this page — required. Every custom class used in body_html MUST have its styles defined here.
+Do NOT put any <style> tags inside body_html. Do NOT put CSS in a <head> block.
+Include: layout, colors, typography, spacing, responsive breakpoints, hover states, and animations for every custom class.
+
+CRITICAL SCOPING RULE — every selector MUST be scoped under .cf-pg:
+CORRECT:   .cf-pg .ac-hero { ... }
+CORRECT:   .cf-pg .ac-hero__title, .cf-pg .ac-hero__sub { ... }
+INCORRECT: .ac-hero { ... }          ← will be stripped at render time, page will be unstyled
+INCORRECT: body { ... }              ← forbidden, breaks site layout
+INCORRECT: h1, h2, p { ... }        ← forbidden, overrides site typography
+
+FORBIDDEN top-level selectors — do NOT use any of these outside .cf-pg:
+html, body, :root, header, footer, nav, main, *, h1, h2, h3, h4, h5, h6, p, a, ul, li
+
+CRITICAL CSS LAYOUT RULES — violations cause invisible sections:
+1. Every hero/banner section MUST have min-height: 60vh (never leave it unset or 0).
+2. If a hero has a background <img> with position:absolute, the section MUST have min-height set — otherwise the section collapses to zero height.
+3. Do NOT use position:absolute on the hero content div (the div containing headings and buttons). Use position:relative with z-index so it contributes to the section's height.
+4. Every content section MUST have padding (minimum padding: 60px 20px) and display:block — never leave a section with zero height.
+5. Buttons (.btn-primary, .btn-outline, etc.) must be styled as display:inline-block or display:inline-flex with explicit padding and background-color so they render visibly.
 </page_css>
 
 <page_js>
@@ -414,6 +621,126 @@ SEO-optimized page title (50-60 characters, include primary keyword and business
 <meta_description>
 SEO meta description (150-160 characters, include primary keyword and a call to action).
 </meta_description>
+PROMPT;
+
+    return $prompt;
+}
+
+// ---------------------------------------------------------------------------
+// Manus page prompt
+// ---------------------------------------------------------------------------
+
+/**
+ * Builds the Manus prompt for a single internal page.
+ * Manus generates a full standalone HTML file; we extract body + CSS from it.
+ *
+ * @param  object      $page
+ * @param  object|null $site
+ * @param  object|null $lead
+ * @param  object|null $redesign
+ * @param  array       $parent_pages
+ * @param  array       $page_media
+ * @return string
+ */
+function clickfuzz_web_build_manus_page_prompt($page, $site, $lead, $redesign, $parent_pages, $page_media)
+{
+    $business_name = '';
+    $phone         = '';
+    $email         = '';
+    $website_url   = '';
+    $vertical      = '';
+
+    if ($lead) {
+        $business_name = !empty($lead->company) ? $lead->company : ($lead->name ?? '');
+        $phone         = $lead->phonenumber ?? '';
+        $email         = $lead->email ?? '';
+    }
+    if ($redesign) {
+        $website_url = $redesign->source_url ?? '';
+        $vertical    = $redesign->vertical ?? '';
+    }
+
+    // Extract design reference from the original generated site
+    $chrome        = ['header_html' => '', 'footer_html' => '', 'design_rules' => '', 'color_palette' => ''];
+    if ($redesign && !empty($redesign->generation_result)) {
+        $chrome = clickfuzz_web_page_builder_rules($redesign->generation_result);
+    }
+
+    $parent_context = '';
+    foreach ($parent_pages as $pp) {
+        $parent_context .= '- ' . $pp->title . ' (/' . $pp->slug . ")\n";
+    }
+    if (!$parent_context) { $parent_context = 'None.'; }
+
+    $media_lines = [];
+    foreach (array_values($page_media) as $idx => $m) {
+        $num  = $idx + 1;
+        $url  = base_url('uploads/pitchsnap/media/' . (int) $m->site_id . '/' . rawurlencode($m->filename));
+        $desc = $m->alt_text ?: ($m->title ?: $m->original_filename);
+        $media_lines[] = 'Image ' . $num . ': ' . $url . ' — ' . htmlspecialchars($desc, ENT_QUOTES, 'UTF-8');
+    }
+    $media_context = $media_lines ? implode("\n", $media_lines) : 'None provided.';
+
+    $type_instructions = clickfuzz_web_get_page_type_instructions($page->page_type);
+
+    $supporting_kw = !empty($page->supporting_keywords) ? $page->supporting_keywords : 'None';
+    $video_url     = !empty($page->video_url) ? $page->video_url : 'None';
+    $instructions  = !empty($page->instructions) ? $page->instructions : 'None';
+
+    $prompt = <<<PROMPT
+You are an expert web designer. Create a single, standalone HTML page for a local service business.
+
+## Business
+- Name: {$business_name}
+- Industry: {$vertical}
+- Website: {$website_url}
+- Phone: {$phone}
+- Email: {$email}
+
+## Page
+- Title: {$page->title}
+- Slug: /{$page->slug}
+- Type: {$page->page_type}
+- Primary Keyword: {$page->primary_keyword}
+- Supporting Keywords: {$supporting_kw}
+
+## Custom Instructions
+{$instructions}
+
+## Page Type Instructions
+{$type_instructions}
+
+## Parent Pages
+{$parent_context}
+
+## Media
+{$media_context}
+
+## Video
+{$video_url}
+
+## Brand Reference (from the existing site — match this style exactly)
+
+### Color Palette
+{$chrome['color_palette']}
+
+### Design System (CSS)
+```css
+{$chrome['design_rules']}
+```
+
+## Output Requirements
+
+Create a complete, valid HTML file (DOCTYPE, html, head, body). All CSS must be in a <style> block inside <head>. Do NOT include any external stylesheet links.
+
+The page content should be the page-specific sections only (hero/banner, content sections, features, FAQs, CTAs, etc.). Do NOT include a site header with navigation or a site footer — those will be injected separately.
+
+The page must:
+- Match the brand colors and visual style shown above
+- Include the phone number and business name prominently
+- Be optimized for the primary keyword
+- Use responsive design
+- Include hover states and smooth transitions
 PROMPT;
 
     return $prompt;
@@ -560,6 +887,161 @@ function clickfuzz_web_strip_page_chrome($body_html)
 }
 
 // ---------------------------------------------------------------------------
+// CSS isolation — scope sanitizer
+// ---------------------------------------------------------------------------
+
+/**
+ * Scopes a complete page CSS block under .cf-pg.
+ *
+ * - Selectors already starting with .cf-pg are kept verbatim.
+ * - Benign legacy selectors (.ac-hero, h2, etc.) are prefixed with ".cf-pg ".
+ * - Document-shell selectors (body, header, footer, nav, main, :root, html,
+ *   .cf-page-content, *) and compound variants (body.active, header nav) are
+ *   dropped — never prefixed.
+ * - Grouped selectors are scoped individually; if all are shell, the rule is dropped.
+ * - @keyframes and @font-face are passed through verbatim.
+ * - @media / @supports / @layer recurse — their inner rules are scoped the same way.
+ */
+function clickfuzz_web_sanitize_page_css($css)
+{
+    return _cfpg_process_css_block(trim($css));
+}
+
+/**
+ * Recursively processes a CSS block, returning only safe rules.
+ */
+function _cfpg_process_css_block($css)
+{
+    $output = '';
+    $len    = strlen($css);
+    $i      = 0;
+
+    while ($i < $len) {
+        // Skip whitespace
+        if (ctype_space($css[$i])) { $i++; continue; }
+
+        // Skip comments
+        if (substr($css, $i, 2) === '/*') {
+            $end = strpos($css, '*/', $i + 2);
+            $i   = ($end === false) ? $len : $end + 2;
+            continue;
+        }
+
+        // Collect token up to next '{' or end of input
+        $brace_pos = strpos($css, '{', $i);
+        if ($brace_pos === false) break;
+
+        $token = trim(substr($css, $i, $brace_pos - $i));
+
+        // Find matching closing brace (depth-tracking to handle nesting)
+        $depth = 0;
+        $j     = $brace_pos;
+        while ($j < $len) {
+            if ($css[$j] === '{')      $depth++;
+            elseif ($css[$j] === '}') { $depth--; if ($depth === 0) break; }
+            $j++;
+        }
+        $block_inner = substr($css, $brace_pos + 1, $j - $brace_pos - 1);
+        $i = $j + 1;
+
+        $token_lower = strtolower(ltrim($token));
+
+        // @keyframes and @font-face — pass through verbatim
+        if (strncmp($token_lower, '@keyframes', 10) === 0 || strncmp($token_lower, '@font-face', 10) === 0) {
+            $output .= $token . '{' . $block_inner . "}\n";
+            continue;
+        }
+
+        // @media / @supports / @layer — recurse into the block
+        if (strncmp($token_lower, '@media', 6) === 0 ||
+            strncmp($token_lower, '@supports', 9) === 0 ||
+            strncmp($token_lower, '@layer', 6) === 0) {
+            $inner = _cfpg_process_css_block($block_inner);
+            if (trim($inner) !== '') {
+                $output .= $token . '{' . $inner . "}\n";
+            }
+            continue;
+        }
+
+        // Regular rule — scope each selector individually.
+        // - Already scoped (.cf-pg ...): keep verbatim.
+        // - Shell selector (body, header, etc.): drop from list.
+        // - Anything else: prefix with .cf-pg.
+        $raw_selectors = _cfpg_split_selectors($token);
+        $scoped = [];
+        foreach ($raw_selectors as $sel) {
+            if (strncmp($sel, '.cf-pg', 6) === 0) {
+                $scoped[] = $sel;
+            } elseif (!_cfpg_is_shell_selector($sel)) {
+                $scoped[] = '.cf-pg ' . $sel;
+            }
+        }
+        if (!empty($scoped)) {
+            $output .= implode(', ', $scoped) . '{' . $block_inner . "}\n";
+        }
+    }
+
+    return $output;
+}
+
+/**
+ * Returns true if $sel is a document-shell selector that must be dropped.
+ *
+ * Matches selectors that start with a forbidden element/class token AND are
+ * followed by end-of-string or a non-alphanumeric-non-hyphen character
+ * (i.e. a combinator, pseudo-class, pseudo-element, or another compound
+ * qualifier — not a different identifier that happens to share the prefix).
+ *
+ * Examples that return true (dropped):
+ *   body, header, footer.site-footer, nav.primary-nav, html.dark,
+ *   main > .content, header::before, .cf-page-content > div
+ *
+ * Examples that return false (safe to scope):
+ *   .site-header, .navigation, .main-content (these are class selectors)
+ */
+function _cfpg_is_shell_selector($sel)
+{
+    static $shells = ['html', 'body', ':root', 'header', 'footer', 'nav', 'main', '.cf-page-content', '*'];
+    foreach ($shells as $s) {
+        $sl = strlen($s);
+        if (strncmp($sel, $s, $sl) !== 0) continue;
+        $next = isset($sel[$sl]) ? $sel[$sl] : '';
+        // Shell if at end-of-selector, or followed by anything that isn't
+        // a plain identifier character (letter, digit, underscore, hyphen).
+        if ($next === '' || !ctype_alnum($next) && $next !== '_' && $next !== '-') {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Splits a selector list on top-level commas (ignores commas inside parentheses).
+ */
+function _cfpg_split_selectors($selector_list)
+{
+    $selectors = [];
+    $depth     = 0;
+    $current   = '';
+    $len       = strlen($selector_list);
+    for ($i = 0; $i < $len; $i++) {
+        $ch = $selector_list[$i];
+        if ($ch === '(')                      { $depth++; $current .= $ch; }
+        elseif ($ch === ')')                  { $depth--; $current .= $ch; }
+        elseif ($ch === ',' && $depth === 0)  {
+            $trimmed = trim($current);
+            if ($trimmed !== '') $selectors[] = $trimmed;
+            $current = '';
+        } else {
+            $current .= $ch;
+        }
+    }
+    $trimmed = trim($current);
+    if ($trimmed !== '') $selectors[] = $trimmed;
+    return $selectors;
+}
+
+// ---------------------------------------------------------------------------
 // Output extraction
 // ---------------------------------------------------------------------------
 
@@ -584,6 +1066,24 @@ function clickfuzz_web_extract_page_output($raw)
     foreach ($tags as $tag) {
         if (preg_match('/<' . $tag . '>([\s\S]*?)<\/' . $tag . '>/i', $raw, $m)) {
             $result[$tag] = trim($m[1]);
+        }
+    }
+
+    // Rescue CSS from any <head><style> block inside body_html — AI sometimes wraps
+    // page CSS in a <head> block even though the prompt forbids it. Extract those styles
+    // into page_css before normalize_page_body_html() strips the <head>.
+    if (!empty($result['body_html'])) {
+        if (preg_match('/<head[^>]*>([\s\S]*?)<\/head>/i', $result['body_html'], $hm)) {
+            $rescued = [];
+            if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $hm[1], $sm)) {
+                foreach ($sm[1] as $chunk) {
+                    $chunk = trim($chunk);
+                    if ($chunk !== '') { $rescued[] = $chunk; }
+                }
+            }
+            if ($rescued) {
+                $result['page_css'] = trim($result['page_css'] . "\n" . implode("\n\n", $rescued));
+            }
         }
     }
 

@@ -177,7 +177,7 @@ function clickfuzz_web_add_menu_items()
 function clickfuzz_web_db_upgrade()
 {
     // Version gate: skip all schema/settings checks once already up to date.
-    if ((int) get_option('pitchsnap_db_version') >= 46) {
+    if ((int) get_option('pitchsnap_db_version') >= 47) {
         return;
     }
 
@@ -1783,11 +1783,25 @@ function clickfuzz_web_db_upgrade()
         }
     }
 
+    // v47: provider-aware page generation — track provider, Manus task_id, Manus website_id on pages
+    $tp47 = db_prefix() . 'pitchsnap_pages';
+    if ($CI->db->table_exists($tp47)) {
+        if (!$CI->db->field_exists('generation_provider', $tp47)) {
+            $CI->db->query("ALTER TABLE `{$tp47}` ADD COLUMN `generation_provider` VARCHAR(20) DEFAULT NULL AFTER `generation_status`");
+        }
+        if (!$CI->db->field_exists('manus_task_id', $tp47)) {
+            $CI->db->query("ALTER TABLE `{$tp47}` ADD COLUMN `manus_task_id` VARCHAR(255) DEFAULT NULL AFTER `generation_provider`");
+        }
+        if (!$CI->db->field_exists('manus_website_id', $tp47)) {
+            $CI->db->query("ALTER TABLE `{$tp47}` ADD COLUMN `manus_website_id` VARCHAR(255) DEFAULT NULL AFTER `manus_task_id`");
+        }
+    }
+
     // Mark schema as current so this function is a no-op on future requests
     if (!get_option('pitchsnap_db_version')) {
-        add_option('pitchsnap_db_version', '46');
+        add_option('pitchsnap_db_version', '47');
     } else {
-        update_option('pitchsnap_db_version', '46');
+        update_option('pitchsnap_db_version', '47');
     }
 }
 

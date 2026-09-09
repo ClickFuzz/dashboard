@@ -2523,61 +2523,157 @@ class Pitchsnap extends AdminController
         $shared_head      = '';
 
         if ($site) {
-            $homepage_html = '';
-
-            // Primary: read from the published homepage on the sites server filesystem.
-            // Only works when dashboard and sites server share the same filesystem.
             $domain    = $site->domain ?? '';
-            $site_slug = ltrim(strstr($domain, '/sites/'), '/sites/');
-            if ($site_slug && preg_match('/^[a-z0-9\-]+$/', $site_slug)) {
-                $homepage_file = dirname(FCPATH) . '/sites/' . $site_slug . '/index.html';
-                if (file_exists($homepage_file)) {
-                    $homepage_html = (string) @file_get_contents($homepage_file);
-                }
-            }
+            $_ds_after = strstr($domain, '/sites/');
+            $site_slug = $_ds_after !== false ? substr($_ds_after, strlen('/sites/')) : '';
 
-            // Fallback: the source website's stored generation HTML (always accessible
-            // on the dashboard server — used when sites are hosted on a separate server).
-            if (empty($homepage_html) && !empty($site->source_website_id)) {
-                $source_redesign = $this->pitchsnap_model->get((int) $site->source_website_id);
-                if ($source_redesign && !empty($source_redesign->generation_result)) {
-                    $homepage_html = $source_redesign->generation_result;
-                }
-            }
+            $domain_row    = $this->pitchsnap_model->get_platform_domain_for_site($site->id);
+            $site_base_url = $domain_row ? 'https://' . $domain_row->hostname : null;
 
-            if (!empty($homepage_html)) {
-                $chrome           = clickfuzz_web_extract_site_chrome($homepage_html);
-                $canonical_footer = $chrome['footer'];
+            $chrome_loaded = false;
 
-                // head_inner has <style> blocks stripped (publish flow uses assets/style.css).
-                // For preview we have no live URL for that file, so embed the site CSS inline.
-                $site_css_chunks = [];
-                if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $homepage_html, $cm)) {
-                    foreach ($cm[1] as $chunk) {
-                        $t = trim($chunk);
-                        if ($t !== '') { $site_css_chunks[] = $t; }
+            // Priority 0: serve the locally assembled HTML written at publish time.
+            // For HTML sites this IS the live file. For WP sites it is a preview copy
+            // written by clickfuzz_web_publish_page_wp(). Either way it reflects the
+            // last-published state — no DB CSS re-injection, no collapse risk.
+            if ($site_slug && !empty($page->slug)) {
+                $_p0_file = dirname(FCPATH) . '/sites/' . $site_slug . '/' . $page->slug . '/index.html';
+                if (file_exists($_p0_file)) {
+                    $_p0_html = @file_get_contents($_p0_file);
+                    if ($_p0_html && strlen($_p0_html) > 100) {
+                        // Force noindex so preview never influences search indexing
+                        $_p0_html = preg_replace('/<head>/i', '<head><meta name="robots" content="noindex, nofollow">', $_p0_html, 1);
+                        $this->output->set_content_type('text/html')->set_output($_p0_html);
+                        return;
                     }
                 }
-                $shared_head = $chrome['head_inner'];
-                if ($site_css_chunks) {
-                    $shared_head .= "\n<style>" . implode("\n", $site_css_chunks) . '</style>';
+            }
+
+            // Priority 1: _cf/ partials — specifically extracted header/footer fragments
+            // written locally by clickfuzz_web_write_site_chrome during homepage publish.
+            // More reliable than re-parsing the full homepage HTML.
+            if ($site_slug && preg_match('/^[a-z0-9\-]+$/', $site_slug)) {
+                $site_dir_local = dirname(FCPATH) . '/sites/' . $site_slug;
+                $cf_hdr_file    = $site_dir_local . '/_cf/header.html';
+                $cf_ftr_file    = $site_dir_local . '/_cf/footer.html';
+                $cf_css_file    = $site_dir_local . '/assets/style.css';
+
+                if (file_exists($cf_hdr_file)) {
+                    $canonical_header = (string) (@file_get_contents($cf_hdr_file) ?: '');
+                    $canonical_footer = (string) (@file_get_contents($cf_ftr_file) ?: '');
+                    $site_css         = file_exists($cf_css_file) ? ((string) (@file_get_contents($cf_css_file) ?: '')) : '';
+                    $shared_head      = $site_css ? '<style>' . $site_css . '</style>' : '';
+
+                    if ($site_base_url && $canonical_header) {
+                        $all_pages     = $this->pitchsnap_model->get_pages_for_site($site->id, true);
+                        $pages_indexed = [];
+                        foreach ($all_pages as $p) { $pages_indexed[(int) $p->id] = $p; }
+
+                        $menu_items = $this->pitchsnap_model->get_menu_items_for_site($site->id);
+                        if (!empty($menu_items)) {
+                            if (!function_exists('clickfuzz_web_build_nav_from_menus')) {
+                                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
+                            }
+                            $nav_data = clickfuzz_web_build_nav_from_menus($menu_items, $pages_indexed, $site_base_url);
+                        } else {
+                            $nav_data = clickfuzz_web_build_nav_items($pages_indexed, $site_base_url);
+                        }
+                        $nav_html = clickfuzz_web_render_primary_nav_html($nav_data['primary'], $site_base_url . '/');
+                        $canonical_header = clickfuzz_web_update_html_nav($canonical_header, $nav_html);
+                    }
+
+                    $chrome_loaded = true;
                 }
+            }
 
-                // Build nav from current published page registry
-                $domain_row    = $this->pitchsnap_model->get_platform_domain_for_site($site->id);
-                $site_base_url = $domain_row ? 'https://' . $domain_row->hostname : null;
+            if (!$chrome_loaded && $site_base_url) {
+                // Priority 2: HTTP fetch _cf/ partials from the live site domain.
+                // Covers the common case where sites are hosted on a separate server (CrocWeb)
+                // and local files are absent. Requires the site to be published and reachable.
+                $ctx = stream_context_create(['http' => ['timeout' => 4, 'ignore_errors' => true]]);
+                $cf_base = rtrim($site_base_url, '/');
+                $remote_hdr = @file_get_contents($cf_base . '/_cf/header.html', false, $ctx);
+                if ($remote_hdr !== false && strlen($remote_hdr) > 20) {
+                    $canonical_header = (string) $remote_hdr;
+                    $canonical_footer = (string) (@file_get_contents($cf_base . '/_cf/footer.html', false, $ctx) ?: '');
+                    $remote_css       = @file_get_contents($cf_base . '/assets/style.css', false, $ctx);
+                    $shared_head      = $remote_css ? '<style>' . $remote_css . '</style>' : '';
 
-                if ($site_base_url && !empty($chrome['header'])) {
                     $all_pages     = $this->pitchsnap_model->get_pages_for_site($site->id, true);
                     $pages_indexed = [];
                     foreach ($all_pages as $p) { $pages_indexed[(int) $p->id] = $p; }
 
-                    $nav_data = clickfuzz_web_build_nav_items($pages_indexed, $site_base_url);
+                    $menu_items = $this->pitchsnap_model->get_menu_items_for_site($site->id);
+                    if (!empty($menu_items)) {
+                        if (!function_exists('clickfuzz_web_build_nav_from_menus')) {
+                            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
+                        }
+                        $nav_data = clickfuzz_web_build_nav_from_menus($menu_items, $pages_indexed, $site_base_url);
+                    } else {
+                        $nav_data = clickfuzz_web_build_nav_items($pages_indexed, $site_base_url);
+                    }
                     $nav_html = clickfuzz_web_render_primary_nav_html($nav_data['primary'], $site_base_url . '/');
+                    $canonical_header = clickfuzz_web_update_html_nav($canonical_header, $nav_html);
+                    $chrome_loaded = true;
+                }
+            }
 
-                    $canonical_header = clickfuzz_web_update_html_nav($chrome['header'], $nav_html);
-                } else {
-                    $canonical_header = $chrome['header'] ?? '';
+            if (!$chrome_loaded) {
+                // Priority 3: full homepage HTML — extract chrome by parsing.
+                // Used when _cf/ partials are unavailable remotely (site not yet published).
+                $homepage_html = '';
+                if ($site_slug && preg_match('/^[a-z0-9\-]+$/', $site_slug)) {
+                    $homepage_file = dirname(FCPATH) . '/sites/' . $site_slug . '/index.html';
+                    if (file_exists($homepage_file)) {
+                        $homepage_html = (string) @file_get_contents($homepage_file);
+                    }
+                }
+
+                // Priority 4: source website's stored generation HTML (always on the dashboard server).
+                if (empty($homepage_html) && !empty($site->source_website_id)) {
+                    $source_redesign = $this->pitchsnap_model->get((int) $site->source_website_id);
+                    if ($source_redesign && !empty($source_redesign->generation_result)) {
+                        $homepage_html = $source_redesign->generation_result;
+                    }
+                }
+
+                if (!empty($homepage_html)) {
+                    $chrome           = clickfuzz_web_extract_site_chrome($homepage_html);
+                    $canonical_footer = $chrome['footer'];
+
+                    // head_inner has <style> blocks stripped (publish flow uses assets/style.css).
+                    // For preview we have no live URL for that file, so embed the site CSS inline.
+                    $site_css_chunks = [];
+                    if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $homepage_html, $cm)) {
+                        foreach ($cm[1] as $chunk) {
+                            $t = trim($chunk);
+                            if ($t !== '') { $site_css_chunks[] = $t; }
+                        }
+                    }
+                    $shared_head = $chrome['head_inner'];
+                    if ($site_css_chunks) {
+                        $shared_head .= "\n<style>" . implode("\n", $site_css_chunks) . '</style>';
+                    }
+
+                    if ($site_base_url && !empty($chrome['header'])) {
+                        $all_pages     = $this->pitchsnap_model->get_pages_for_site($site->id, true);
+                        $pages_indexed = [];
+                        foreach ($all_pages as $p) { $pages_indexed[(int) $p->id] = $p; }
+
+                        $menu_items = $this->pitchsnap_model->get_menu_items_for_site($site->id);
+                        if (!empty($menu_items)) {
+                            if (!function_exists('clickfuzz_web_build_nav_from_menus')) {
+                                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
+                            }
+                            $nav_data = clickfuzz_web_build_nav_from_menus($menu_items, $pages_indexed, $site_base_url);
+                        } else {
+                            $nav_data = clickfuzz_web_build_nav_items($pages_indexed, $site_base_url);
+                        }
+                        $nav_html = clickfuzz_web_render_primary_nav_html($nav_data['primary'], $site_base_url . '/');
+                        $canonical_header = clickfuzz_web_update_html_nav($chrome['header'], $nav_html);
+                    } else {
+                        $canonical_header = $chrome['header'] ?? '';
+                    }
                 }
             }
         }

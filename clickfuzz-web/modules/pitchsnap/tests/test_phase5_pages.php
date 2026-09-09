@@ -288,7 +288,7 @@ assert_false5(in_array('hidden', array_map('strtolower', $labels_hidden)), 'T7b:
 // ---------------------------------------------------------------------------
 $render_page   = make_page5(['meta_title'=>'About | Bobs Plumbing', 'meta_description'=>'We fix pipes.','index_page'=>1]);
 $render_site   = make_site5([]);
-$render_gen    = make_gen5(['html_content'=>'<p>Body content.</p>','css_content'=>'.x{color:red;}','js_content'=>'console.log(1);']);
+$render_gen    = make_gen5(['html_content'=>'<p>Body content.</p>','css_content'=>'.cf-pg .x{color:red;}','js_content'=>'console.log(1);']);
 $canonical     = 'https://bobs.clickfuzz.com/about/';
 $canon_header  = '<header class="site-header">' . CF_NAV_START . '<nav class="site-nav"><a href="/">Home</a></nav>' . CF_NAV_END . '</header>';
 $canon_footer  = '<footer class="site-footer"><p>© Bobs Plumbing. All rights reserved.</p></footer>';
@@ -301,12 +301,13 @@ assert_true5(strpos($rendered, '<html') !== false,                   'T8b: html 
 assert_true5(strpos($rendered, 'About | Bobs Plumbing') !== false,   'T8c: meta_title in <title>');
 assert_true5(strpos($rendered, 'We fix pipes.') !== false,           'T8d: meta_description present');
 assert_true5(strpos($rendered, $canonical) !== false,                'T8e: canonical URL present');
-assert_true5(strpos($rendered, '.x{color:red;}') !== false,          'T8f: page CSS included');
+assert_true5(strpos($rendered, '.cf-pg .x{color:red;}') !== false,   'T8f: scoped page CSS included');
 assert_true5(strpos($rendered, 'console.log(1)') !== false,          'T8g: page JS included');
 assert_true5(strpos($rendered, 'site-header') !== false,             'T8h: canonical site header present in rendered page');
 assert_true5(strpos($rendered, 'site-footer') !== false,             'T8i: canonical site footer present in rendered page');
 assert_true5(strpos($rendered, 'Body content') !== false,            'T8j: generated page body content present');
 assert_true5(strpos($rendered, 'cf-page-content') !== false,         'T8k: page body wrapped in cf-page-content main element');
+assert_true5(strpos($rendered, '<div class="cf-pg">') !== false,     'T8k2: page content wrapped in .cf-pg div');
 assert_false5(strpos($rendered, 'noindex') !== false,                'T8l: no noindex when index_page=1');
 assert_true5(strpos($rendered, '/css/main.css') !== false,           'T8m: shared head content (stylesheets) included');
 
@@ -513,10 +514,11 @@ assert_false5(strpos($chrome16['head_inner'], '<title>') !== false,        'T16b
 assert_false5(strpos($chrome16['head_inner'], 'charset') !== false,        'T16c: charset stripped from head_inner');
 assert_false5(strpos($chrome16['head_inner'], '<style') !== false,         'T16d: inline styles stripped from head_inner (page CSS overrides)');
 
-// Header extraction: up to and including CF_NAV_END
+// Header extraction: complete <header>...</header> element including nav and post-nav content
 assert_true5(strpos($chrome16['header'], 'site-header') !== false,        'T16e: site-header in extracted header');
 assert_true5(strpos($chrome16['header'], 'main-nav') !== false,           'T16f: nav in extracted header');
 assert_true5(strpos($chrome16['header'], CF_NAV_END) !== false,           'T16g: extracted header includes CF_NAV_END marker');
+assert_true5(strpos($chrome16['header'], '</header>') !== false,          'T16g2: extracted header includes closing </header> tag');
 assert_false5(strpos($chrome16['header'], 'homepage-content') !== false,  'T16h: homepage body content excluded from header');
 assert_false5(strpos($chrome16['header'], 'site-footer') !== false,       'T16i: footer excluded from extracted header');
 
