@@ -140,6 +140,38 @@ function clickfuzz_web_sync_primary_menu_html($html, array $menu_items, $base_ur
     }
     $nav_html = $nm[0];
 
+    // Reconcile stale DB html_element_ids with untagged nav anchors.
+    // Occurs when _cf/header.html is regenerated (e.g. republish) and loses its
+    // data-clickfuzz-menu-id stamps. Match each item whose DB ID is absent from the
+    // nav to an untagged <a> whose href matches the item's resolved URL, then stamp
+    // the existing DB ID back so the update/reorder loops proceed normally.
+    $_tagged_in_nav = [];
+    preg_match_all('/\bdata-clickfuzz-menu-id="([^"]+)"/i', $nav_html, $_rtm);
+    foreach ($_rtm[1] as $_rtid) { $_tagged_in_nav[$_rtid] = true; }
+
+    preg_match_all('/<a\b(?![^>]*\bdata-clickfuzz-menu-id)[^>]*\bhref="([^"]+)"[^>]*>[\s\S]*?<\/a>/i',
+        $nav_html, $_rum, PREG_SET_ORDER);
+    $_untagged_by_href = [];
+    foreach ($_rum as $_ram) {
+        $key = rtrim($_ram[1], '/');
+        if (!isset($_untagged_by_href[$key])) { $_untagged_by_href[$key] = $_ram[0]; }
+    }
+    $_rclaimed = [];
+    foreach ($items as $mi) {
+        if (empty($mi->html_element_id)) { continue; }
+        if (isset($_tagged_in_nav[$mi->html_element_id])) { continue; }
+        $url = _cf_menu_resolve_item_url($mi, $base_url);
+        $key = rtrim($url, '/');
+        if (!isset($_untagged_by_href[$key]) || isset($_rclaimed[$key])) { continue; }
+        $_rclaimed[$key] = true;
+        $_rorig    = $_untagged_by_href[$key];
+        $_rstamped = preg_replace('/(<a\b[^>]*)>/i',
+            '$1 data-clickfuzz-menu-id="' . $mi->html_element_id . '">', $_rorig, 1);
+        if ($_rstamped !== null && $_rstamped !== $_rorig) {
+            $nav_html = str_replace($_rorig, $_rstamped, $nav_html);
+        }
+    }
+
     // Collect existing data-clickfuzz-menu-id elements within the nav
     preg_match_all('/<a\b([^>]*\bdata-clickfuzz-menu-id="([^"]+)"[^>]*)>([\s\S]*?)<\/a>/i', $nav_html, $existing, PREG_SET_ORDER);
     $existing_ids = [];
