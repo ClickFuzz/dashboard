@@ -155,13 +155,17 @@ function clickfuzz_web_deploy_preview($preview_token, $html)
 
 /**
  * Build the canonical ClickFuzz Web runtime script tag.
+ * $mode: 'published' for live sites, '' for previews (omits data-site-mode).
  */
-function clickfuzz_web_runtime_script_tag($preview_token, $site_token = '', $primary_color = '')
+function clickfuzz_web_runtime_script_tag($preview_token, $site_token = '', $primary_color = '', $mode = '')
 {
     $tag = '<script src="https://clickfuzz.com/dashboard/pitchsnap/runtime.js"'
          . ' data-redesign-token="' . htmlspecialchars($preview_token, ENT_QUOTES, 'UTF-8') . '"';
     if ($site_token) {
         $tag .= ' data-site-token="' . htmlspecialchars($site_token, ENT_QUOTES, 'UTF-8') . '"';
+    }
+    if ($mode === 'published') {
+        $tag .= ' data-site-mode="published"';
     }
     if ($primary_color && preg_match('/^#[0-9A-Fa-f]{3}$|^#[0-9A-Fa-f]{6}$/', $primary_color)) {
         $tag .= ' data-primary-color="' . htmlspecialchars($primary_color, ENT_QUOTES, 'UTF-8') . '"';
@@ -402,6 +406,18 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
         if (!$r['success']) { $errors[] = $r['error']; }
     }
 
+    // Guardrail: refuse to write a structurally incomplete header partial.
+    // CF_NAV_END sits inside <nav>; extraction that stops there produces a
+    // truncated partial missing closing </div></header> tags, which breaks
+    // all inner-page layouts. Fail loudly rather than publish a broken file.
+    if (!empty($chrome['header'])) {
+        $hdr = $chrome['header'];
+        if (stripos($hdr, '<header') === false || stripos($hdr, '</header>') === false) {
+            $errors[] = 'header extraction incomplete (missing <header> or </header>) — _cf/header.html not written';
+            unset($chrome['header']);
+        }
+    }
+
     $partials = [
         'header'     => '_cf/header.html',
         'footer'     => '_cf/footer.html',
@@ -411,6 +427,29 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
         if (!empty($chrome[$key])) {
             $r = clickfuzz_web_site_put($slug, $path, $chrome[$key]);
             if (!$r['success']) { $errors[] = $r['error']; }
+        }
+    }
+
+    // Replace the header and footer in index.html with SSI includes so the
+    // homepage uses _cf/header.html as the single source of truth, the same
+    // as every inner page. Both partials must have been successfully extracted.
+    if (!empty($chrome['header']) && !empty($chrome['footer'])) {
+        log_message('error', 'CF CHROME REWRITE ' . json_encode([
+            'header_found' => strpos($html, $chrome['header']) !== false,
+            'footer_found' => strpos($html, $chrome['footer']) !== false,
+        ]));
+        $ssi_html = str_replace($chrome['header'], '<!--#include virtual="_cf/header.html"-->', $html);
+        $ssi_html = str_replace($chrome['footer'], '<!--#include virtual="_cf/footer.html"-->', $ssi_html);
+        log_message('error', 'CF CHROME RESULT ' . json_encode([
+            'has_ssi_header' => strpos($ssi_html, '<!--#include virtual="_cf/header.html"-->') !== false,
+            'has_ssi_footer' => strpos($ssi_html, '<!--#include virtual="_cf/footer.html"-->') !== false,
+            'header_remains' => strpos($ssi_html, '<header') !== false,
+            'footer_remains' => strpos($ssi_html, '<footer') !== false,
+            'html_changed'   => $ssi_html !== $html,
+        ]));
+        if ($ssi_html !== $html) {
+            $r = clickfuzz_web_site_put($slug, 'index.html', $ssi_html);
+            if (!$r['success']) { $errors[] = 'index.html SSI rewrite: ' . $r['error']; }
         }
     }
 
@@ -495,7 +534,7 @@ function clickfuzz_web_publish_site($site_id)
         if (preg_match('/^#[0-9A-Fa-f]{3}$|^#[0-9A-Fa-f]{6}$/', $_c)) { $_pub_color = $_c; }
     }
     $html = preg_replace('/<script[^>]+\bsrc=[^>]*>\s*<\/script>/i', '', $html);
-    $widget = clickfuzz_web_runtime_script_tag($website->preview_token, $site->site_token, $_pub_color);
+    $widget = clickfuzz_web_runtime_script_tag($website->preview_token, $site->site_token, $_pub_color, 'published');
     $html   = stripos($html, '</body>') !== false
         ? str_ireplace('</body>', $widget . "\n</body>", $html)
         : $html . "\n" . $widget;
@@ -580,16 +619,45 @@ function clickfuzz_web_publish_site($site_id)
     $_sync_pub      = $CI->pitchsnap_model->get_published_pages_for_site($site_id);
     $_sync_custom   = $CI->pitchsnap_model->get_custom_domain_for_site($site_id);
     $_sync_base     = $_sync_custom ? 'https://' . $_sync_custom->hostname : 'https://' . $hostname;
+    // Initial menu import — only on first publish (idempotent: skips if managed menus already exist).
+    // Imports AI-generated nav items into the Menu Editor as the starting configuration.
+    if (!$CI->pitchsnap_model->has_managed_menus($site_id)) {
+        if (!function_exists('clickfuzz_web_import_menu_from_html')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
+        }
+        $_import_pages = $CI->pitchsnap_model->get_active_pages_for_site($site_id);
+        clickfuzz_web_import_menu_from_html($site_id, $html, $_import_pages, 'primary');
+    }
+
     $_sync_menus    = $CI->pitchsnap_model->get_menu_items_for_site($site_id);
     if (!empty($_sync_menus)) {
         if (!function_exists('clickfuzz_web_build_nav_from_menus')) {
             require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
         }
         $_sync_nav_data = clickfuzz_web_build_nav_from_menus($_sync_menus, $_sync_indexed, $_sync_base);
+        // Stamp data-clickfuzz-menu-id into the rendered HTML for any items not yet stamped.
+        // Done at publish time so runtime menu control works immediately without waiting for
+        // the admin to manually trigger a menu save.
+        $_unstamped = array_filter($_sync_menus, function ($m) { return empty($m->html_element_id); });
+        if (!empty($_unstamped)) {
+            if (!function_exists('clickfuzz_web_render_nav_with_menu_ids')) {
+                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
+            }
+            $_render        = clickfuzz_web_render_nav_with_menu_ids($_sync_nav_data['primary'], $_sync_base . '/');
+            $_sync_nav_html = $_render['html'];
+            foreach ($_render['id_map'] as $_cf_id => $_eid) {
+                $_mi_row = $CI->pitchsnap_model->get_menu_item_by_cf_id($_cf_id);
+                if ($_mi_row) {
+                    $CI->pitchsnap_model->update_menu_item((int) $_mi_row->id, ['html_element_id' => $_eid]);
+                }
+            }
+        } else {
+            $_sync_nav_html = clickfuzz_web_render_primary_nav_html($_sync_nav_data['primary'], $_sync_base . '/');
+        }
     } else {
         $_sync_nav_data = clickfuzz_web_build_nav_items($_sync_indexed, $_sync_base);
+        $_sync_nav_html = clickfuzz_web_render_primary_nav_html($_sync_nav_data['primary'], $_sync_base . '/');
     }
-    $_sync_nav_html = clickfuzz_web_render_primary_nav_html($_sync_nav_data['primary'], $_sync_base . '/');
     clickfuzz_web_update_all_site_navs($_sync_dir, $_sync_real_dir, $_sync_pub, $_sync_indexed, $_sync_nav_html);
 
     $pub_site = $CI->pitchsnap_model->get_site_by_id($site_id);
@@ -929,15 +997,16 @@ The output must be a complete, single-file HTML document starting with <!DOCTYPE
 Include valid <html>, <head>, and <body> elements.
 
 SEMANTIC LAYOUT — use these exact elements with no exceptions:
-— <header> element (not a div) as a direct child of <body>, containing the site logo/name and primary navigation.
+— <header> element (not a div) as a direct child of <body>, containing the site logo/name, primary navigation, hamburger trigger, and mobile nav panel (if any). ALL global header UI must live inside this single <header> — no mobile nav element or drawer may exist outside it.
 — Inside <header>, navigation links MUST be wrapped in a <nav> element (not a ul or div).
+— NAV STRUCTURE RULE (hard requirement, no exceptions): The primary <nav> must contain exactly one <ul> as its direct child, and that <ul> must contain <li> elements each wrapping an <a>. No wrapper divs between <nav> and <ul>. You may freely choose any class names on <nav> and <ul> for styling, but the structure must be: <nav data-clickfuzz-nav="primary" class="..."><ul class="..."><li><a href="...">Label</a></li>...</ul></nav>
 — The logo/site name must be placed OUTSIDE and BEFORE the <nav> element inside <header>. Do NOT place the logo inside <nav>.
   Correct: <header><div class="logo">…</div><nav>…</nav></header>
   Wrong:   <header><nav><div class="logo">…</div>…</nav></header>
-— Wrap the primary <nav> with ClickFuzz menu markers: place <!-- cf-nav-start --> immediately before <nav> and <!-- cf-nav-end --> immediately after </nav>. These markers are required for automated menu management.
-  Example: <header><div class="logo">…</div><!-- cf-nav-start --><nav>…</nav><!-- cf-nav-end --></header>
+— ClickFuzz menu markers must be placed INSIDE the <ul>, wrapping only the <li> items: place <!-- cf-nav-start --> immediately after the <ul> opening tag (before the first <li>) and <!-- cf-nav-end --> immediately before the </ul> closing tag (after the last <li>). Do NOT place markers outside <nav> or outside <ul>.
+  Example: <nav data-clickfuzz-nav="primary" class="..."><ul class="..."><!-- cf-nav-start --><li>…</li><!-- cf-nav-end --></ul></nav>
 — Every nav link must have a real href value (absolute URL or root-relative path like /about). Do not use "#" or "javascript:void(0)" as the final href. Do not use <button> elements as nav links.
-— Mobile hamburger toggle is allowed using CSS or minimal JS, but the underlying <a> links must be present in the DOM with real hrefs. Do NOT add a second <nav> element for the mobile menu — use a div or ul inside the same header structure for the mobile panel.
+— Mobile hamburger toggle is allowed using CSS or minimal JS, but the underlying <a> links must be present in the DOM with real hrefs. The mobile panel MUST be a descendant of <header> — do NOT place any mobile nav element outside <header>. If the mobile panel uses a <nav> element, add data-clickfuzz-nav="mobile" to it.
 — <main> element containing the primary page content, sections, and hero areas.
 — <footer> element (not a div) as a direct child of <body> (or its outermost wrapper), containing contact info, links, and copyright. Footer navigation links must be a single <nav> or <ul> inside <footer> — one footer nav block only, no duplicates.
 — Do NOT wrap the entire page in an arbitrary container div (e.g. .site-shell, .page-wrapper). <header>, <main>, and <footer> must be the top-level structural children of <body>.
@@ -1192,12 +1261,14 @@ NAVIGATION STRUCTURE — MANDATORY
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 These rules are required for downstream menu management. Do not deviate.
 
-— Primary navigation: must be a <nav> element directly inside <header>, containing only <a> tags with real href values (absolute URLs or root-relative paths like /about). No onclick-only links, no JavaScript-driven navigation.
+— Primary navigation: must be a <nav> element directly inside <header>. Every nav link must be an <a> element inside a <li> inside the primary <ul>. No onclick-only links, no JavaScript-driven navigation.
+— NAV STRUCTURE RULE (hard requirement, no exceptions): The primary <nav> must contain exactly one <ul> as its direct child, and that <ul> must contain <li><a> items. No wrapper divs between <nav> and <ul>. You may freely choose any class names on <nav> and <ul> for styling. Required structure: <nav class="..."><ul class="..."><li><a href="...">Label</a></li>...</ul></nav>
 — Footer navigation: must be a single <nav> or <ul> element inside <footer>. One footer nav block only — do not repeat or duplicate the nav structure within the footer.
 — Every nav link must have a real, meaningful href — not "#" or "javascript:void(0)" as the final value.
 — Do not use <button> elements as navigation links.
 — Mobile nav toggle (hamburger) is allowed using CSS or minimal JS, but the underlying <a> links must still be present in the DOM with real hrefs.
-— Wrap the primary nav with comment markers: place <!-- cf-nav-start --> immediately before <nav> and <!-- cf-nav-end --> immediately after </nav>.
+— ClickFuzz menu markers must be placed INSIDE the <ul>, around only the <li> items: place <!-- cf-nav-start --> immediately after the <ul> opening tag and <!-- cf-nav-end --> immediately before </ul>. Do NOT place markers outside <nav> or outside <ul>.
+  Required: <nav class="..."><ul class="..."><!-- cf-nav-start --><li>…</li><!-- cf-nav-end --></ul></nav>
 — The logo must be in <header> but placed OUTSIDE and BEFORE the <nav> element. Do not place the logo inside <nav>.
 
 COPYRIGHT_YEAR_PLACEHOLDER
@@ -1271,12 +1342,14 @@ HTML_OUTPUT_RULES_PLACEHOLDER
 
 NAVIGATION STRUCTURE — MANDATORY:
 These rules are required for downstream menu management. Do not deviate.
-- Primary navigation: must be a <nav> element directly inside <header>, containing only <a> tags with real href values (absolute URLs or root-relative paths like /about). No onclick-only links, no JavaScript-driven navigation.
+- Primary navigation: must be a <nav> element directly inside <header>. Every nav link must be an <a> element inside a <li> inside the primary <ul>. No onclick-only links, no JavaScript-driven navigation.
+- NAV STRUCTURE RULE (hard requirement, no exceptions): The primary <nav> must contain exactly one <ul> as its direct child, and that <ul> must contain <li><a> items. No wrapper divs between <nav> and <ul>. You may freely choose any class names on <nav> and <ul> for styling. Required structure: <nav class="..."><ul class="..."><li><a href="...">Label</a></li>...</ul></nav>
 - Footer navigation: must be a single <nav> or <ul> element inside <footer>. One footer nav block only — do not repeat or duplicate the nav structure within the footer.
 - Every nav link must have a real, meaningful href — not "#" or "javascript:void(0)" as the final value.
 - Do not use <button> elements as navigation links.
 - Mobile nav toggle (hamburger) is allowed using CSS or minimal JS, but the underlying <a> links must still be present in the DOM with real hrefs.
-- Wrap the primary nav with comment markers: place <!-- cf-nav-start --> immediately before <nav> and <!-- cf-nav-end --> immediately after </nav>.
+- ClickFuzz menu markers must be placed INSIDE the <ul>, around only the <li> items: place <!-- cf-nav-start --> immediately after the <ul> opening tag and <!-- cf-nav-end --> immediately before </ul>. Do NOT place markers outside <nav> or outside <ul>.
+  Required: <nav class="..."><ul class="..."><!-- cf-nav-start --><li>…</li><!-- cf-nav-end --></ul></nav>
 - The logo must be in <header> but placed OUTSIDE and BEFORE the <nav> element. Do not place the logo inside <nav>.
 
 COPYRIGHT_YEAR_PLACEHOLDER

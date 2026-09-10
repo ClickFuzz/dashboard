@@ -213,10 +213,47 @@ function clickfuzz_web_sync_primary_menu_html($html, array $menu_items, $base_ur
         // If clone fails, skip without corrupting HTML
     }
 
+    // Reorder <li> elements in the nav <ul> to match saved sort_order.
+    // Works regardless of CF marker placement (inside or outside <nav>).
+    // Only reorders when every managed item can be matched; falls back safely otherwise.
+    if (preg_match('/(<ul\b[^>]*>)([\s\S]*)(<\/ul>)/is', $nav_html, $_um)) {
+        $_has_markers = strpos($_um[2], CF_NAV_START) !== false;
+        // Strip CF markers before extracting <li> items
+        $_li_content  = preg_replace('/' . preg_quote(CF_NAV_START, '/') . '|' . preg_quote(CF_NAV_END, '/') . '/', '', $_um[2]);
+        preg_match_all('/(<li\b[\s\S]*?<\/li>)/i', $_li_content, $_li_m);
+        $_managed   = [];
+        $_unmanaged = [];
+        foreach ($_li_m[1] as $_li) {
+            if (preg_match('/\bdata-clickfuzz-menu-id="([^"]+)"/', $_li, $_em)) {
+                $_managed[$_em[1]] = $_li;
+            } else {
+                $_unmanaged[] = $_li;
+            }
+        }
+        $_ordered = [];
+        foreach ($items as $_mi) {
+            $_eid = !empty($_mi->html_element_id) ? $_mi->html_element_id : ($id_map[$_mi->cf_item_id] ?? null);
+            if ($_eid && isset($_managed[$_eid])) {
+                $_ordered[] = $_managed[$_eid];
+            }
+        }
+        if (!empty($_ordered) && count($_ordered) === count($_managed)) {
+            $_all_lis = implode("\n", array_merge($_ordered, $_unmanaged));
+            $_new_inner = $_has_markers
+                ? "\n" . CF_NAV_START . "\n" . $_all_lis . "\n" . CF_NAV_END . "\n"
+                : "\n" . $_all_lis . "\n";
+            $nav_html = preg_replace('/<ul\b[^>]*>[\s\S]*<\/ul>/is',
+                $_um[1] . $_new_inner . $_um[3], $nav_html, 1);
+        }
+    }
+
     // Replace the nav block inside the header
     $new_header_inner = str_replace($nm[0], $nav_html, $header_inner);
     $new_header       = str_replace($header_inner, $new_header_inner, $header_full);
     $new_html         = substr($html, 0, $header_start) . $new_header . substr($html, $header_start + strlen($header_full));
+
+    // Also sync mobile nav if the header contains data-clickfuzz-nav="mobile"
+    $new_html = _cf_sync_nav_region($new_html, 'mobile', $items, $base_url);
 
     return ['html' => $new_html, 'id_map' => $id_map, 'error' => null];
 }
@@ -480,6 +517,44 @@ function _cf_menu_clone_nav_item($nav_html, $url, $label, $new_element_id, $targ
     }
 
     return ['ok' => false, 'nav_html' => $nav_html];
+}
+
+/**
+ * Syncs a nav region identified by data-clickfuzz-nav="$nav_attr".
+ * Matches <li> items to $items by normalized href, updates label/href, reorders.
+ * Preserves AI-generated <li>/<a> classes. Returns $html unchanged on any mismatch.
+ */
+function _cf_sync_nav_region(string $html, string $nav_attr, array $items, string $base_url): string
+{
+    if (empty($items)) { return $html; }
+    $pat = '/<nav\b[^>]*\bdata-clickfuzz-nav="' . preg_quote($nav_attr, '/') . '"[^>]*>([\s\S]*?)<\/nav>/i';
+    if (!preg_match($pat, $html, $nm, PREG_OFFSET_CAPTURE)) { return $html; }
+    $nav_offset = $nm[0][1];
+    $nav_full   = $nm[0][0];
+    $nav_inner  = $nm[1][0];
+    if (!preg_match('/(<ul\b[^>]*>)([\s\S]*)(<\/ul>)/is', $nav_inner, $um)) { return $html; }
+    $li_by_href = [];
+    preg_match_all('/(<li\b[\s\S]*?<\/li>)/i', $um[2], $lim);
+    foreach ($lim[1] as $li) {
+        if (preg_match('/\bhref="([^"]+)"/', $li, $hm)) { $li_by_href[rtrim($hm[1], '/')] = $li; }
+    }
+    $new_lis = [];
+    foreach ($items as $mi) {
+        $url = _cf_menu_resolve_item_url($mi, $base_url);
+        $key = rtrim($url, '/');
+        if (!isset($li_by_href[$key])) { return $html; }
+        $li = preg_replace('/\bhref="[^"]*"/', 'href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '"', $li_by_href[$key]);
+        $li = preg_replace_callback('/(<a\b[^>]*>)([\s\S]*?)(<\/a>)/i',
+            fn($m) => $m[1] . htmlspecialchars($mi->label, ENT_QUOTES, 'UTF-8') . $m[3], $li);
+        $new_lis[] = $li;
+    }
+    $has_markers  = strpos($um[2], CF_NAV_START) !== false;
+    $new_ul_inner = $has_markers
+        ? "\n" . CF_NAV_START . "\n" . implode("\n", $new_lis) . "\n" . CF_NAV_END . "\n"
+        : "\n" . implode("\n", $new_lis) . "\n";
+    $new_nav_inner = str_replace($um[0], $um[1] . $new_ul_inner . $um[3], $nav_inner);
+    $new_nav_full  = str_replace($nav_inner, $new_nav_inner, $nav_full);
+    return substr_replace($html, $new_nav_full, $nav_offset, strlen($nav_full));
 }
 
 // ─── HTML initial import ──────────────────────────────────────────────────────

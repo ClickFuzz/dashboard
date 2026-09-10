@@ -251,7 +251,7 @@ assert_false5(strpos($updated6a, 'Old Nav') !== false, 'T6b: old nav removed');
 assert_true5(strpos($updated6a, 'Content') !== false,  'T6c: main content preserved');
 
 // T6d: marker-based replacement (reliable for CF-written files)
-$existing_with_marker = '<body>' . CF_NAV_START . '<nav>OLD</nav>' . CF_NAV_END . '<main>Body</main></body>';
+$existing_with_marker = '<body><nav><ul>' . CF_NAV_START . '<li><a href="/">OLD</a></li>' . CF_NAV_END . '</ul></nav><main>Body</main></body>';
 $updated6d = clickfuzz_web_update_html_nav($existing_with_marker, $new_nav);
 assert_true5(strpos($updated6d, 'New Nav') !== false, 'T6d: marker-based nav replacement works');
 assert_false5(strpos($updated6d, 'OLD') !== false,    'T6e: old nav removed via markers');
@@ -288,9 +288,9 @@ assert_false5(in_array('hidden', array_map('strtolower', $labels_hidden)), 'T7b:
 // ---------------------------------------------------------------------------
 $render_page   = make_page5(['meta_title'=>'About | Bobs Plumbing', 'meta_description'=>'We fix pipes.','index_page'=>1]);
 $render_site   = make_site5([]);
-$render_gen    = make_gen5(['html_content'=>'<p>Body content.</p>','css_content'=>'.x{color:red;}','js_content'=>'console.log(1);']);
+$render_gen    = make_gen5(['html_content'=>'<p>Body content.</p>','css_content'=>'.cf-pg .x{color:red;}','js_content'=>'console.log(1);']);
 $canonical     = 'https://bobs.clickfuzz.com/about/';
-$canon_header  = '<header class="site-header">' . CF_NAV_START . '<nav class="site-nav"><a href="/">Home</a></nav>' . CF_NAV_END . '</header>';
+$canon_header  = '<header class="site-header"><nav class="site-nav"><ul>' . CF_NAV_START . '<li><a href="/">Home</a></li>' . CF_NAV_END . '</ul></nav></header>';
 $canon_footer  = '<footer class="site-footer"><p>© Bobs Plumbing. All rights reserved.</p></footer>';
 $shared_head   = '<link rel="stylesheet" href="/css/main.css">';
 
@@ -301,12 +301,13 @@ assert_true5(strpos($rendered, '<html') !== false,                   'T8b: html 
 assert_true5(strpos($rendered, 'About | Bobs Plumbing') !== false,   'T8c: meta_title in <title>');
 assert_true5(strpos($rendered, 'We fix pipes.') !== false,           'T8d: meta_description present');
 assert_true5(strpos($rendered, $canonical) !== false,                'T8e: canonical URL present');
-assert_true5(strpos($rendered, '.x{color:red;}') !== false,          'T8f: page CSS included');
+assert_true5(strpos($rendered, '.cf-pg .x{color:red;}') !== false,   'T8f: scoped page CSS included');
 assert_true5(strpos($rendered, 'console.log(1)') !== false,          'T8g: page JS included');
 assert_true5(strpos($rendered, 'site-header') !== false,             'T8h: canonical site header present in rendered page');
 assert_true5(strpos($rendered, 'site-footer') !== false,             'T8i: canonical site footer present in rendered page');
 assert_true5(strpos($rendered, 'Body content') !== false,            'T8j: generated page body content present');
 assert_true5(strpos($rendered, 'cf-page-content') !== false,         'T8k: page body wrapped in cf-page-content main element');
+assert_true5(strpos($rendered, '<div class="cf-pg">') !== false,     'T8k2: page content wrapped in .cf-pg div');
 assert_false5(strpos($rendered, 'noindex') !== false,                'T8l: no noindex when index_page=1');
 assert_true5(strpos($rendered, '/css/main.css') !== false,           'T8m: shared head content (stylesheets) included');
 
@@ -500,7 +501,7 @@ assert_true5(strpos($norm15r, 'hero') !== false,            'T15r: clean body-on
 // T16: Canonical site chrome extraction
 // ---------------------------------------------------------------------------
 $homepage_with_markers = '<!DOCTYPE html><html><head><title>Bobs Plumbing</title><meta charset="UTF-8"><link rel="stylesheet" href="/css/main.css"><style>.site{color:blue}</style></head><body>'
-    . '<header class="site-header">' . CF_NAV_START . '<nav class="main-nav"><a href="/">Home</a></nav>' . CF_NAV_END . '</header>'
+    . '<header class="site-header"><nav class="main-nav"><ul>' . CF_NAV_START . '<li><a href="/">Home</a></li>' . CF_NAV_END . '</ul></nav></header>'
     . '<main class="homepage-content"><section class="hero"><h1>We fix pipes</h1></section></main>'
     . '<footer class="site-footer"><p>© 2024 Bobs Plumbing</p></footer>'
     . '</body></html>';
@@ -513,10 +514,11 @@ assert_false5(strpos($chrome16['head_inner'], '<title>') !== false,        'T16b
 assert_false5(strpos($chrome16['head_inner'], 'charset') !== false,        'T16c: charset stripped from head_inner');
 assert_false5(strpos($chrome16['head_inner'], '<style') !== false,         'T16d: inline styles stripped from head_inner (page CSS overrides)');
 
-// Header extraction: up to and including CF_NAV_END
+// Header extraction: complete <header>...</header> element including nav and post-nav content
 assert_true5(strpos($chrome16['header'], 'site-header') !== false,        'T16e: site-header in extracted header');
 assert_true5(strpos($chrome16['header'], 'main-nav') !== false,           'T16f: nav in extracted header');
 assert_true5(strpos($chrome16['header'], CF_NAV_END) !== false,           'T16g: extracted header includes CF_NAV_END marker');
+assert_true5(strpos($chrome16['header'], '</header>') !== false,          'T16g2: extracted header includes closing </header> tag');
 assert_false5(strpos($chrome16['header'], 'homepage-content') !== false,  'T16h: homepage body content excluded from header');
 assert_false5(strpos($chrome16['header'], 'site-footer') !== false,       'T16i: footer excluded from extracted header');
 
@@ -643,7 +645,7 @@ assert_true5(array_key_exists('wp_footer_menu_item_id',  $wp_result19), 'T19g: w
 $preview_page20 = make_page5(['id'=>3,'slug'=>'contact','meta_title'=>'Contact Us','index_page'=>0]);
 $preview_site20 = make_site5([]);
 $preview_gen20  = make_gen5(['html_content'=>'<p>Contact page body.</p>']);
-$canonical_header20 = '<header class="site-header"><!-- cf-nav-start --><nav><a href="/">Home</a></nav><!-- cf-nav-end --></header>';
+$canonical_header20 = '<header class="site-header"><nav><ul><!-- cf-nav-start --><li><a href="/">Home</a></li><!-- cf-nav-end --></ul></nav></header>';
 $canonical_footer20 = '<footer class="site-footer"><p>&copy; Bobs Plumbing</p></footer>';
 $shared_head20      = '<link rel="stylesheet" href="/sites/bobs-plumbing/style.css">';
 

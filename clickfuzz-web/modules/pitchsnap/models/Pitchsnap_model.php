@@ -1542,6 +1542,55 @@ class Pitchsnap_model extends App_Model
         $this->create_log('page_generation', 'Page generation failed [Page #' . (int) $page_id . ']', ['error' => substr((string) $error, 0, 1000)]);
     }
 
+    /**
+     * Saves Manus task info after a page task is started async.
+     */
+    public function save_page_manus_task_started($page_id, $task_id)
+    {
+        return $this->update_page((int) $page_id, [
+            'generation_status'   => 'manus_polling',
+            'generation_provider' => 'manus',
+            'manus_task_id'       => $task_id,
+        ]);
+    }
+
+    /**
+     * Saves Manus website_id after publish step is initiated.
+     */
+    public function save_page_manus_publish_started($page_id, $website_id)
+    {
+        return $this->update_page((int) $page_id, [
+            'generation_status' => 'manus_publishing',
+            'manus_website_id'  => $website_id,
+        ]);
+    }
+
+    /**
+     * Returns pages awaiting Manus task completion (generation_status='manus_polling').
+     */
+    public function get_pages_for_manus_polling($limit = 5)
+    {
+        return $this->db
+            ->where('generation_status', 'manus_polling')
+            ->where('status !=', 'trash')
+            ->order_by('dateupdated', 'ASC')
+            ->limit((int) $limit)
+            ->get($this->pages_table)->result();
+    }
+
+    /**
+     * Returns pages awaiting Manus website deployment (generation_status='manus_publishing').
+     */
+    public function get_pages_for_manus_publishing($limit = 5)
+    {
+        return $this->db
+            ->where('generation_status', 'manus_publishing')
+            ->where('status !=', 'trash')
+            ->order_by('dateupdated', 'ASC')
+            ->limit((int) $limit)
+            ->get($this->pages_table)->result();
+    }
+
     // ── WordPress connector ───────────────────────────────────────────────────
 
     public function generate_wp_pairing_token($site_id)

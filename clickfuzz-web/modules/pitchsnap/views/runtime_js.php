@@ -16,8 +16,11 @@
         var allScripts = document.getElementsByTagName('script');
         scriptTag = allScripts[allScripts.length - 1];
     }
-    var TOKEN      = (scriptTag && scriptTag.getAttribute('data-redesign-token')) || '';
-    var SITE_TOKEN = (scriptTag && scriptTag.getAttribute('data-site-token'))    || '';
+    var TOKEN        = (scriptTag && scriptTag.getAttribute('data-redesign-token')) || '';
+    var SITE_TOKEN   = (scriptTag && scriptTag.getAttribute('data-site-token'))    || '';
+    var SITE_MODE    = (scriptTag && scriptTag.getAttribute('data-site-mode'))     || '';
+    var IS_PUBLISHED = SITE_MODE === 'published';
+    var MENU_URL     = '<?php echo addslashes(rtrim(base_url('pitchsnap/menu_config'), '/')); ?>/';
 
     // ── CORE: populate [data-pitchsnap-current-year] ─────────────────────────
     // Runs unconditionally — does not require TOKEN or chat widget interaction.
@@ -28,6 +31,59 @@
     }());
 
     if (!TOKEN) { return; }
+
+    // ── Published mode: fetch menu config and apply to nav ───────────────────
+    // Fail-safe: any error leaves the static HTML navigation untouched.
+    if (IS_PUBLISHED && SITE_TOKEN) {
+        (function () {
+            function applyMenuConfig(items) {
+                if (!items || !items.length) { return; }
+                for (var i = 0; i < items.length; i++) {
+                    var it = items[i];
+                    if (!it.html_element_id) { continue; }
+                    // Sanitize: html_element_id is a UUID from our own API
+                    var eid  = String(it.html_element_id).replace(/[^a-zA-Z0-9\-]/g, '');
+                    if (!eid) { continue; }
+                    var link = document.querySelector('a[data-clickfuzz-menu-id="' + eid + '"]');
+                    if (!link) { continue; }
+                    // Only update href and label — never touch nav structure, classes, or siblings
+                    if (it.url)   { link.href = it.url; }
+                    if (it.label) { link.textContent = it.label; }
+                    if (it.target_blank) {
+                        link.setAttribute('target', '_blank');
+                        link.setAttribute('rel', 'noopener noreferrer');
+                    } else {
+                        link.removeAttribute('target');
+                        link.removeAttribute('rel');
+                    }
+                }
+            }
+
+            function fetchMenuConfig() {
+                var xhr = new XMLHttpRequest();
+                xhr.open('GET', MENU_URL + SITE_TOKEN, true);
+                xhr.timeout = 3000;
+                xhr.ontimeout = function () {};
+                xhr.onreadystatechange = function () {
+                    if (xhr.readyState !== 4 || xhr.status !== 200) { return; }
+                    try {
+                        var data = JSON.parse(xhr.responseText);
+                        if (data && data.success && data.items) { applyMenuConfig(data.items); }
+                    } catch (e) {}
+                };
+                xhr.send();
+            }
+
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', fetchMenuConfig);
+            } else {
+                fetchMenuConfig();
+            }
+        }());
+    }
+
+    // Sales/preview widget does not load on published sites
+    if (IS_PUBLISHED) { return; }
 
     // ── Brand color (data-primary-color) ────────────────────────────────────
     // Accepts #RGB or #RRGGBB only. Anything else falls back to default blue.
