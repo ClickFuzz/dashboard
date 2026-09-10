@@ -165,18 +165,19 @@ The Phase 5B DNS helper (`pitchsnap_dns_helper.php`) and verification UI are dep
 
 ## Current Production / Main Baseline
 
-As of 2026-09-03, `main` is at `7ff364c` (all branches merged and pushed). `origin/main` is in sync. DB schema: v41.
+As of 2026-09-10, `main` contains merge `37e4ea6` for the completed pages-publish/mobile-nav work. Main has local commits not yet pushed; `origin/main` remains at `23900a3`. No schema change was required for mobile navigation.
 
 Production is fully deployed from main. All workstream features are live:
 - **Forms system** (v25): GHL forms, field builder, form placements, submissions
 - **GHL Destinations** (v26): global + per-site destination registry
 - **Onboarding subsystem** (v27–v41): flows, sections, questions, wizard, phone fields, usage tags, auto-link after payment, site data
 - **Pages system** + WP Connector v2.2.0: page editor, homepage publish, WordPress theme deploy + content import
+- **Canonical mobile navigation**: generated mobile nav mirrors the primary menu DB rows through publish and Menu Editor saves; operationally verified on `ps-60-6068` including Home, updates, ordering, and CTA placement
 - **Sales Flow**: Stripe checkout, subscription, agreement
 
 FTPS publishing and hosted-site serving (`www.eddmautofill.com`) remain live.
 
-**All branches are at ahead=0 dirty=0 vs origin/main.** No pending deployment items.
+The three mobile-nav helper files are deployed and hash-verified on production. The user confirmed the regenerated `ps-60-6068` menu works flawlessly. No push was requested.
 
 ---
 
@@ -200,7 +201,7 @@ See `docs/workstreams/` for detailed subsystem history and status.
 
 | Branch | Worktree | Status |
 |---|---|---|
-| `main` | `/Users/mymac/Desktop/Projects/software/Clickfuzz/dashboard` | Canonical — `7ff364c` (origin/main in sync, pushed 2026-09-03) |
+| `main` | `/Users/mymac/Desktop/Projects/software/Clickfuzz/dashboard` | Canonical — contains `37e4ea6` mobile-nav merge; local commits not pushed |
 | `claude/generation` | `worktrees/dashboard/generation` | **Merged** — closed via ours-strategy merge 2026-09-03 (content was already in main via lead-capture/onboarding) |
 | `claude/ghl-integration` | `worktrees/dashboard/ghl-integration` | **Merged & deployed** — Phase 1 live at `ef02893`. Awaiting live connection test. |
 | `claude/lead-capture` | `worktrees/dashboard/lead-capture` | **Merged** — GHL forms + External Tracking confirmed working (2026-09-02). Fast-forward merged to main. |
@@ -212,7 +213,7 @@ See `docs/workstreams/` for detailed subsystem history and status.
 | `claude/site-management` | `worktrees/dashboard/site-management` | **Clean** — 6-tab detail page work merged into main. No uncommitted changes. |
 | `claude/convert-to-wp` | `worktrees/dashboard/convert-to-wp` | **Parked** — Reset to main (2026-08-30). Old auth-model code wiped. Clean baseline. |
 | `claude/wp-connector` | `worktrees/dashboard/wp-connector` | **Merged** — v2 fast-forward merged to main (2026-08-30). WP connector confirmed working end-to-end. |
-| `claude/pages-publish` | `worktrees/dashboard/pages-publish` | **In progress** — pages publishing workflow + hosted-runtime `is_dir` fix. Uncommitted: `hosted-runtime/index.php` (diagnostic header), `pitchsnap_generation_helper.php`, `pitchsnap_page_publish_helper.php`. Not yet merged to main. |
+| `claude/pages-publish` | `worktrees/dashboard/pages-publish` | **Merged & deployed** — canonical SSI chrome, menu lifecycle, Home reconciliation, footer/actions, and mobile primary-nav mirror. Mobile behavior operationally verified on `ps-60-6068` (2026-09-10). |
 
 ---
 
