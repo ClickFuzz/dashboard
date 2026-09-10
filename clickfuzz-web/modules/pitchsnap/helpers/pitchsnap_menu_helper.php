@@ -297,13 +297,13 @@ function clickfuzz_web_sync_primary_menu_html($html, array $menu_items, $base_ur
  */
 function clickfuzz_web_sync_footer_menu_html($html, array $menu_items, $base_url)
 {
+    if (!defined('CF_FOOTER_NAV_START') || !defined('CF_FOOTER_NAV_END')) {
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
+    }
+
     $items = array_filter($menu_items, fn($m) => $m->location === 'footer');
     usort($items, fn($a, $b) => ($a->sort_order <=> $b->sort_order) ?: ($a->id <=> $b->id));
     $items = array_values($items);
-
-    if (empty($items)) {
-        return ['html' => $html, 'id_map' => [], 'error' => null];
-    }
 
     // Locate <footer>
     if (!preg_match('/<footer\b[^>]*>([\s\S]*?)<\/footer>/i', $html, $fm, PREG_OFFSET_CAPTURE)) {
@@ -313,31 +313,86 @@ function clickfuzz_web_sync_footer_menu_html($html, array $menu_items, $base_url
     $footer_full  = $fm[0][0];
     $footer_inner = $fm[1][0];
 
-    // Find footer nav group — prefer elements with data-clickfuzz-menu-id,
-    // otherwise use the footer nav group detection from the WP helper logic.
-    // We scope to the footer element only.
-    $nav_html    = null;
-    $nav_context = 'footer_inner'; // which part of footer_inner to replace
+    // The AI owns footer structure. Select only the explicitly editable nav:
+    // attribute first, then a nav/ul containing the footer-specific markers.
+    $nav_region = _cf_menu_find_footer_nav_region($footer_inner);
+    if ($nav_region === null) {
+        if (empty($items)) {
+            return ['html' => $html, 'id_map' => [], 'error' => null];
+        }
+        return ['html' => $html, 'id_map' => [], 'error' => 'Could not locate managed footer nav.'];
+    }
+    $nav_html = $nav_region['html'];
 
-    // Try to find a <nav> or <ul> that contains data-clickfuzz-menu-id links already
-    if (preg_match('/<(?:nav|ul)\b[^>]*>[^<]*(?:<li[^>]*>[^<]*)?<a\b[^>]*data-clickfuzz-menu-id=[^<]*<\/a>/i', $footer_inner, $fnm)) {
-        $nav_html = $fnm[0];
-    }
-    // Fall back: find first <nav> in footer
-    if ($nav_html === null && preg_match('/<nav\b[^>]*>[\s\S]*?<\/nav>/i', $footer_inner, $fnm)) {
-        $nav_html = $fnm[0];
-    }
-    // Fall back: find first <ul> in footer that looks like navigation
-    if ($nav_html === null && preg_match('/<ul\b[^>]*>[\s\S]*?<\/ul>/i', $footer_inner, $fnm)) {
-        $nav_html = $fnm[0];
+    // With markers, edit only the wrapped <li> region. This protects legal,
+    // social, contact, and other footer links even when they share the same nav.
+    $has_markers = preg_match(
+        '/' . preg_quote(CF_FOOTER_NAV_START, '/') . '([\s\S]*?)' . preg_quote(CF_FOOTER_NAV_END, '/') . '/i',
+        $nav_html,
+        $marker_match
+    );
+    $editable_html = $has_markers ? $marker_match[1] : $nav_html;
+
+    // Reconcile stale DB IDs after regeneration. Adoption is allowed only when
+    // exactly one untagged anchor has the resolved, normalized href.
+    $_tagged = [];
+    preg_match_all('/\bdata-clickfuzz-menu-id="([^"]+)"/i', $editable_html, $_tagged_matches);
+    foreach ($_tagged_matches[1] as $_eid) { $_tagged[$_eid] = true; }
+    $_effective_ids = [];
+    $id_map = [];
+    foreach ($items as $mi) {
+        if (!empty($mi->html_element_id) && isset($_tagged[$mi->html_element_id])) {
+            $_effective_ids[$mi->cf_item_id] = $mi->html_element_id;
+        }
     }
 
-    if ($nav_html === null) {
-        return ['html' => $html, 'id_map' => [], 'error' => 'Could not locate footer nav group.'];
+    $_untagged_by_href = [];
+    preg_match_all(
+        '/<a\b(?![^>]*\bdata-clickfuzz-menu-id)[^>]*\bhref="([^"]+)"[^>]*>[\s\S]*?<\/a>/i',
+        $editable_html,
+        $_untagged_matches,
+        PREG_SET_ORDER
+    );
+    foreach ($_untagged_matches as $_anchor) {
+        $_key = _cf_menu_normalize_href($_anchor[1], $base_url);
+        $_untagged_by_href[$_key][] = $_anchor[0];
+    }
+
+    $_claimed_hrefs = [];
+    foreach ($items as $mi) {
+        if (isset($_effective_ids[$mi->cf_item_id])) { continue; }
+        $_key = _cf_menu_normalize_href(_cf_menu_resolve_item_url($mi, $base_url), $base_url);
+        if (isset($_claimed_hrefs[$_key]) || count($_untagged_by_href[$_key] ?? []) !== 1) { continue; }
+        $_original = $_untagged_by_href[$_key][0];
+        $_eid = !empty($mi->html_element_id) ? $mi->html_element_id : clickfuzz_web_generate_uuid();
+        $_stamped  = preg_replace(
+            '/(<a\b[^>]*)>/i',
+            '$1 data-clickfuzz-menu-id="' . $_eid . '">',
+            $_original,
+            1
+        );
+        if ($_stamped !== null && $_stamped !== $_original) {
+            $_pos = strpos($editable_html, $_original);
+            if ($_pos !== false) {
+                $editable_html = substr_replace($editable_html, $_stamped, $_pos, strlen($_original));
+                $_tagged[$_eid] = true;
+                $_effective_ids[$mi->cf_item_id] = $_eid;
+                $id_map[$mi->cf_item_id] = $_eid;
+                $_claimed_hrefs[$_key] = true;
+            }
+        }
+    }
+
+    // A stored ID that cannot be uniquely reconciled is ambiguous. Leave the
+    // footer untouched instead of guessing or duplicating an unmanaged link.
+    foreach ($items as $mi) {
+        if (!empty($mi->html_element_id) && !isset($_tagged[$mi->html_element_id])) {
+            return ['html' => $html, 'id_map' => [], 'error' => 'Could not uniquely reconcile footer menu item: ' . $mi->label];
+        }
     }
 
     // Collect existing managed elements
-    preg_match_all('/<a\b([^>]*\bdata-clickfuzz-menu-id="([^"]+)"[^>]*)>([\s\S]*?)<\/a>/i', $nav_html, $existing, PREG_SET_ORDER);
+    preg_match_all('/<a\b([^>]*\bdata-clickfuzz-menu-id="([^"]+)"[^>]*)>([\s\S]*?)<\/a>/i', $editable_html, $existing, PREG_SET_ORDER);
     $existing_ids = [];
     foreach ($existing as $em) {
         $existing_ids[$em[2]] = true;
@@ -345,25 +400,23 @@ function clickfuzz_web_sync_footer_menu_html($html, array $menu_items, $base_url
 
     $item_html_ids = [];
     foreach ($items as $mi) {
-        if (!empty($mi->html_element_id)) {
-            $item_html_ids[$mi->html_element_id] = $mi;
+        if (isset($_effective_ids[$mi->cf_item_id])) {
+            $item_html_ids[$_effective_ids[$mi->cf_item_id]] = $mi;
         }
     }
 
     // Remove managed items no longer present
     foreach (array_diff_key($existing_ids, $item_html_ids) as $eid => $_) {
-        $nav_html = _cf_menu_remove_nav_element($nav_html, $eid);
+        $editable_html = _cf_menu_remove_nav_element($editable_html, $eid);
     }
-
-    $id_map = [];
 
     // Update existing
     foreach ($items as $mi) {
-        if (empty($mi->html_element_id)) { continue; }
-        $eid = $mi->html_element_id;
+        if (!isset($_effective_ids[$mi->cf_item_id])) { continue; }
+        $eid = $_effective_ids[$mi->cf_item_id];
         $url = _cf_menu_resolve_item_url($mi, $base_url);
 
-        $nav_html = preg_replace_callback(
+        $editable_html = preg_replace_callback(
             '/(<a\b[^>]*\bdata-clickfuzz-menu-id="' . preg_quote($eid, '/') . '"[^>]*>)([\s\S]*?)(<\/a>)/i',
             function ($m) use ($mi, $url) {
                 $open  = $m[1];
@@ -381,7 +434,7 @@ function clickfuzz_web_sync_footer_menu_html($html, array $menu_items, $base_url
                 }
                 return $open . htmlspecialchars($mi->label, ENT_QUOTES, 'UTF-8') . $close;
             },
-            $nav_html
+            $editable_html
         );
 
         $id_map[$mi->cf_item_id] = $eid;
@@ -389,30 +442,129 @@ function clickfuzz_web_sync_footer_menu_html($html, array $menu_items, $base_url
 
     // Add new items
     foreach ($items as $mi) {
-        if (!empty($mi->html_element_id)) { continue; }
+        if (isset($_effective_ids[$mi->cf_item_id])) { continue; }
         $new_eid = clickfuzz_web_generate_uuid();
         $url     = _cf_menu_resolve_item_url($mi, $base_url);
         $label   = htmlspecialchars($mi->label, ENT_QUOTES, 'UTF-8');
         $target  = (int) $mi->target_blank ? ' target="_blank" rel="noopener noreferrer"' : '';
 
-        $result = _cf_menu_clone_nav_item($nav_html, $url, $label, $new_eid, $target);
+        $result = _cf_menu_clone_nav_item($editable_html, $url, $label, $new_eid, $target);
         if ($result['ok']) {
-            $nav_html                = $result['nav_html'];
+            $editable_html           = $result['nav_html'];
+            $_effective_ids[$mi->cf_item_id] = $new_eid;
             $id_map[$mi->cf_item_id] = $new_eid;
+        } else {
+            return ['html' => $html, 'id_map' => [], 'error' => 'Could not clone footer menu item structure.'];
         }
     }
 
-    // First-occurrence-only replacement (footers may have multiple <ul> elements)
-    $original_nav_block = $fnm[0];
-    $pos = strpos($footer_inner, $original_nav_block);
-    if ($pos === false) {
-        return ['html' => $html, 'id_map' => $id_map, 'error' => null]; // nav disappeared — return current id_map, no HTML change
+    // Reorder managed <li> elements while retaining every unmanaged item.
+    if ($has_markers) {
+        $editable_html = _cf_menu_reorder_footer_lis($editable_html, $items, $id_map);
+        $_replacement = CF_FOOTER_NAV_START . "\n" . trim($editable_html) . "\n" . CF_FOOTER_NAV_END;
+        $nav_html = preg_replace_callback(
+            '/' . preg_quote(CF_FOOTER_NAV_START, '/') . '[\s\S]*?' . preg_quote(CF_FOOTER_NAV_END, '/') . '/i',
+            function () use ($_replacement) { return $_replacement; },
+            $nav_html,
+            1
+        );
+    } elseif (preg_match('/(<ul\b[^>]*>)([\s\S]*)(<\/ul>)/is', $editable_html, $_um)) {
+        $_ordered_inner = _cf_menu_reorder_footer_lis($_um[2], $items, $id_map);
+        $_replacement = $_um[1] . "\n" . trim($_ordered_inner) . "\n" . $_um[3];
+        $nav_html = preg_replace_callback(
+            '/<ul\b[^>]*>[\s\S]*<\/ul>/is',
+            function () use ($_replacement) { return $_replacement; },
+            $editable_html,
+            1
+        );
+    } else {
+        $nav_html = _cf_menu_reorder_footer_lis($editable_html, $items, $id_map);
     }
-    $new_footer_inner = substr($footer_inner, 0, $pos) . $nav_html . substr($footer_inner, $pos + strlen($original_nav_block));
+
+    $new_footer_inner = substr_replace($footer_inner, $nav_html, $nav_region['offset'], strlen($nav_region['html']));
     $new_footer       = str_replace($footer_inner, $new_footer_inner, $footer_full);
     $new_html         = substr($html, 0, $footer_start) . $new_footer . substr($html, $footer_start + strlen($footer_full));
 
     return ['html' => $new_html, 'id_map' => $id_map, 'error' => null];
+}
+
+function _cf_menu_find_footer_nav_region($footer_html)
+{
+    if (!defined('CF_FOOTER_NAV_START') || !defined('CF_FOOTER_NAV_END')) { return null; }
+
+    if (preg_match('/<nav\b[^>]*\bdata-clickfuzz-nav\s*=\s*(["\'])footer\1[^>]*>[\s\S]*?<\/nav>/i', $footer_html, $m, PREG_OFFSET_CAPTURE)) {
+        return ['html' => $m[0][0], 'offset' => $m[0][1]];
+    }
+
+    foreach (['nav', 'ul'] as $tag) {
+        if (!preg_match_all('/<' . $tag . '\b[^>]*>[\s\S]*?<\/' . $tag . '>/i', $footer_html, $matches, PREG_OFFSET_CAPTURE)) { continue; }
+        foreach ($matches[0] as $match) {
+            if (strpos($match[0], CF_FOOTER_NAV_START) !== false && strpos($match[0], CF_FOOTER_NAV_END) !== false) {
+                return ['html' => $match[0], 'offset' => $match[1]];
+            }
+        }
+    }
+
+    // Legacy ClickFuzz output placed the footer markers around the nav block.
+    // Keep those sites editable while all newly generated output uses markers
+    // inside the menu <ul>.
+    if (preg_match(
+        '/' . preg_quote(CF_FOOTER_NAV_START, '/') . '([\s\S]*?)' . preg_quote(CF_FOOTER_NAV_END, '/') . '/i',
+        $footer_html,
+        $legacy_marker,
+        PREG_OFFSET_CAPTURE
+    )) {
+        foreach (['nav', 'ul'] as $tag) {
+            if (preg_match('/<' . $tag . '\b[^>]*>[\s\S]*?<\/' . $tag . '>/i', $legacy_marker[1][0], $match, PREG_OFFSET_CAPTURE)) {
+                return [
+                    'html'   => $match[0][0],
+                    'offset' => $legacy_marker[1][1] + $match[0][1],
+                ];
+            }
+        }
+    }
+
+    return null;
+}
+
+function _cf_menu_normalize_href($href, $base_url = '')
+{
+    $href = html_entity_decode(trim((string) $href), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $href_parts = parse_url($href);
+    $base_host  = parse_url((string) $base_url, PHP_URL_HOST);
+    if (is_array($href_parts) && !empty($href_parts['host']) && $base_host
+        && strcasecmp($href_parts['host'], $base_host) === 0) {
+        $href = $href_parts['path'] ?? '/';
+        if (isset($href_parts['query'])) { $href .= '?' . $href_parts['query']; }
+        if (isset($href_parts['fragment'])) { $href .= '#' . $href_parts['fragment']; }
+    }
+    if ($href !== '/' && substr($href, -1) === '/') {
+        $href = rtrim($href, '/');
+    }
+    return $href;
+}
+
+function _cf_menu_reorder_footer_lis($html, array $items, array $id_map)
+{
+    preg_match_all('/(<li\b[\s\S]*?<\/li>)/i', $html, $matches);
+    $managed = [];
+    $unmanaged = [];
+    foreach ($matches[1] as $li) {
+        if (preg_match('/\bdata-clickfuzz-menu-id="([^"]+)"/i', $li, $id_match)) {
+            $managed[$id_match[1]] = $li;
+        } else {
+            $unmanaged[] = $li;
+        }
+    }
+
+    $ordered = [];
+    foreach ($items as $mi) {
+        $eid = !empty($mi->html_element_id) ? $mi->html_element_id : ($id_map[$mi->cf_item_id] ?? null);
+        if ($eid && isset($managed[$eid])) { $ordered[] = $managed[$eid]; }
+    }
+    if (count($ordered) !== count($managed)) { return $html; }
+
+    return implode("\n", array_merge($ordered, $unmanaged));
 }
 
 /**
@@ -622,7 +774,17 @@ function clickfuzz_web_import_menu_from_html($site_id, $html, array $pages_for_s
         if (!function_exists('_cfw_wp_extract_footer_nav_items')) {
             require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_wordpress_helper.php';
         }
-        $raw_items = _cfw_wp_extract_footer_nav_items($html);
+        if (!defined('CF_FOOTER_NAV_START') || !defined('CF_FOOTER_NAV_END')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
+        }
+        $footer_scope = $html;
+        if (preg_match('/<footer\b[^>]*>([\s\S]*?)<\/footer>/i', $html, $footer_match)) {
+            $footer_scope = $footer_match[1];
+        }
+        $footer_region = _cf_menu_find_footer_nav_region($footer_scope);
+        $raw_items = $footer_region === null
+            ? []
+            : _cfw_wp_extract_footer_nav_items($footer_region['html']);
     }
 
     if (empty($raw_items)) {
@@ -707,12 +869,14 @@ function clickfuzz_web_sync_site_html_menus($site, array $menu_items, $base_url)
     }
 
     $id_updates = [];
+    $sync_errors = [];
 
     // SSI mode: update _cf/header.html and _cf/footer.html
     $cf_header = $site_dir . '/_cf/header.html';
     $cf_footer  = $site_dir . '/_cf/footer.html';
+    $has_header = file_exists($cf_header);
 
-    if (file_exists($cf_header)) {
+    if ($has_header) {
         $header_html = @file_get_contents($cf_header);
         if ($header_html !== false) {
             $result = clickfuzz_web_sync_primary_menu_html($header_html, $menu_items, $base_url);
@@ -721,18 +885,26 @@ function clickfuzz_web_sync_site_html_menus($site, array $menu_items, $base_url)
                 $id_updates = array_merge($id_updates, $result['id_map']);
             }
         }
+    }
 
-        if (file_exists($cf_footer)) {
-            $footer_html = @file_get_contents($cf_footer);
-            if ($footer_html !== false) {
-                $result = clickfuzz_web_sync_footer_menu_html($footer_html, $menu_items, $base_url);
-                if (!$result['error']) {
-                    clickfuzz_web_site_put($site_slug, '_cf/footer.html', $result['html']);
+    if (file_exists($cf_footer)) {
+        $footer_html = @file_get_contents($cf_footer);
+        if ($footer_html !== false) {
+            $result = clickfuzz_web_sync_footer_menu_html($footer_html, $menu_items, $base_url);
+            if (!$result['error']) {
+                $put_result = clickfuzz_web_site_put($site_slug, '_cf/footer.html', $result['html']);
+                if ($put_result['success']) {
                     $id_updates = array_merge($id_updates, $result['id_map']);
+                } else {
+                    $sync_errors[] = 'Footer menu write failed: ' . $put_result['error'];
                 }
+            } else {
+                $sync_errors[] = $result['error'];
             }
         }
-    } else {
+    }
+
+    if (!$has_header) {
         // Legacy mode: update index.html (and all other pages will pick up the nav at next publish)
         $index_file = $site_dir . '/index.html';
         if (file_exists($index_file)) {
@@ -748,15 +920,24 @@ function clickfuzz_web_sync_site_html_menus($site, array $menu_items, $base_url)
                 if (!$r2['error']) {
                     $updated = $r2['html'];
                     $id_updates = array_merge($id_updates, $r2['id_map']);
+                } else {
+                    $sync_errors[] = $r2['error'];
                 }
                 if ($updated !== $index_html) {
-                    clickfuzz_web_site_put($site_slug, 'index.html', $updated);
+                    $put_result = clickfuzz_web_site_put($site_slug, 'index.html', $updated);
+                    if (!$put_result['success']) {
+                        $sync_errors[] = 'Menu write failed: ' . $put_result['error'];
+                    }
                 }
             }
         }
     }
 
-    return ['success' => true, 'error' => null, 'id_updates' => $id_updates];
+    return [
+        'success'    => empty($sync_errors),
+        'error'      => empty($sync_errors) ? null : implode(' ', $sync_errors),
+        'id_updates' => $id_updates,
+    ];
 }
 
 // ─── WordPress menu sync ──────────────────────────────────────────────────────
