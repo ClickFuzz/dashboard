@@ -619,14 +619,26 @@ function clickfuzz_web_publish_site($site_id)
     $_sync_pub      = $CI->pitchsnap_model->get_published_pages_for_site($site_id);
     $_sync_custom   = $CI->pitchsnap_model->get_custom_domain_for_site($site_id);
     $_sync_base     = $_sync_custom ? 'https://' . $_sync_custom->hostname : 'https://' . $hostname;
-    // Initial menu import — only on first publish (idempotent: skips if managed menus already exist).
-    // Imports AI-generated nav items into the Menu Editor as the starting configuration.
-    if (!$CI->pitchsnap_model->has_managed_menus($site_id)) {
+    // Reconcile every ordinary link in the generated primary marker region with
+    // the Menu Editor. The import helper is idempotent and creates only links
+    // that cannot be matched to an existing managed row.
+    $_menus_were_initialized = $CI->pitchsnap_model->has_managed_menus($site_id);
+    if (!function_exists('clickfuzz_web_import_menu_from_html')) {
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
+    }
+    $_import_pages = $CI->pitchsnap_model->get_active_pages_for_site($site_id);
+    $_primary_import = clickfuzz_web_import_menu_from_html($site_id, $html, $_import_pages, 'primary', $_sync_base);
+    if (!empty($_primary_import['error'])) {
+        log_message('error', 'ClickFuzz primary menu publish reconciliation skipped: ' . $_primary_import['error']);
+    }
+    // Initialize the footer in the same one-time menu bootstrap. Once either
+    // location is managed, an intentionally empty footer is never re-imported.
+    if (!$_menus_were_initialized
+        && empty($CI->pitchsnap_model->get_menu_items_for_site($site_id, 'footer'))) {
         if (!function_exists('clickfuzz_web_import_menu_from_html')) {
             require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
         }
-        $_import_pages = $CI->pitchsnap_model->get_active_pages_for_site($site_id);
-        clickfuzz_web_import_menu_from_html($site_id, $html, $_import_pages, 'primary');
+        clickfuzz_web_import_menu_from_html($site_id, $html, $_import_pages, 'footer');
     }
 
     $_sync_menus    = $CI->pitchsnap_model->get_menu_items_for_site($site_id);
@@ -635,30 +647,73 @@ function clickfuzz_web_publish_site($site_id)
             require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
         }
         $_sync_nav_data = clickfuzz_web_build_nav_from_menus($_sync_menus, $_sync_indexed, $_sync_base);
-        // Stamp data-clickfuzz-menu-id into the rendered HTML for any items not yet stamped.
-        // Done at publish time so runtime menu control works immediately without waiting for
-        // the admin to manually trigger a menu save.
-        $_unstamped = array_filter($_sync_menus, function ($m) { return empty($m->html_element_id); });
-        if (!empty($_unstamped)) {
-            if (!function_exists('clickfuzz_web_render_nav_with_menu_ids')) {
-                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
+        // Always render DB-backed navigation with its persistent element IDs.
+        // This keeps regenerated chrome editable without changing those IDs.
+        if (!function_exists('clickfuzz_web_render_nav_with_menu_ids')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
+        }
+        $_render        = clickfuzz_web_render_nav_with_menu_ids($_sync_nav_data['primary'], $_sync_base . '/');
+        $_sync_nav_html = $_render['html'];
+        foreach ($_render['id_map'] as $_cf_id => $_eid) {
+            $_mi_row = $CI->pitchsnap_model->get_menu_item_by_cf_id($_cf_id);
+            if ($_mi_row && $_mi_row->html_element_id !== $_eid) {
+                $CI->pitchsnap_model->update_menu_item((int) $_mi_row->id, ['html_element_id' => $_eid]);
             }
-            $_render        = clickfuzz_web_render_nav_with_menu_ids($_sync_nav_data['primary'], $_sync_base . '/');
-            $_sync_nav_html = $_render['html'];
-            foreach ($_render['id_map'] as $_cf_id => $_eid) {
-                $_mi_row = $CI->pitchsnap_model->get_menu_item_by_cf_id($_cf_id);
-                if ($_mi_row) {
-                    $CI->pitchsnap_model->update_menu_item((int) $_mi_row->id, ['html_element_id' => $_eid]);
-                }
-            }
-        } else {
-            $_sync_nav_html = clickfuzz_web_render_primary_nav_html($_sync_nav_data['primary'], $_sync_base . '/');
         }
     } else {
         $_sync_nav_data = clickfuzz_web_build_nav_items($_sync_indexed, $_sync_base);
         $_sync_nav_html = clickfuzz_web_render_primary_nav_html($_sync_nav_data['primary'], $_sync_base . '/');
     }
     clickfuzz_web_update_all_site_navs($_sync_dir, $_sync_real_dir, $_sync_pub, $_sync_indexed, $_sync_nav_html);
+
+    // The desktop primary region is now canonical. Re-read the authoritative
+    // rows (including any html_element_ids assigned above), then render the
+    // mobile region from those same rows. Mobile is never an import/DB source.
+    $_sync_menus = $CI->pitchsnap_model->get_menu_items_for_site($site_id);
+    $_header_file = $_sync_dir . '/_cf/header.html';
+    if (file_exists($_header_file)) {
+        $_header_html = @file_get_contents($_header_file);
+        if ($_header_html !== false) {
+            $_header_sync = clickfuzz_web_sync_primary_menu_html($_header_html, $_sync_menus, $_sync_base);
+            if (empty($_header_sync['error'])) {
+                $_header_put = clickfuzz_web_site_put($slug, '_cf/header.html', $_header_sync['html']);
+                if (!$_header_put['success']) {
+                    log_message('error', 'ClickFuzz mobile menu publish sync write failed: ' . $_header_put['error']);
+                }
+            } else {
+                log_message('error', 'ClickFuzz mobile menu publish sync skipped: ' . $_header_sync['error']);
+            }
+        }
+    }
+
+    // Footer chrome has the same ownership lifecycle as the header: generation
+    // supplies the wrapper/nav/ul design, then stored ClickFuzz menu records are
+    // reapplied to the canonical partial immediately after every publish.
+    $_footer_file = $_sync_dir . '/_cf/footer.html';
+    if (!empty($_sync_menus) && file_exists($_footer_file)) {
+        if (!function_exists('clickfuzz_web_sync_footer_menu_html')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
+        }
+        $_footer_html = @file_get_contents($_footer_file);
+        if ($_footer_html !== false) {
+            $_footer_sync = clickfuzz_web_sync_footer_menu_html($_footer_html, $_sync_menus, $_sync_base);
+            if (empty($_footer_sync['error'])) {
+                $_footer_put = clickfuzz_web_site_put($slug, '_cf/footer.html', $_footer_sync['html']);
+                if ($_footer_put['success']) {
+                    foreach ($_footer_sync['id_map'] as $_cf_id => $_eid) {
+                        $_mi_row = $CI->pitchsnap_model->get_menu_item_by_cf_id($_cf_id);
+                        if ($_mi_row) {
+                            $CI->pitchsnap_model->update_menu_item((int) $_mi_row->id, ['html_element_id' => $_eid]);
+                        }
+                    }
+                } else {
+                    log_message('error', 'ClickFuzz footer menu publish sync write failed: ' . $_footer_put['error']);
+                }
+            } else {
+                log_message('error', 'ClickFuzz footer menu publish sync skipped: ' . $_footer_sync['error']);
+            }
+        }
+    }
 
     $pub_site = $CI->pitchsnap_model->get_site_by_id($site_id);
     if ($pub_site && !empty($pub_site->client_id)) {
@@ -1006,10 +1061,31 @@ SEMANTIC LAYOUT — use these exact elements with no exceptions:
 — ClickFuzz menu markers must be placed INSIDE the <ul>, wrapping only the <li> items: place <!-- cf-nav-start --> immediately after the <ul> opening tag (before the first <li>) and <!-- cf-nav-end --> immediately before the </ul> closing tag (after the last <li>). Do NOT place markers outside <nav> or outside <ul>.
   Example: <nav data-clickfuzz-nav="primary" class="..."><ul class="..."><!-- cf-nav-start --><li>…</li><!-- cf-nav-end --></ul></nav>
 — Every nav link must have a real href value (absolute URL or root-relative path like /about). Do not use "#" or "javascript:void(0)" as the final href. Do not use <button> elements as nav links.
-— Mobile hamburger toggle is allowed using CSS or minimal JS, but the underlying <a> links must be present in the DOM with real hrefs. The mobile panel MUST be a descendant of <header> — do NOT place any mobile nav element outside <header>. If the mobile panel uses a <nav> element, add data-clickfuzz-nav="mobile" to it.
+— Mobile hamburger toggle is allowed using CSS or minimal JS, but the underlying <a> links must be present in the DOM with real hrefs. The complete mobile panel/drawer and all mobile navigation UI MUST be descendants of the same single <header> — never close </header> before the mobile panel.
+— The mobile menu is a rendering of the SAME navigation destinations as the desktop primary menu. Use the same labels, hrefs, and order. Do not invent or maintain an independent mobile menu.
+— The mobile navigation MUST use <nav data-clickfuzz-nav="mobile" ...> with exactly one <ul> containing its editable <li><a> items. The AI still owns all mobile drawer wrappers, classes, layout, styling, and controls.
+— Mobile menu markers must be placed INSIDE the mobile <ul>, wrapping only its editable <li> items: <!-- cf-mobile-nav-start --> immediately after the <ul> opening tag and <!-- cf-mobile-nav-end --> immediately before </ul>. Never wrap the <nav>, <ul>, drawer wrappers, hamburger controls, CTA, phone, or email actions in these markers. Do not reuse cf-nav-start/end for mobile.
+  Example: <nav data-clickfuzz-nav="mobile" class="..."><ul class="..."><!-- cf-mobile-nav-start --><li><a href="...">Label</a></li><!-- cf-mobile-nav-end --></ul></nav>
+— Do not add data-clickfuzz-menu-id or data-clickfuzz-menu-source-id during generation. ClickFuzz adds mobile source identity during publish synchronization.
 — <main> element containing the primary page content, sections, and hero areas.
-— <footer> element (not a div) as a direct child of <body> (or its outermost wrapper), containing contact info, links, and copyright. Footer navigation links must be a single <nav> or <ul> inside <footer> — one footer nav block only, no duplicates.
+— <footer> element (not a div) as a direct child of <body> (or its outermost wrapper). The footer remains fully AI-designed and may contain contact information, copyright, social links, legal text, and other content around its editable navigation.
+— The one editable footer menu MUST use <nav data-clickfuzz-nav="footer" ...><ul ...>...</ul></nav>. Choose any classes, wrappers, and layout needed for the design; do not mark social icons, phone/email links, copyright/legal text, or other unrelated footer anchors as editable menu items.
+— Footer menu markers must be placed INSIDE that footer menu <ul>, wrapping only its editable <li> items: place <!-- cf-footer-nav-start --> immediately after the <ul> opening tag and <!-- cf-footer-nav-end --> immediately before the </ul> closing tag. Do NOT place footer markers around <nav>, <ul>, or unrelated footer content.
+  Example: <nav data-clickfuzz-nav="footer" class="..."><ul class="..."><!-- cf-footer-nav-start --><li><a href="...">Label</a></li><!-- cf-footer-nav-end --></ul></nav>
 — Do NOT wrap the entire page in an arbitrary container div (e.g. .site-shell, .page-wrapper). <header>, <main>, and <footer> must be the top-level structural children of <body>.
+
+SPECIAL ACTION LINKS / BUTTONS:
+— Prominent action links that are not normal site navigation must remain OUTSIDE both ClickFuzz-managed menu regions: <!-- cf-nav-start -->…<!-- cf-nav-end --> and <!-- cf-footer-nav-start -->…<!-- cf-footer-nav-end -->.
+— Add data-clickfuzz-action="primary-cta" to the site's main conversion action, regardless of its visible wording (for example: Get a Quote, Get an Estimate, Request Service, Book Now, or Schedule Service).
+— If the header has a primary conversion CTA, repeat that CTA near the TOP of the opened mobile panel, ABOVE the <nav data-clickfuzz-nav="mobile"> list, so it is immediately visible without scrolling. Give the mobile copy data-clickfuzz-action="primary-cta" too. It must remain outside cf-mobile-nav-start/end. A desktop-header CTA and a mobile-panel copy are expected.
+— Add data-clickfuzz-action="phone" to an action that initiates a phone call.
+— Add data-clickfuzz-action="email" to an action that initiates an email.
+— Choose action type from the link's purpose, not its visible label. Keep visible wording specific to the business and page context.
+— Never add data-clickfuzz-menu-id to these special action links. They are not editable menu items.
+— The AI owns each action's placement, classes, wrappers, styling, and visible wording. Do not force a particular action wrapper or class.
+— Do not classify social-media links as primary-cta, phone, or email actions.
+— Header example outside the primary nav: <a href="mailto:service@example.com" data-clickfuzz-action="email">Email Us</a> <a href="tel:+19707121924" data-clickfuzz-action="phone">Call (970) 712-1924</a> <a href="#contact" data-clickfuzz-action="primary-cta">Get an Estimate</a>
+— Apply the same rule in <footer>: managed footer navigation stays inside its footer markers, while footer phone, email, and primary CTA actions stay outside those markers.
 
 CSS — embed all styles:
 — Place all CSS inside a <style> tag in <head>.

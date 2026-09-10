@@ -4,6 +4,10 @@ defined('BASEPATH') or exit('No direct script access allowed');
 // Nav HTML markers — allow deterministic nav updates in static HTML files
 define('CF_NAV_START', '<!-- cf-nav-start -->');
 define('CF_NAV_END',   '<!-- cf-nav-end -->');
+define('CF_MOBILE_NAV_START', '<!-- cf-mobile-nav-start -->');
+define('CF_MOBILE_NAV_END',   '<!-- cf-mobile-nav-end -->');
+define('CF_FOOTER_NAV_START', '<!-- cf-footer-nav-start -->');
+define('CF_FOOTER_NAV_END',   '<!-- cf-footer-nav-end -->');
 
 // ---------------------------------------------------------------------------
 // Slug validation
@@ -250,14 +254,15 @@ function clickfuzz_web_render_nav_with_menu_ids(array $primary_items, $home_url)
     $lines[] = CF_NAV_START;
     $lines[] = '<nav class="cf-site-nav" aria-label="Primary">';
     $lines[] = '<ul>';
-    $lines[] = '<li><a href="' . htmlspecialchars(rtrim($home_url, '/') . '/', ENT_QUOTES, 'UTF-8') . '">Home</a></li>';
 
     foreach ($primary_items as $item) {
         $url   = htmlspecialchars($item['url'], ENT_QUOTES, 'UTF-8');
         $label = htmlspecialchars($item['label'], ENT_QUOTES, 'UTF-8');
         $cf_id = isset($item['item']->cf_item_id) ? (string) $item['item']->cf_item_id : '';
         if ($cf_id) {
-            $eid         = clickfuzz_web_generate_uuid();
+            $eid         = !empty($item['item']->html_element_id)
+                ? (string) $item['item']->html_element_id
+                : clickfuzz_web_generate_uuid();
             $id_map[$cf_id] = $eid;
             $data_attr   = ' data-clickfuzz-menu-id="' . htmlspecialchars($eid, ENT_QUOTES, 'UTF-8') . '"';
         } else {
@@ -271,7 +276,9 @@ function clickfuzz_web_render_nav_with_menu_ids(array $primary_items, $home_url)
                 $clabel  = htmlspecialchars($child['label'], ENT_QUOTES, 'UTF-8');
                 $c_cf_id = isset($child['item']->cf_item_id) ? (string) $child['item']->cf_item_id : '';
                 if ($c_cf_id) {
-                    $c_eid         = clickfuzz_web_generate_uuid();
+                    $c_eid         = !empty($child['item']->html_element_id)
+                        ? (string) $child['item']->html_element_id
+                        : clickfuzz_web_generate_uuid();
                     $id_map[$c_cf_id] = $c_eid;
                     $c_data_attr   = ' data-clickfuzz-menu-id="' . htmlspecialchars($c_eid, ENT_QUOTES, 'UTF-8') . '"';
                 } else {
@@ -299,16 +306,16 @@ function clickfuzz_web_render_footer_nav_html(array $footer_items)
 {
     if (empty($footer_items)) { return ''; }
     $lines = [];
-    $lines[] = '<!-- cf-footer-nav-start -->';
-    $lines[] = '<nav class="cf-footer-nav" aria-label="Footer">';
+    $lines[] = '<nav class="cf-footer-nav" data-clickfuzz-nav="footer" aria-label="Footer">';
     $lines[] = '<ul>';
+    $lines[] = CF_FOOTER_NAV_START;
     foreach ($footer_items as $item) {
         $url   = htmlspecialchars($item['url'], ENT_QUOTES, 'UTF-8');
         $label = htmlspecialchars($item['label'], ENT_QUOTES, 'UTF-8');
         $lines[] = '<li><a href="' . $url . '">' . $label . '</a></li>';
     }
+    $lines[] = CF_FOOTER_NAV_END;
     $lines[] = '</ul></nav>';
-    $lines[] = '<!-- cf-footer-nav-end -->';
     return implode("\n", $lines);
 }
 
@@ -434,24 +441,18 @@ function clickfuzz_web_extract_site_chrome($homepage_html)
     }
     // else: no recognisable header found — $result['header'] remains ''
 
-    // --- Footer block: from last site-footer signal to end of body ---
-    // Strategy 1: CF footer nav marker
-    $cf_footer_pos = strpos($body, '<!-- cf-footer-nav-start -->');
-    if ($cf_footer_pos !== false) {
-        $result['footer'] = substr($body, $cf_footer_pos);
+    // --- Footer block: complete final <footer> element only ---
+    // Footer nav markers live inside the footer <ul>, so they must never be used
+    // as the primary extraction boundary.
+    if (preg_match_all('/<footer\b[^>]*>[\s\S]*?<\/footer>/i', $body, $footer_matches)
+        && !empty($footer_matches[0])) {
+        $result['footer'] = end($footer_matches[0]);
     } else {
-        // Strategy 2: last <footer> element (site footer is typically the outermost/last)
-        $search_pos   = 0;
-        $last_footer  = null;
-        while (($found = stripos($body, '<footer', $search_pos)) !== false) {
-            $next = isset($body[$found + 7]) ? $body[$found + 7] : '';
-            if ($next === '>' || ctype_space($next)) {
-                $last_footer = $found;
-            }
-            $search_pos = $found + 1;
-        }
-        if ($last_footer !== null) {
-            $result['footer'] = substr($body, $last_footer);
+        // Legacy fallback for old generated HTML whose footer region was marked
+        // but did not use a semantic <footer> element.
+        $cf_footer_pos = strpos($body, CF_FOOTER_NAV_START);
+        if ($cf_footer_pos !== false) {
+            $result['footer'] = substr($body, $cf_footer_pos);
         }
     }
 

@@ -69,6 +69,7 @@ Core pipeline is implemented and confirmed working in production. Both Anthropic
 
 ## Implemented / Needs Retesting
 
+- **Mobile primary-nav mirror (2026-09-10):** shared generation rules now require a `data-clickfuzz-nav="mobile"` nav inside the single header, dedicated `cf-mobile-nav-start/end` markers around only its `<li>` items, and a duplicated primary CTA above the list when the header has one. Publish and Menu Editor sync rebuild that marked region from the authoritative sorted primary DB rows; mobile anchors reference `cf_item_id` through `data-clickfuzz-menu-source-id` and never register separate menu rows. Focused pure-PHP coverage added for Home/add/rename/URL/reorder/delete/empty state, marker boundaries, action preservation, and AI class preservation. Local execution is pending because this worktree has no PHP binary; `ps-60-6068` must be regenerated after deployment for browser acceptance.
 - Test D: Enter real API key → trigger cron → confirm `review_required` + HTML output (was in PASSDOWN as planned, not confirmed since last schema changes)
 - Test A: Settings UI — API key not exposed in HTML source
 - Test F: Regenerate button → new record with `parent_redesign_id`
@@ -217,6 +218,8 @@ Core pipeline is implemented and confirmed working in production. Both Anthropic
 - `clickfuzz_web_render_full_page_html()` — new `$use_ssi` and `$css_url` params; in SSI mode emits `<!--#include virtual="/_cf/header.html"-->` / `/_cf/footer.html` instead of baked-in HTML; links `assets/style.css` when `$css_url` provided.
 - `clickfuzz_web_publish_page_html()` — loads from `_cf/` partials when available (SSI mode); falls back to parsing `index.html`; uses `site_put()` to write + push page file.
 - `clickfuzz_web_update_all_site_navs()` — SSI mode: updates `_cf/header.html` and pushes; patches homepage only. Legacy mode: updates all page files as before.
+- Footer menus now share the HTML lifecycle: generation requires `data-clickfuzz-nav="footer"` plus `cf-footer-nav-start/end` inside the footer `<ul>`; publish imports the initial footer menu and reapplies stored IDs/state to `_cf/footer.html`; Menu Editor saves update only the marked footer items while preserving AI footer structure and unrelated links. Stale IDs reconcile only against a unique normalized href.
+- Header/footer conversion, phone, and email actions use `data-clickfuzz-action="primary-cta|phone|email"` outside managed menu markers. These semantic hooks survive canonical chrome extraction unchanged and are not menu records.
 - `hosted-runtime/index.php` — processes `<!--#include virtual="..." -->` directives for HTML files before serving (enables SSI without Apache config).
 - **Status**: implemented, not yet deployed/tested.
 
@@ -297,6 +300,11 @@ All phases (1–5) deployed to production (2026-08-26). DB migrated to v17 (v16 
 ---
 
 ## History
+
+- **2026-09-10** — Implemented mobile navigation as a one-way mirror of primary Menu Editor records: mandatory generated mobile nav hook/markers, mobile source identity via primary `cf_item_id`, deterministic publish/save synchronization, and mobile CTA-above-nav generation requirement. No schema, footer, runtime, or routing changes.
+- **2026-09-10** — Added the shared generation contract for semantic header/footer action links (`primary-cta`, `phone`, `email`). Actions remain AI-designed, outside menu markers, and never receive menu IDs. Confirmed the existing substring-based chrome extraction/publish path preserves the attributes without parser or runtime changes; added extraction regression assertions.
+
+- **2026-09-10** — Added HTML footer-menu ownership lifecycle parallel to header menus: shared footer marker constants, generator requirements, complete semantic footer extraction, first-publish footer import, publish-time canonical partial sync, scoped editor sync with stale-ID reconciliation/reorder/add/delete, marker fallback for legacy output, and focused pure-PHP regression coverage. No schema or runtime changes.
 
 - **2026-09-04** — Manus import pipeline: completed Manus site → ClickFuzz preview. Inspected Lenka Manus output: React SPA shell (~370 KB), body = `<manus-content-root>`, all content JS-rendered; no HTML/files in `task.detail` or `task.listMessages`. Required path: `website.publish` → fetch HTML from manus.space URL → normalize → deploy. New functions in `pitchsnap_generation_helper.php`: `clickfuzz_web_fetch_manus_html()` (HTTPS cURL, 2 MB cap, no retry), `clickfuzz_web_normalize_manus_html()` (rewrite root-relative assets to absolute Manus origin, strip platform/analytics scripts, remove ClickFuzz duplicate, remove Manus manifest/canonical/og:url), `clickfuzz_web_finalize_generated_html()` (shared: widget inject + validate + deploy_preview — replaces duplicated code in both Anthropic sync and fallback paths). Cron Phase 3 now calls fetch → normalize → finalize → `mark_generation_success(provider='manus')` instead of `mark_manus_complete`. Failure at any step marks generation failed — `manus.space` URL is never stored as `preview_url`. DB result is identical to Anthropic: `status=review_required`, `provider=manus`, `generation_result=HTML`, `preview_url=clickfuzz.com/previews/{token}/`.
 

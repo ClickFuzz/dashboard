@@ -26,6 +26,7 @@ if (!function_exists('base_url')) {
 }
 
 require_once __DIR__ . '/../helpers/pitchsnap_page_publish_helper.php';
+require_once __DIR__ . '/../helpers/pitchsnap_menu_helper.php';
 require_once __DIR__ . '/../helpers/pitchsnap_media_helper.php';
 require_once __DIR__ . '/../helpers/pitchsnap_domain_helper.php';
 
@@ -501,9 +502,15 @@ assert_true5(strpos($norm15r, 'hero') !== false,            'T15r: clean body-on
 // T16: Canonical site chrome extraction
 // ---------------------------------------------------------------------------
 $homepage_with_markers = '<!DOCTYPE html><html><head><title>Bobs Plumbing</title><meta charset="UTF-8"><link rel="stylesheet" href="/css/main.css"><style>.site{color:blue}</style></head><body>'
-    . '<header class="site-header"><nav class="main-nav"><ul>' . CF_NAV_START . '<li><a href="/">Home</a></li>' . CF_NAV_END . '</ul></nav></header>'
+    . '<header class="site-header"><nav class="main-nav"><ul>' . CF_NAV_START . '<li><a href="/">Home</a></li>' . CF_NAV_END . '</ul></nav>'
+    . '<div><a href="mailto:service@example.com" data-clickfuzz-action="email">Email Us</a>'
+    . '<a href="#contact" data-clickfuzz-action="primary-cta">Get an Estimate</a></div></header>'
     . '<main class="homepage-content"><section class="hero"><h1>We fix pipes</h1></section></main>'
-    . '<footer class="site-footer"><p>© 2024 Bobs Plumbing</p></footer>'
+    . '<footer class="site-footer"><nav data-clickfuzz-nav="footer"><ul>' . CF_FOOTER_NAV_START
+    . '<li><a href="/privacy">Privacy</a></li>' . CF_FOOTER_NAV_END . '</ul></nav>'
+    . '<a href="tel:+19707121924" data-clickfuzz-action="phone">Call (970) 712-1924</a>'
+    . '<p>© 2024 Bobs Plumbing</p></footer>'
+    . '<script id="after-footer">window.example=true;</script>'
     . '</body></html>';
 
 $chrome16 = clickfuzz_web_extract_site_chrome($homepage_with_markers);
@@ -521,11 +528,27 @@ assert_true5(strpos($chrome16['header'], CF_NAV_END) !== false,           'T16g:
 assert_true5(strpos($chrome16['header'], '</header>') !== false,          'T16g2: extracted header includes closing </header> tag');
 assert_false5(strpos($chrome16['header'], 'homepage-content') !== false,  'T16h: homepage body content excluded from header');
 assert_false5(strpos($chrome16['header'], 'site-footer') !== false,       'T16i: footer excluded from extracted header');
+assert_true5(strpos($chrome16['header'], 'data-clickfuzz-action="email"') !== false
+    && strpos($chrome16['header'], 'data-clickfuzz-action="primary-cta"') !== false,
+    'T16i2: header semantic action attributes survive chrome extraction');
+preg_match('/' . preg_quote(CF_NAV_START, '/') . '([\s\S]*?)' . preg_quote(CF_NAV_END, '/') . '/', $chrome16['header'], $header_markers16);
+assert_false5(strpos($header_markers16[1] ?? '', 'data-clickfuzz-action=') !== false,
+    'T16i3: header actions remain outside managed nav markers');
+assert_false5((bool) preg_match('/<a\b[^>]*data-clickfuzz-action=["\'][^"\']+["\'][^>]*data-clickfuzz-menu-id|<a\b[^>]*data-clickfuzz-menu-id[^>]*data-clickfuzz-action=/i', $chrome16['header']),
+    'T16i4: header actions do not receive menu IDs');
 
 // Footer extraction
 assert_true5(strpos($chrome16['footer'], 'site-footer') !== false,        'T16j: site footer extracted');
 assert_true5(strpos($chrome16['footer'], '© 2024') !== false,             'T16k: footer copyright text extracted');
 assert_false5(strpos($chrome16['footer'], 'homepage-content') !== false,  'T16l: homepage content not in footer');
+assert_false5(strpos($chrome16['footer'], 'after-footer') !== false,       'T16l2: content after closing footer excluded');
+assert_true5(strpos($chrome16['footer'], 'data-clickfuzz-action="phone"') !== false,
+    'T16l3: footer semantic action attribute survives chrome extraction');
+preg_match('/' . preg_quote(CF_FOOTER_NAV_START, '/') . '([\s\S]*?)' . preg_quote(CF_FOOTER_NAV_END, '/') . '/', $chrome16['footer'], $footer_markers16);
+assert_false5(strpos($footer_markers16[1] ?? '', 'data-clickfuzz-action=') !== false,
+    'T16l4: footer actions remain outside managed footer markers');
+assert_false5((bool) preg_match('/<a\b[^>]*data-clickfuzz-action=["\'][^"\']+["\'][^>]*data-clickfuzz-menu-id|<a\b[^>]*data-clickfuzz-menu-id[^>]*data-clickfuzz-action=/i', $chrome16['footer']),
+    'T16l5: footer actions do not receive menu IDs');
 
 // T16m: empty input returns all empty strings
 $chrome16_empty = clickfuzz_web_extract_site_chrome('');
@@ -719,6 +742,192 @@ assert_true5(strpos($preview_chrome20, 'Contact page body.') !== false,
     'T20k: body content preserved after normalization in preview render');
 assert_true5(strpos($preview_chrome20, 'cf-page-content') !== false,
     'T20l: cf-page-content wrapper present after AI chrome normalization');
+
+// ---------------------------------------------------------------------------
+// T21: Footer menu ownership and DOM-preserving synchronization
+// ---------------------------------------------------------------------------
+function make_menu_item5($data) {
+    $item = new stdClass();
+    $defaults = ['id'=>1, 'site_id'=>10, 'location'=>'footer', 'type'=>'custom',
+        'page_id'=>null, 'cf_item_id'=>'cf-item', 'html_element_id'=>null,
+        'label'=>'Item', 'url'=>'/', 'sort_order'=>1, 'target_blank'=>0];
+    foreach (array_merge($defaults, $data) as $key => $value) { $item->$key = $value; }
+    return $item;
+}
+
+$footer_html21 = '<footer class="site-footer">'
+    . '<nav class="social"><ul><li><a href="/services">Social service</a></li></ul></nav>'
+    . '<nav class="links" data-clickfuzz-nav="footer"><ul class="footer-list">'
+    . CF_FOOTER_NAV_START
+    . '<li class="footer-item"><a class="footer-link" href="/contact/">Old contact</a></li>'
+    . '<li class="footer-item"><a class="footer-link" href="/services">Old services</a></li>'
+    . CF_FOOTER_NAV_END
+    . '<li class="legal"><a href="/privacy">Privacy Policy</a></li>'
+    . '</ul></nav><a href="mailto:hello@example.com">hello@example.com</a></footer>';
+
+$footer_items21 = [
+    make_menu_item5(['id'=>2, 'cf_item_id'=>'services-cf', 'html_element_id'=>'services-id',
+        'label'=>'Services 1', 'url'=>'/services', 'sort_order'=>1]),
+    make_menu_item5(['id'=>1, 'cf_item_id'=>'contact-cf', 'html_element_id'=>'contact-id',
+        'label'=>'Contact Us', 'url'=>'/contact', 'sort_order'=>2]),
+    make_menu_item5(['id'=>3, 'cf_item_id'=>'team-cf', 'label'=>'Our Team', 'url'=>'/team', 'sort_order'=>3]),
+];
+
+$footer_sync21 = clickfuzz_web_sync_footer_menu_html($footer_html21, $footer_items21, 'https://example.com');
+assert_eq5($footer_sync21['error'], null, 'T21a: footer sync succeeds for marked attributed nav');
+assert_true5(strpos($footer_sync21['html'], 'data-clickfuzz-menu-id="services-id"') !== false,
+    'T21b: stale Services ID reattached by unique normalized href');
+assert_true5(strpos($footer_sync21['html'], 'data-clickfuzz-menu-id="contact-id"') !== false,
+    'T21c: trailing-slash href normalizes for stale ID reconciliation');
+assert_true5(strpos($footer_sync21['html'], '>Services 1</a>') !== false
+    && strpos($footer_sync21['html'], '>Contact Us</a>') !== false,
+    'T21d: managed footer labels update');
+assert_true5(strpos($footer_sync21['html'], 'services-id') < strpos($footer_sync21['html'], 'contact-id'),
+    'T21e: managed footer items reorder by sort order');
+assert_true5(isset($footer_sync21['id_map']['team-cf'])
+    && strpos($footer_sync21['html'], 'data-clickfuzz-menu-id="' . $footer_sync21['id_map']['team-cf'] . '"') !== false,
+    'T21f: new footer item clones existing structure and receives persistent ID');
+assert_true5(strpos($footer_sync21['html'], '<li class="legal"><a href="/privacy">Privacy Policy</a></li>') !== false
+    && strpos($footer_sync21['html'], '<nav class="social">') !== false
+    && strpos($footer_sync21['html'], 'mailto:hello@example.com') !== false,
+    'T21g: unrelated legal, social, and contact links remain unchanged');
+
+$delete_items21 = [make_menu_item5(['id'=>1, 'cf_item_id'=>'contact-cf', 'html_element_id'=>'contact-id',
+    'label'=>'Contact Us', 'url'=>'/contact', 'sort_order'=>1])];
+$delete_sync21 = clickfuzz_web_sync_footer_menu_html($footer_sync21['html'], $delete_items21, 'https://example.com');
+assert_true5($delete_sync21['error'] === null
+    && strpos($delete_sync21['html'], 'services-id') === false
+    && strpos($delete_sync21['html'], $footer_sync21['id_map']['team-cf']) === false
+    && strpos($delete_sync21['html'], 'Privacy Policy') !== false,
+    'T21h: deleted managed items are removed without touching unmanaged footer links');
+
+$ambiguous_html21 = '<footer><nav data-clickfuzz-nav="footer"><ul>' . CF_FOOTER_NAV_START
+    . '<li><a href="/services">One</a></li><li><a href="/services/">Two</a></li>'
+    . CF_FOOTER_NAV_END . '</ul></nav></footer>';
+$ambiguous_sync21 = clickfuzz_web_sync_footer_menu_html($ambiguous_html21, [$footer_items21[0]], 'https://example.com');
+assert_true5($ambiguous_sync21['error'] !== null && $ambiguous_sync21['html'] === $ambiguous_html21,
+    'T21i: duplicate normalized hrefs are not guessed and HTML remains unchanged');
+
+$marker_fallback21 = '<footer><nav class="social"><a href="/x">X</a></nav>'
+    . '<nav class="footer-links"><ul>' . CF_FOOTER_NAV_START
+    . '<li><a href="/contact">Contact</a></li>' . CF_FOOTER_NAV_END
+    . '</ul></nav></footer>';
+$marker_sync21 = clickfuzz_web_sync_footer_menu_html($marker_fallback21, [$delete_items21[0]], 'https://example.com');
+assert_true5($marker_sync21['error'] === null
+    && strpos($marker_sync21['html'], '<nav class="social"><a href="/x">X</a></nav>') !== false
+    && strpos($marker_sync21['html'], 'data-clickfuzz-menu-id="contact-id"') !== false,
+    'T21j: footer marker fallback selects its containing nav');
+
+$initial_item21 = make_menu_item5(['id'=>4, 'cf_item_id'=>'initial-cf', 'html_element_id'=>null,
+    'label'=>'Initial Link', 'url'=>'https://example.com/initial', 'sort_order'=>1]);
+$initial_html21 = '<footer><nav data-clickfuzz-nav="footer"><ul>' . CF_FOOTER_NAV_START
+    . '<li class="footer-item"><a class="footer-link" href="/initial/">Generated label</a></li>'
+    . CF_FOOTER_NAV_END . '</ul></nav></footer>';
+$initial_sync21 = clickfuzz_web_sync_footer_menu_html($initial_html21, [$initial_item21], 'https://example.com');
+assert_true5($initial_sync21['error'] === null
+    && isset($initial_sync21['id_map']['initial-cf'])
+    && substr_count($initial_sync21['html'], '<li class="footer-item">') === 1
+    && strpos($initial_sync21['html'], '>Initial Link</a>') !== false,
+    'T21k: first-publish item adopts same-site root-relative generated anchor without duplication');
+
+$unsafe_footer21 = '<footer><nav><ul><li><a href="/privacy">Privacy</a></li></ul></nav></footer>';
+$unsafe_sync21 = clickfuzz_web_sync_footer_menu_html($unsafe_footer21, $delete_items21, 'https://example.com');
+assert_true5($unsafe_sync21['error'] !== null && $unsafe_sync21['html'] === $unsafe_footer21,
+    'T21l: unmarked unattributed footer fails safely');
+
+$rendered_footer21 = clickfuzz_web_render_footer_nav_html([
+    ['url'=>'/contact', 'label'=>'Contact'],
+]);
+assert_true5(strpos($rendered_footer21, 'data-clickfuzz-nav="footer"') !== false
+    && strpos($rendered_footer21, '<ul>') < strpos($rendered_footer21, CF_FOOTER_NAV_START)
+    && strpos($rendered_footer21, CF_FOOTER_NAV_END) < strpos($rendered_footer21, '</ul>'),
+    'T21m: rendered footer markers wrap only li items inside the ul');
+
+$legacy_markers21 = '<footer>' . CF_FOOTER_NAV_START
+    . '<nav class="legacy-footer"><ul><li><a href="/contact">Contact</a></li></ul></nav>'
+    . CF_FOOTER_NAV_END . '</footer>';
+$legacy_sync21 = clickfuzz_web_sync_footer_menu_html($legacy_markers21, [$delete_items21[0]], 'https://example.com');
+assert_true5($legacy_sync21['error'] === null
+    && strpos($legacy_sync21['html'], 'data-clickfuzz-menu-id="contact-id"') !== false,
+    'T21n: legacy markers around footer nav remain supported');
+
+// ---------------------------------------------------------------------------
+// T22: Mobile nav is a rendering of the authoritative primary menu
+// ---------------------------------------------------------------------------
+$header_html22 = '<header class="site-header">'
+    . '<nav class="desktop-nav" data-clickfuzz-nav="primary"><ul>' . CF_NAV_START
+    . '<li class="desktop-item"><a href="/" data-clickfuzz-menu-id="home-element">Old Home</a></li>'
+    . '<li class="desktop-item"><a href="/services" data-clickfuzz-menu-id="services-element">Old Services</a></li>'
+    . CF_NAV_END . '</ul></nav>'
+    . '<button class="hamburger">Menu</button><div class="mobile-drawer">'
+    . '<a class="mobile-cta" href="/quote" data-clickfuzz-action="primary-cta">Get a Quote</a>'
+    . '<nav class="mobile-nav" data-clickfuzz-nav="mobile"><ul class="mobile-list">'
+    . CF_MOBILE_NAV_START
+    . '<li class="mobile-item"><a class="mobile-link" href="/" data-clickfuzz-menu-source-id="home-cf">Generated Home</a></li>'
+    . '<li class="mobile-item"><a class="mobile-link" href="/services" data-clickfuzz-menu-source-id="services-cf">Generated Services</a></li>'
+    . '<li class="mobile-item"><a class="mobile-link" href="/stale">Stale item</a></li>'
+    . CF_MOBILE_NAV_END
+    . '<li class="mobile-phone"><a href="tel:+15551234567" data-clickfuzz-action="phone">Call Now</a></li>'
+    . '</ul></nav></div></header>';
+
+$primary_items22 = [
+    make_menu_item5(['id'=>1, 'location'=>'primary', 'cf_item_id'=>'home-cf',
+        'html_element_id'=>'home-element', 'label'=>'Home', 'url'=>'/', 'sort_order'=>1]),
+    make_menu_item5(['id'=>2, 'location'=>'primary', 'cf_item_id'=>'services-cf',
+        'html_element_id'=>'services-element', 'label'=>'Services & Repair', 'url'=>'/repairs', 'sort_order'=>2]),
+    make_menu_item5(['id'=>3, 'location'=>'primary', 'cf_item_id'=>'contact-cf',
+        'html_element_id'=>null, 'label'=>'Contact', 'url'=>'/contact', 'sort_order'=>3]),
+];
+
+$mobile_sync22 = clickfuzz_web_sync_primary_menu_html($header_html22, $primary_items22, 'https://example.com');
+assert_eq5($mobile_sync22['error'], null, 'T22a: primary and mobile header sync succeeds');
+preg_match('/<nav\b[^>]*data-clickfuzz-nav="mobile"[^>]*>([\s\S]*?)<\/nav>/i', $mobile_sync22['html'], $mobile_nav22);
+$mobile_html22 = $mobile_nav22[1] ?? '';
+assert_true5(strpos($mobile_html22, CF_MOBILE_NAV_START) !== false
+    && strpos($mobile_html22, CF_MOBILE_NAV_END) !== false
+    && strpos($mobile_html22, CF_NAV_START) === false,
+    'T22b: mobile uses dedicated markers inside its ul');
+assert_true5(substr_count($mobile_html22, 'data-clickfuzz-menu-source-id=') === 3
+    && strpos($mobile_html22, 'data-clickfuzz-menu-id=') === false,
+    'T22c: mobile copies reference primary cf_item_id without duplicating desktop DOM IDs');
+assert_true5(strpos($mobile_html22, 'home-cf') < strpos($mobile_html22, 'services-cf')
+    && strpos($mobile_html22, 'services-cf') < strpos($mobile_html22, 'contact-cf'),
+    'T22d: mobile order follows primary sort_order and includes additions/Home');
+assert_true5(strpos($mobile_html22, 'Services &amp; Repair') !== false
+    && strpos($mobile_html22, 'href="/repairs"') !== false
+    && strpos($mobile_html22, 'Stale item') === false,
+    'T22e: mobile labels/URLs update and deleted generated extras are removed');
+assert_true5(substr_count($mobile_html22, 'class="mobile-item"') === 3
+    && substr_count($mobile_html22, 'class="mobile-link"') === 3,
+    'T22f: additions preserve AI-created mobile item/link classes');
+$cta_pos22 = strpos($mobile_sync22['html'], 'data-clickfuzz-action="primary-cta"');
+$mobile_nav_pos22 = strpos($mobile_sync22['html'], 'data-clickfuzz-nav="mobile"');
+preg_match('/' . preg_quote(CF_MOBILE_NAV_START, '/') . '([\s\S]*?)' . preg_quote(CF_MOBILE_NAV_END, '/') . '/', $mobile_sync22['html'], $mobile_markers22);
+assert_true5($cta_pos22 !== false && $cta_pos22 < $mobile_nav_pos22
+    && strpos($mobile_markers22[1] ?? '', 'data-clickfuzz-action=') === false
+    && strpos($mobile_html22, 'data-clickfuzz-action="phone"') !== false,
+    'T22g: mobile actions remain above/outside markers and are preserved');
+
+$primary_items22[2]->html_element_id = $mobile_sync22['id_map']['contact-cf'] ?? null;
+$primary_items22[2]->label = 'Request Service';
+$primary_items22[2]->url = '/request';
+$primary_items22[2]->sort_order = 1;
+$primary_items22[0]->sort_order = 2;
+$second_items22 = [$primary_items22[2], $primary_items22[0]];
+$mobile_resync22 = clickfuzz_web_sync_primary_menu_html($mobile_sync22['html'], $second_items22, 'https://example.com');
+preg_match('/<nav\b[^>]*data-clickfuzz-nav="mobile"[^>]*>([\s\S]*?)<\/nav>/i', $mobile_resync22['html'], $mobile_nav_resync22);
+$mobile_resync_html22 = $mobile_nav_resync22[1] ?? '';
+assert_true5(strpos($mobile_resync_html22, 'contact-cf') < strpos($mobile_resync_html22, 'home-cf')
+    && strpos($mobile_resync_html22, 'services-cf') === false,
+    'T22h: primary reorder/delete are mirrored to mobile');
+assert_true5(strpos($mobile_resync_html22, '>Request Service</a>') !== false
+    && strpos($mobile_resync_html22, 'href="/request"') !== false,
+    'T22i: source identity allows simultaneous mobile rename and URL change');
+
+$empty_mobile22 = _cf_sync_nav_region($mobile_resync22['html'], 'mobile', [], 'https://example.com');
+preg_match('/' . preg_quote(CF_MOBILE_NAV_START, '/') . '([\s\S]*?)' . preg_quote(CF_MOBILE_NAV_END, '/') . '/', $empty_mobile22, $empty_markers22);
+assert_true5(trim($empty_markers22[1] ?? 'not-empty') === '',
+    'T22j: an empty primary menu produces an empty marked mobile region');
 
 // ---------------------------------------------------------------------------
 // DB-dependent, filesystem, and API tests (listed for documentation)
