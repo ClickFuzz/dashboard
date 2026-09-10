@@ -23,6 +23,15 @@ require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php
 require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
 require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
 
+$html_requirements = clickfuzz_web_html_output_requirements();
+if (strpos($html_requirements, 'data-clickfuzz-nav="mobile"') === false
+    || strpos($html_requirements, '<!-- cf-mobile-nav-start -->') === false
+    || strpos($html_requirements, '<!-- cf-mobile-nav-end -->') === false
+    || strpos($html_requirements, 'ABOVE the <nav data-clickfuzz-nav="mobile">') === false) {
+    fwrite(STDERR, "Shared generation requirements are missing the mobile-nav/CTA contract.\n");
+    exit(1);
+}
+
 // ── Tiny test framework ───────────────────────────────────────────────────
 
 $pass = 0;

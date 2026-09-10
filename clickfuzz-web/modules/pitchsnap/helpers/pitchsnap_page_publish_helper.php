@@ -4,6 +4,8 @@ defined('BASEPATH') or exit('No direct script access allowed');
 // Nav HTML markers — allow deterministic nav updates in static HTML files
 define('CF_NAV_START', '<!-- cf-nav-start -->');
 define('CF_NAV_END',   '<!-- cf-nav-end -->');
+define('CF_MOBILE_NAV_START', '<!-- cf-mobile-nav-start -->');
+define('CF_MOBILE_NAV_END',   '<!-- cf-mobile-nav-end -->');
 define('CF_FOOTER_NAV_START', '<!-- cf-footer-nav-start -->');
 define('CF_FOOTER_NAV_END',   '<!-- cf-footer-nav-end -->');
 

@@ -666,6 +666,26 @@ function clickfuzz_web_publish_site($site_id)
     }
     clickfuzz_web_update_all_site_navs($_sync_dir, $_sync_real_dir, $_sync_pub, $_sync_indexed, $_sync_nav_html);
 
+    // The desktop primary region is now canonical. Re-read the authoritative
+    // rows (including any html_element_ids assigned above), then render the
+    // mobile region from those same rows. Mobile is never an import/DB source.
+    $_sync_menus = $CI->pitchsnap_model->get_menu_items_for_site($site_id);
+    $_header_file = $_sync_dir . '/_cf/header.html';
+    if (file_exists($_header_file)) {
+        $_header_html = @file_get_contents($_header_file);
+        if ($_header_html !== false) {
+            $_header_sync = clickfuzz_web_sync_primary_menu_html($_header_html, $_sync_menus, $_sync_base);
+            if (empty($_header_sync['error'])) {
+                $_header_put = clickfuzz_web_site_put($slug, '_cf/header.html', $_header_sync['html']);
+                if (!$_header_put['success']) {
+                    log_message('error', 'ClickFuzz mobile menu publish sync write failed: ' . $_header_put['error']);
+                }
+            } else {
+                log_message('error', 'ClickFuzz mobile menu publish sync skipped: ' . $_header_sync['error']);
+            }
+        }
+    }
+
     // Footer chrome has the same ownership lifecycle as the header: generation
     // supplies the wrapper/nav/ul design, then stored ClickFuzz menu records are
     // reapplied to the canonical partial immediately after every publish.
@@ -1041,7 +1061,12 @@ SEMANTIC LAYOUT — use these exact elements with no exceptions:
 — ClickFuzz menu markers must be placed INSIDE the <ul>, wrapping only the <li> items: place <!-- cf-nav-start --> immediately after the <ul> opening tag (before the first <li>) and <!-- cf-nav-end --> immediately before the </ul> closing tag (after the last <li>). Do NOT place markers outside <nav> or outside <ul>.
   Example: <nav data-clickfuzz-nav="primary" class="..."><ul class="..."><!-- cf-nav-start --><li>…</li><!-- cf-nav-end --></ul></nav>
 — Every nav link must have a real href value (absolute URL or root-relative path like /about). Do not use "#" or "javascript:void(0)" as the final href. Do not use <button> elements as nav links.
-— Mobile hamburger toggle is allowed using CSS or minimal JS, but the underlying <a> links must be present in the DOM with real hrefs. The mobile panel MUST be a descendant of <header> — do NOT place any mobile nav element outside <header>. If the mobile panel uses a <nav> element, add data-clickfuzz-nav="mobile" to it.
+— Mobile hamburger toggle is allowed using CSS or minimal JS, but the underlying <a> links must be present in the DOM with real hrefs. The complete mobile panel/drawer and all mobile navigation UI MUST be descendants of the same single <header> — never close </header> before the mobile panel.
+— The mobile menu is a rendering of the SAME navigation destinations as the desktop primary menu. Use the same labels, hrefs, and order. Do not invent or maintain an independent mobile menu.
+— The mobile navigation MUST use <nav data-clickfuzz-nav="mobile" ...> with exactly one <ul> containing its editable <li><a> items. The AI still owns all mobile drawer wrappers, classes, layout, styling, and controls.
+— Mobile menu markers must be placed INSIDE the mobile <ul>, wrapping only its editable <li> items: <!-- cf-mobile-nav-start --> immediately after the <ul> opening tag and <!-- cf-mobile-nav-end --> immediately before </ul>. Never wrap the <nav>, <ul>, drawer wrappers, hamburger controls, CTA, phone, or email actions in these markers. Do not reuse cf-nav-start/end for mobile.
+  Example: <nav data-clickfuzz-nav="mobile" class="..."><ul class="..."><!-- cf-mobile-nav-start --><li><a href="...">Label</a></li><!-- cf-mobile-nav-end --></ul></nav>
+— Do not add data-clickfuzz-menu-id or data-clickfuzz-menu-source-id during generation. ClickFuzz adds mobile source identity during publish synchronization.
 — <main> element containing the primary page content, sections, and hero areas.
 — <footer> element (not a div) as a direct child of <body> (or its outermost wrapper). The footer remains fully AI-designed and may contain contact information, copyright, social links, legal text, and other content around its editable navigation.
 — The one editable footer menu MUST use <nav data-clickfuzz-nav="footer" ...><ul ...>...</ul></nav>. Choose any classes, wrappers, and layout needed for the design; do not mark social icons, phone/email links, copyright/legal text, or other unrelated footer anchors as editable menu items.
@@ -1052,6 +1077,7 @@ SEMANTIC LAYOUT — use these exact elements with no exceptions:
 SPECIAL ACTION LINKS / BUTTONS:
 — Prominent action links that are not normal site navigation must remain OUTSIDE both ClickFuzz-managed menu regions: <!-- cf-nav-start -->…<!-- cf-nav-end --> and <!-- cf-footer-nav-start -->…<!-- cf-footer-nav-end -->.
 — Add data-clickfuzz-action="primary-cta" to the site's main conversion action, regardless of its visible wording (for example: Get a Quote, Get an Estimate, Request Service, Book Now, or Schedule Service).
+— If the header has a primary conversion CTA, repeat that CTA near the TOP of the opened mobile panel, ABOVE the <nav data-clickfuzz-nav="mobile"> list, so it is immediately visible without scrolling. Give the mobile copy data-clickfuzz-action="primary-cta" too. It must remain outside cf-mobile-nav-start/end. A desktop-header CTA and a mobile-panel copy are expected.
 — Add data-clickfuzz-action="phone" to an action that initiates a phone call.
 — Add data-clickfuzz-action="email" to an action that initiates an email.
 — Choose action type from the link's purpose, not its visible label. Keep visible wording specific to the business and page context.

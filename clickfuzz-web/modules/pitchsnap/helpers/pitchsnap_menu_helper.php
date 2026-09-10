@@ -124,7 +124,11 @@ function clickfuzz_web_sync_primary_menu_html($html, array $menu_items, $base_ur
     $items = array_values($items);
 
     if (empty($items)) {
-        return ['html' => $html, 'id_map' => [], 'error' => null];
+        return [
+            'html'   => _cf_sync_nav_region($html, 'mobile', [], $base_url),
+            'id_map' => [],
+            'error'  => null,
+        ];
     }
 
     // Locate <header> and <nav> within it
@@ -704,38 +708,116 @@ function _cf_menu_clone_nav_item($nav_html, $url, $label, $new_element_id, $targ
 }
 
 /**
- * Syncs a nav region identified by data-clickfuzz-nav="$nav_attr".
- * Matches <li> items to $items by normalized href, updates label/href, reorders.
- * Preserves AI-generated <li>/<a> classes. Returns $html unchanged on any mismatch.
+ * Rebuild a rendered nav region from authoritative menu rows.
+ *
+ * Mobile items deliberately use data-clickfuzz-menu-source-id (the primary
+ * row's cf_item_id), not the desktop data-clickfuzz-menu-id DOM identity.
+ * Existing AI-created nav/ul/li/a classes and surrounding drawer structure are
+ * retained. Only the li items inside the mobile ul are managed.
  */
 function _cf_sync_nav_region(string $html, string $nav_attr, array $items, string $base_url): string
 {
-    if (empty($items)) { return $html; }
+    if ($nav_attr !== 'mobile') { return $html; }
+    if (!defined('CF_MOBILE_NAV_START') || !defined('CF_MOBILE_NAV_END')) {
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
+    }
+
     $pat = '/<nav\b[^>]*\bdata-clickfuzz-nav="' . preg_quote($nav_attr, '/') . '"[^>]*>([\s\S]*?)<\/nav>/i';
     if (!preg_match($pat, $html, $nm, PREG_OFFSET_CAPTURE)) { return $html; }
     $nav_offset = $nm[0][1];
     $nav_full   = $nm[0][0];
     $nav_inner  = $nm[1][0];
     if (!preg_match('/(<ul\b[^>]*>)([\s\S]*)(<\/ul>)/is', $nav_inner, $um)) { return $html; }
-    $li_by_href = [];
-    preg_match_all('/(<li\b[\s\S]*?<\/li>)/i', $um[2], $lim);
-    foreach ($lim[1] as $li) {
-        if (preg_match('/\bhref="([^"]+)"/', $li, $hm)) { $li_by_href[rtrim($hm[1], '/')] = $li; }
+
+    $editable_html = $um[2];
+    $has_mobile_markers = preg_match(
+        '/' . preg_quote(CF_MOBILE_NAV_START, '/') . '([\s\S]*?)' . preg_quote(CF_MOBILE_NAV_END, '/') . '/i',
+        $um[2],
+        $marker_match
+    );
+    if ($has_mobile_markers) {
+        $editable_html = $marker_match[1];
     }
+
+    $li_by_source = [];
+    $li_by_href   = [];
+    $templates    = [];
+    preg_match_all('/(<li\b[\s\S]*?<\/li>)/i', $editable_html, $lim);
+    foreach ($lim[1] as $li) {
+        if (!preg_match('/<a\b[^>]*\bhref="([^"]+)"[^>]*>[\s\S]*?<\/a>/i', $li, $anchor_match)) {
+            continue;
+        }
+        $templates[] = $li;
+        if (preg_match('/\bdata-clickfuzz-menu-source-id="([^"]+)"/i', $li, $source_match)) {
+            $li_by_source[$source_match[1]] = $li;
+        }
+        $href_key = _cf_menu_normalize_href($anchor_match[1], $base_url);
+        if ($href_key !== '') {
+            $li_by_href[$href_key][] = $li;
+        }
+    }
+
+    $template = !empty($templates) ? end($templates) : '<li><a href=""></a></li>';
     $new_lis = [];
     foreach ($items as $mi) {
         $url = _cf_menu_resolve_item_url($mi, $base_url);
-        $key = rtrim($url, '/');
-        if (!isset($li_by_href[$key])) { return $html; }
-        $li = preg_replace('/\bhref="[^"]*"/', 'href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '"', $li_by_href[$key]);
-        $li = preg_replace_callback('/(<a\b[^>]*>)([\s\S]*?)(<\/a>)/i',
-            fn($m) => $m[1] . htmlspecialchars($mi->label, ENT_QUOTES, 'UTF-8') . $m[3], $li);
+        $key = _cf_menu_normalize_href($url, $base_url);
+        $source_id = (string) ($mi->cf_item_id ?? '');
+
+        if ($source_id !== '' && isset($li_by_source[$source_id])) {
+            $li = $li_by_source[$source_id];
+        } elseif ($key !== '' && isset($li_by_href[$key]) && count($li_by_href[$key]) === 1) {
+            $li = $li_by_href[$key][0];
+        } else {
+            $li = $template;
+        }
+
+        $url_escaped    = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+        $label_escaped  = htmlspecialchars($mi->label, ENT_QUOTES, 'UTF-8');
+        $source_escaped = htmlspecialchars($source_id, ENT_QUOTES, 'UTF-8');
+        $target_blank   = !empty($mi->target_blank);
+
+        $li = preg_replace_callback('/<a\b([^>]*)>([\s\S]*?)<\/a>/i', function ($anchor) use (
+            $url_escaped,
+            $label_escaped,
+            $source_escaped,
+            $target_blank
+        ) {
+            $attrs = preg_replace('/\s*\bdata-clickfuzz-menu-id="[^"]*"/i', '', $anchor[1]);
+            $attrs = preg_replace('/\s*\bdata-clickfuzz-menu-source-id="[^"]*"/i', '', $attrs);
+            if (preg_match('/\bhref="[^"]*"/i', $attrs)) {
+                $attrs = preg_replace('/\bhref="[^"]*"/i', 'href="' . $url_escaped . '"', $attrs, 1);
+            } else {
+                $attrs .= ' href="' . $url_escaped . '"';
+            }
+            $attrs = preg_replace('/\s*\btarget="[^"]*"/i', '', $attrs);
+            $attrs = preg_replace('/\s*\brel="noopener[^\"]*"/i', '', $attrs);
+            if ($source_escaped !== '') {
+                $attrs .= ' data-clickfuzz-menu-source-id="' . $source_escaped . '"';
+            }
+            if ($target_blank) {
+                $attrs .= ' target="_blank" rel="noopener noreferrer"';
+            }
+            return '<a' . $attrs . '>' . $label_escaped . '</a>';
+        }, $li, 1);
         $new_lis[] = $li;
     }
-    $has_markers  = strpos($um[2], CF_NAV_START) !== false;
-    $new_ul_inner = $has_markers
-        ? "\n" . CF_NAV_START . "\n" . implode("\n", $new_lis) . "\n" . CF_NAV_END . "\n"
-        : "\n" . implode("\n", $new_lis) . "\n";
+
+    $managed_block = CF_MOBILE_NAV_START;
+    if (!empty($new_lis)) {
+        $managed_block .= "\n" . implode("\n", $new_lis);
+    }
+    $managed_block .= "\n" . CF_MOBILE_NAV_END;
+    if ($has_mobile_markers) {
+        $new_ul_inner = preg_replace(
+            '/' . preg_quote(CF_MOBILE_NAV_START, '/') . '[\s\S]*?' . preg_quote(CF_MOBILE_NAV_END, '/') . '/i',
+            $managed_block,
+            $um[2],
+            1
+        );
+    } else {
+        $new_ul_inner = "\n" . $managed_block . "\n";
+    }
     $new_nav_inner = str_replace($um[0], $um[1] . $new_ul_inner . $um[3], $nav_inner);
     $new_nav_full  = str_replace($nav_inner, $new_nav_inner, $nav_full);
     return substr_replace($html, $new_nav_full, $nav_offset, strlen($nav_full));

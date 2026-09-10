@@ -69,6 +69,7 @@ Core pipeline is implemented and confirmed working in production. Both Anthropic
 
 ## Implemented / Needs Retesting
 
+- **Mobile primary-nav mirror (2026-09-10):** shared generation rules now require a `data-clickfuzz-nav="mobile"` nav inside the single header, dedicated `cf-mobile-nav-start/end` markers around only its `<li>` items, and a duplicated primary CTA above the list when the header has one. Publish and Menu Editor sync rebuild that marked region from the authoritative sorted primary DB rows; mobile anchors reference `cf_item_id` through `data-clickfuzz-menu-source-id` and never register separate menu rows. Focused pure-PHP coverage added for Home/add/rename/URL/reorder/delete/empty state, marker boundaries, action preservation, and AI class preservation. Local execution is pending because this worktree has no PHP binary; `ps-60-6068` must be regenerated after deployment for browser acceptance.
 - Test D: Enter real API key → trigger cron → confirm `review_required` + HTML output (was in PASSDOWN as planned, not confirmed since last schema changes)
 - Test A: Settings UI — API key not exposed in HTML source
 - Test F: Regenerate button → new record with `parent_redesign_id`
@@ -300,6 +301,7 @@ All phases (1–5) deployed to production (2026-08-26). DB migrated to v17 (v16 
 
 ## History
 
+- **2026-09-10** — Implemented mobile navigation as a one-way mirror of primary Menu Editor records: mandatory generated mobile nav hook/markers, mobile source identity via primary `cf_item_id`, deterministic publish/save synchronization, and mobile CTA-above-nav generation requirement. No schema, footer, runtime, or routing changes.
 - **2026-09-10** — Added the shared generation contract for semantic header/footer action links (`primary-cta`, `phone`, `email`). Actions remain AI-designed, outside menu markers, and never receive menu IDs. Confirmed the existing substring-based chrome extraction/publish path preserves the attributes without parser or runtime changes; added extraction regression assertions.
 
 - **2026-09-10** — Added HTML footer-menu ownership lifecycle parallel to header menus: shared footer marker constants, generator requirements, complete semantic footer extraction, first-publish footer import, publish-time canonical partial sync, scoped editor sync with stale-ID reconciliation/reorder/add/delete, marker fallback for legacy output, and focused pure-PHP regression coverage. No schema or runtime changes.

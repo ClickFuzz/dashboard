@@ -852,6 +852,84 @@ assert_true5($legacy_sync21['error'] === null
     'T21n: legacy markers around footer nav remain supported');
 
 // ---------------------------------------------------------------------------
+// T22: Mobile nav is a rendering of the authoritative primary menu
+// ---------------------------------------------------------------------------
+$header_html22 = '<header class="site-header">'
+    . '<nav class="desktop-nav" data-clickfuzz-nav="primary"><ul>' . CF_NAV_START
+    . '<li class="desktop-item"><a href="/" data-clickfuzz-menu-id="home-element">Old Home</a></li>'
+    . '<li class="desktop-item"><a href="/services" data-clickfuzz-menu-id="services-element">Old Services</a></li>'
+    . CF_NAV_END . '</ul></nav>'
+    . '<button class="hamburger">Menu</button><div class="mobile-drawer">'
+    . '<a class="mobile-cta" href="/quote" data-clickfuzz-action="primary-cta">Get a Quote</a>'
+    . '<nav class="mobile-nav" data-clickfuzz-nav="mobile"><ul class="mobile-list">'
+    . CF_MOBILE_NAV_START
+    . '<li class="mobile-item"><a class="mobile-link" href="/" data-clickfuzz-menu-source-id="home-cf">Generated Home</a></li>'
+    . '<li class="mobile-item"><a class="mobile-link" href="/services" data-clickfuzz-menu-source-id="services-cf">Generated Services</a></li>'
+    . '<li class="mobile-item"><a class="mobile-link" href="/stale">Stale item</a></li>'
+    . CF_MOBILE_NAV_END
+    . '<li class="mobile-phone"><a href="tel:+15551234567" data-clickfuzz-action="phone">Call Now</a></li>'
+    . '</ul></nav></div></header>';
+
+$primary_items22 = [
+    make_menu_item5(['id'=>1, 'location'=>'primary', 'cf_item_id'=>'home-cf',
+        'html_element_id'=>'home-element', 'label'=>'Home', 'url'=>'/', 'sort_order'=>1]),
+    make_menu_item5(['id'=>2, 'location'=>'primary', 'cf_item_id'=>'services-cf',
+        'html_element_id'=>'services-element', 'label'=>'Services & Repair', 'url'=>'/repairs', 'sort_order'=>2]),
+    make_menu_item5(['id'=>3, 'location'=>'primary', 'cf_item_id'=>'contact-cf',
+        'html_element_id'=>null, 'label'=>'Contact', 'url'=>'/contact', 'sort_order'=>3]),
+];
+
+$mobile_sync22 = clickfuzz_web_sync_primary_menu_html($header_html22, $primary_items22, 'https://example.com');
+assert_eq5($mobile_sync22['error'], null, 'T22a: primary and mobile header sync succeeds');
+preg_match('/<nav\b[^>]*data-clickfuzz-nav="mobile"[^>]*>([\s\S]*?)<\/nav>/i', $mobile_sync22['html'], $mobile_nav22);
+$mobile_html22 = $mobile_nav22[1] ?? '';
+assert_true5(strpos($mobile_html22, CF_MOBILE_NAV_START) !== false
+    && strpos($mobile_html22, CF_MOBILE_NAV_END) !== false
+    && strpos($mobile_html22, CF_NAV_START) === false,
+    'T22b: mobile uses dedicated markers inside its ul');
+assert_true5(substr_count($mobile_html22, 'data-clickfuzz-menu-source-id=') === 3
+    && strpos($mobile_html22, 'data-clickfuzz-menu-id=') === false,
+    'T22c: mobile copies reference primary cf_item_id without duplicating desktop DOM IDs');
+assert_true5(strpos($mobile_html22, 'home-cf') < strpos($mobile_html22, 'services-cf')
+    && strpos($mobile_html22, 'services-cf') < strpos($mobile_html22, 'contact-cf'),
+    'T22d: mobile order follows primary sort_order and includes additions/Home');
+assert_true5(strpos($mobile_html22, 'Services &amp; Repair') !== false
+    && strpos($mobile_html22, 'href="/repairs"') !== false
+    && strpos($mobile_html22, 'Stale item') === false,
+    'T22e: mobile labels/URLs update and deleted generated extras are removed');
+assert_true5(substr_count($mobile_html22, 'class="mobile-item"') === 3
+    && substr_count($mobile_html22, 'class="mobile-link"') === 3,
+    'T22f: additions preserve AI-created mobile item/link classes');
+$cta_pos22 = strpos($mobile_sync22['html'], 'data-clickfuzz-action="primary-cta"');
+$mobile_nav_pos22 = strpos($mobile_sync22['html'], 'data-clickfuzz-nav="mobile"');
+preg_match('/' . preg_quote(CF_MOBILE_NAV_START, '/') . '([\s\S]*?)' . preg_quote(CF_MOBILE_NAV_END, '/') . '/', $mobile_sync22['html'], $mobile_markers22);
+assert_true5($cta_pos22 !== false && $cta_pos22 < $mobile_nav_pos22
+    && strpos($mobile_markers22[1] ?? '', 'data-clickfuzz-action=') === false
+    && strpos($mobile_html22, 'data-clickfuzz-action="phone"') !== false,
+    'T22g: mobile actions remain above/outside markers and are preserved');
+
+$primary_items22[2]->html_element_id = $mobile_sync22['id_map']['contact-cf'] ?? null;
+$primary_items22[2]->label = 'Request Service';
+$primary_items22[2]->url = '/request';
+$primary_items22[2]->sort_order = 1;
+$primary_items22[0]->sort_order = 2;
+$second_items22 = [$primary_items22[2], $primary_items22[0]];
+$mobile_resync22 = clickfuzz_web_sync_primary_menu_html($mobile_sync22['html'], $second_items22, 'https://example.com');
+preg_match('/<nav\b[^>]*data-clickfuzz-nav="mobile"[^>]*>([\s\S]*?)<\/nav>/i', $mobile_resync22['html'], $mobile_nav_resync22);
+$mobile_resync_html22 = $mobile_nav_resync22[1] ?? '';
+assert_true5(strpos($mobile_resync_html22, 'contact-cf') < strpos($mobile_resync_html22, 'home-cf')
+    && strpos($mobile_resync_html22, 'services-cf') === false,
+    'T22h: primary reorder/delete are mirrored to mobile');
+assert_true5(strpos($mobile_resync_html22, '>Request Service</a>') !== false
+    && strpos($mobile_resync_html22, 'href="/request"') !== false,
+    'T22i: source identity allows simultaneous mobile rename and URL change');
+
+$empty_mobile22 = _cf_sync_nav_region($mobile_resync22['html'], 'mobile', [], 'https://example.com');
+preg_match('/' . preg_quote(CF_MOBILE_NAV_START, '/') . '([\s\S]*?)' . preg_quote(CF_MOBILE_NAV_END, '/') . '/', $empty_mobile22, $empty_markers22);
+assert_true5(trim($empty_markers22[1] ?? 'not-empty') === '',
+    'T22j: an empty primary menu produces an empty marked mobile region');
+
+// ---------------------------------------------------------------------------
 // DB-dependent, filesystem, and API tests (listed for documentation)
 // ---------------------------------------------------------------------------
 t_skip5('DB: eligible page -> page_publish HTML -> published successfully',                 'needs DB + filesystem');
