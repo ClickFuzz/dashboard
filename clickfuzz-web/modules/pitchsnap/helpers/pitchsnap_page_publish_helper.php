@@ -252,14 +252,15 @@ function clickfuzz_web_render_nav_with_menu_ids(array $primary_items, $home_url)
     $lines[] = CF_NAV_START;
     $lines[] = '<nav class="cf-site-nav" aria-label="Primary">';
     $lines[] = '<ul>';
-    $lines[] = '<li><a href="' . htmlspecialchars(rtrim($home_url, '/') . '/', ENT_QUOTES, 'UTF-8') . '">Home</a></li>';
 
     foreach ($primary_items as $item) {
         $url   = htmlspecialchars($item['url'], ENT_QUOTES, 'UTF-8');
         $label = htmlspecialchars($item['label'], ENT_QUOTES, 'UTF-8');
         $cf_id = isset($item['item']->cf_item_id) ? (string) $item['item']->cf_item_id : '';
         if ($cf_id) {
-            $eid         = clickfuzz_web_generate_uuid();
+            $eid         = !empty($item['item']->html_element_id)
+                ? (string) $item['item']->html_element_id
+                : clickfuzz_web_generate_uuid();
             $id_map[$cf_id] = $eid;
             $data_attr   = ' data-clickfuzz-menu-id="' . htmlspecialchars($eid, ENT_QUOTES, 'UTF-8') . '"';
         } else {
@@ -273,7 +274,9 @@ function clickfuzz_web_render_nav_with_menu_ids(array $primary_items, $home_url)
                 $clabel  = htmlspecialchars($child['label'], ENT_QUOTES, 'UTF-8');
                 $c_cf_id = isset($child['item']->cf_item_id) ? (string) $child['item']->cf_item_id : '';
                 if ($c_cf_id) {
-                    $c_eid         = clickfuzz_web_generate_uuid();
+                    $c_eid         = !empty($child['item']->html_element_id)
+                        ? (string) $child['item']->html_element_id
+                        : clickfuzz_web_generate_uuid();
                     $id_map[$c_cf_id] = $c_eid;
                     $c_data_attr   = ' data-clickfuzz-menu-id="' . htmlspecialchars($c_eid, ENT_QUOTES, 'UTF-8') . '"';
                 } else {

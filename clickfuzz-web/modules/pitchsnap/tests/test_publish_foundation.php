@@ -14,7 +14,7 @@ defined('FCPATH')   or define('FCPATH', dirname(__DIR__, 3) . '/');
 // ── Minimal stubs for CodeIgniter globals ─────────────────────────────────
 
 if (!function_exists('get_instance')) {
-    function get_instance() { return null; }
+    function get_instance() { return $GLOBALS['clickfuzz_test_ci'] ?? null; }
 }
 
 // ── Load helpers under test ───────────────────────────────────────────────
@@ -153,6 +153,16 @@ ok(strpos($render['html'], '<!-- cf-nav-end -->')   !== false, '3h: HTML has cf-
 ok(strpos($render['html'], 'Services') !== false,     '3i: "Services" label present');
 ok(strpos($render['html'], '#services') !== false,    '3j: "#services" anchor href preserved');
 ok(strpos($render['html'], 'tel:+15551234567') !== false, '3k: tel: href preserved');
+eq(substr_count($render['html'], '>Home</a>'), 1,
+    '3k2: DB-backed Home renders exactly once');
+ok(strpos($render['html'], 'href="/" data-clickfuzz-menu-id="' . $render['id_map']['cf-id-home'] . '"') !== false,
+    '3k3: DB-backed Home receives its managed menu ID');
+
+$persistent_home = make_nav_item('cf-id-persistent-home', 'Start', '/');
+$persistent_home['item']->html_element_id = 'existing-home-element-id';
+$persistent_render = clickfuzz_web_render_nav_with_menu_ids([$persistent_home], 'https://example.com/');
+eq($persistent_render['id_map']['cf-id-persistent-home'], 'existing-home-element-id',
+    '3k4: DB-backed renderer reuses the existing persistent element ID');
 
 // Items without cf_item_id should not get an attribute
 $no_id_items = [
@@ -192,6 +202,77 @@ $empty_import = clickfuzz_web_import_menu_from_html(1, '<html><body></body></htm
 ok(isset($empty_import['created']),  '5a: import_menu_from_html returns created key');
 ok(isset($empty_import['error']),    '5b: import_menu_from_html returns error key');
 eq($empty_import['created'], 0, '5c: import from empty HTML creates 0 items');
+
+$strict_marker_html = '<header><a href="/" class="logo">Logo</a><nav><ul>'
+    . '<li><a href="/outside">Outside</a></li>' . CF_NAV_START
+    . '<li><a href="/">Home</a></li><li><a href="#about">About</a></li>'
+    . '<li><a href="tel:+15551234567" data-clickfuzz-action="phone">Call</a></li>'
+    . CF_NAV_END . '<li><a href="/legal">Legal</a></li></ul></nav>'
+    . '<a href="#contact" data-clickfuzz-action="primary-cta">Quote</a></header>';
+$strict_items = _cf_menu_extract_primary_marker_items($strict_marker_html);
+eq(count($strict_items), 2, '5d: only ordinary marker-region links are eligible for adoption');
+eq($strict_items[0]['url'], '/', '5e: root Home link is extracted without label special-casing');
+eq($strict_items[1]['url'], '#about', '5f: normal anchor navigation is extracted');
+
+// Exercise the real import reconciliation against an in-memory model. Begin
+// with About already managed, then adopt the generated root link ahead of it.
+$test_model = new class {
+    public $rows = [];
+    private $next_id = 2;
+
+    public function __construct() {
+        $this->rows[] = (object) [
+            'id' => 1, 'site_id' => 1, 'location' => 'primary', 'type' => 'custom',
+            'page_id' => null, 'cf_item_id' => 'existing-about-cf-id',
+            'html_element_id' => 'existing-about-element-id', 'label' => 'About',
+            'url' => '#about', 'parent_id' => null, 'sort_order' => 1, 'target_blank' => 0,
+        ];
+    }
+    public function get_menu_items_for_site($site_id, $location = null) {
+        $rows = array_values(array_filter($this->rows, fn($row) => (int) $row->site_id === (int) $site_id
+            && ($location === null || $row->location === $location)));
+        usort($rows, fn($a, $b) => ($a->sort_order <=> $b->sort_order) ?: ($a->id <=> $b->id));
+        return $rows;
+    }
+    public function create_menu_item(array $data) {
+        $data['id'] = $this->next_id++;
+        $this->rows[] = (object) $data;
+        return $data['id'];
+    }
+    public function update_menu_item($id, array $data) {
+        foreach ($this->rows as $row) {
+            if ((int) $row->id !== (int) $id) { continue; }
+            foreach ($data as $key => $value) { $row->$key = $value; }
+            return true;
+        }
+        return false;
+    }
+};
+$GLOBALS['clickfuzz_test_ci'] = (object) ['pitchsnap_model' => $test_model];
+
+$adoption_html = '<header><nav><ul>' . CF_NAV_START
+    . '<li><a href="/">Home</a></li>'
+    . '<li><a href="#about">About generated label</a></li>'
+    . CF_NAV_END . '</ul></nav></header>';
+$first_adoption = clickfuzz_web_import_menu_from_html(1, $adoption_html, [], 'primary', 'https://example.com');
+eq($first_adoption['created'], 1, '5g: untagged root link is adopted once');
+eq($first_adoption['matched'], 1, '5h: existing About row is reused by normalized href');
+$adopted_rows = $test_model->get_menu_items_for_site(1, 'primary');
+eq(count($adopted_rows), 2, '5i: adoption produces exactly two managed rows');
+eq($adopted_rows[0]->url, '/', '5j: adopted root link receives first sort position');
+ok(!empty($adopted_rows[0]->cf_item_id) && !empty($adopted_rows[0]->html_element_id),
+    '5k: adopted root link receives both persistent IDs');
+
+$repeat_html = '<header><nav><ul>' . CF_NAV_START
+    . '<li><a href="https://example.com/">Start</a></li>'
+    . '<li><a href="#about">About regenerated</a></li>'
+    . CF_NAV_END . '</ul></nav></header>';
+$repeat_adoption = clickfuzz_web_import_menu_from_html(1, $repeat_html, [], 'primary', 'https://example.com');
+eq($repeat_adoption['created'], 0, '5l: repeated publish creates no duplicate root item');
+eq($repeat_adoption['matched'], 2, '5m: repeated publish reuses both existing rows');
+eq(count($test_model->get_menu_items_for_site(1, 'primary')), 2,
+    '5n: primary menu row count remains idempotent');
+$GLOBALS['clickfuzz_test_ci'] = null;
 
 // Import from HTML with a simple nav
 $nav_html = '<html><body><header><nav><ul>' .

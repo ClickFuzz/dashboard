@@ -744,14 +744,71 @@ function _cf_sync_nav_region(string $html, string $nav_attr, array $items, strin
 // ─── HTML initial import ──────────────────────────────────────────────────────
 
 /**
+ * Extract ordinary primary-nav links strictly from the ClickFuzz marker region.
+ * Semantic actions and non-navigation schemes are never eligible for adoption.
+ */
+function _cf_menu_extract_primary_marker_items($html)
+{
+    if (!defined('CF_NAV_START') || !defined('CF_NAV_END')) {
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
+    }
+
+    $scope = $html;
+    if (preg_match('/<header\b[^>]*>([\s\S]*?)<\/header>/i', $html, $header_match)) {
+        $scope = $header_match[1];
+    }
+    if (!preg_match(
+        '/' . preg_quote(CF_NAV_START, '/') . '([\s\S]*?)' . preg_quote(CF_NAV_END, '/') . '/i',
+        $scope,
+        $marker_match
+    )) {
+        return [];
+    }
+
+    $items = [];
+    $order = 1;
+    if (!preg_match_all('/<li\b[^>]*>([\s\S]*?)<\/li>/i', $marker_match[1], $li_matches, PREG_SET_ORDER)) {
+        return $items;
+    }
+
+    foreach ($li_matches as $li_match) {
+        if (!preg_match('/<a\b([^>]*)>([\s\S]*?)<\/a>/i', $li_match[1], $anchor_match)) { continue; }
+        $attrs = $anchor_match[1];
+        if (preg_match('/\bdata-clickfuzz-action\s*=/i', $attrs)) { continue; }
+        if (function_exists('_cfw_wp_is_cta_link') && _cfw_wp_is_cta_link('<a' . $attrs . '>')) { continue; }
+        if (!preg_match('/\bhref=["\']([^"\']+)["\']/i', $attrs, $href_match)) { continue; }
+
+        $url   = trim($href_match[1]);
+        $label = trim(html_entity_decode(strip_tags($anchor_match[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        if ($url === '' || $label === '') { continue; }
+        if (preg_match('/^(?:tel|mailto|javascript):/i', $url)) { continue; }
+
+        $element_id = null;
+        if (preg_match('/\bdata-clickfuzz-menu-id=["\']([^"\']+)["\']/i', $attrs, $id_match)) {
+            $element_id = trim($id_match[1]);
+        }
+        $items[] = [
+            'label'           => $label,
+            'url'             => $url,
+            'order'           => $order++,
+            'html_element_id' => $element_id ?: null,
+            'target_blank'    => (bool) preg_match('/\btarget=["\']_blank["\']/i', $attrs),
+        ];
+    }
+
+    return $items;
+}
+
+/**
  * Import menu items from existing site HTML.
  * Scans <header><nav> for primary menu links and <footer> for footer nav links.
  * Matches links to known ClickFuzz pages where possible.
- * Does NOT overwrite if the site already has managed menus.
+ * Primary imports are idempotent: existing rows are matched by persistent ID or
+ * a unique normalized href, and only unmatched marker-region links are created.
  *
  * Returns ['created' => int, 'error' => null|string]
  */
-function clickfuzz_web_import_menu_from_html($site_id, $html, array $pages_for_site, $location = 'primary')
+function clickfuzz_web_import_menu_from_html($site_id, $html, array $pages_for_site, $location = 'primary', $base_url = '')
 {
     if (!function_exists('_cfw_wp_extract_nav_items')) {
         require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_wordpress_helper.php';
@@ -769,7 +826,7 @@ function clickfuzz_web_import_menu_from_html($site_id, $html, array $pages_for_s
     }
 
     if ($location === 'primary') {
-        $raw_items = _cfw_wp_extract_nav_items($html);
+        $raw_items = _cf_menu_extract_primary_marker_items($html);
     } else {
         if (!function_exists('_cfw_wp_extract_footer_nav_items')) {
             require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_wordpress_helper.php';
@@ -792,12 +849,61 @@ function clickfuzz_web_import_menu_from_html($site_id, $html, array $pages_for_s
     }
 
     $created = 0;
-    $now     = date('Y-m-d H:i:s');
+    $matched = 0;
+
+    // Primary publish initialization is a reconciliation pass, not a blind
+    // import. This lets newly generated, untagged marker links (including the
+    // root/Home link) join an already initialized menu without duplicating rows.
+    $existing = $location === 'primary'
+        ? $CI->pitchsnap_model->get_menu_items_for_site($site_id, 'primary')
+        : [];
+    $existing_by_id   = [];
+    $existing_by_href = [];
+    foreach ($existing as $row) {
+        if (!empty($row->html_element_id)) {
+            $existing_by_id[$row->html_element_id] = $row;
+        }
+        $resolved = _cf_menu_resolve_item_url($row, $base_url);
+        $key = _cf_menu_normalize_href($resolved, $base_url);
+        if ($key !== '') { $existing_by_href[$key][] = $row; }
+    }
+    $claimed_ids = [];
+    $resolved_rows = [];
 
     foreach ($raw_items as $ri) {
         $url   = $ri['url'];
         $label = $ri['label'];
         $order = $ri['order'];
+
+        if ($location === 'primary') {
+            $matched_row = null;
+            $element_id  = $ri['html_element_id'] ?? null;
+            if ($element_id && isset($existing_by_id[$element_id])) {
+                $candidate = $existing_by_id[$element_id];
+                if (!isset($claimed_ids[(int) $candidate->id])) { $matched_row = $candidate; }
+            }
+            if ($matched_row === null) {
+                $key = _cf_menu_normalize_href($url, $base_url);
+                $candidates = $existing_by_href[$key] ?? [];
+                $available = array_values(array_filter($candidates, function ($candidate) use ($claimed_ids) {
+                    return !isset($claimed_ids[(int) $candidate->id]);
+                }));
+                if (count($available) === 1) { $matched_row = $available[0]; }
+            }
+            if ($matched_row !== null) {
+                $claimed_ids[(int) $matched_row->id] = true;
+                $matched++;
+                if (empty($matched_row->html_element_id)) {
+                    $new_element_id = $element_id ?: clickfuzz_web_generate_uuid();
+                    $CI->pitchsnap_model->update_menu_item((int) $matched_row->id, [
+                        'html_element_id' => $new_element_id,
+                    ]);
+                    $matched_row->html_element_id = $new_element_id;
+                }
+                $resolved_rows[] = ['id' => (int) $matched_row->id, 'new' => false];
+                continue;
+            }
+        }
 
         // Match to a ClickFuzz page by URL path
         $page_id   = null;
@@ -824,23 +930,49 @@ function clickfuzz_web_import_menu_from_html($site_id, $html, array $pages_for_s
 
         if ($type === 'custom' && empty($item_url)) { continue; }
 
-        $cf_id = clickfuzz_web_generate_uuid();
-        $CI->pitchsnap_model->create_menu_item([
+        $cf_id     = clickfuzz_web_generate_uuid();
+        $element_id = $location === 'primary'
+            ? (($ri['html_element_id'] ?? null) ?: clickfuzz_web_generate_uuid())
+            : null;
+        $new_id = (int) $CI->pitchsnap_model->create_menu_item([
             'site_id'      => (int) $site_id,
             'location'     => $location,
             'type'         => $type,
             'page_id'      => $page_id,
             'cf_item_id'   => $cf_id,
+            'html_element_id' => $element_id,
             'label'        => $label,
             'url'          => $item_url,
             'parent_id'    => null,
             'sort_order'   => $order,
-            'target_blank' => 0,
+            'target_blank' => !empty($ri['target_blank']) ? 1 : 0,
         ]);
+        if ($location === 'primary') {
+            $resolved_rows[] = ['id' => $new_id, 'new' => true];
+        }
         $created++;
     }
 
-    return ['created' => $created, 'error' => null];
+    // Insert newly adopted links beside their nearest generated managed
+    // neighbor while preserving the existing Menu Editor order among old rows.
+    if ($location === 'primary' && $created > 0) {
+        $ordered_ids = array_map(fn($row) => (int) $row->id, $existing);
+        foreach ($resolved_rows as $idx => $entry) {
+            if (!$entry['new']) { continue; }
+            $insert_at = count($ordered_ids);
+            for ($next = $idx + 1; $next < count($resolved_rows); $next++) {
+                if ($resolved_rows[$next]['new']) { continue; }
+                $position = array_search($resolved_rows[$next]['id'], $ordered_ids, true);
+                if ($position !== false) { $insert_at = $position; break; }
+            }
+            array_splice($ordered_ids, $insert_at, 0, [$entry['id']]);
+        }
+        foreach ($ordered_ids as $sort_index => $db_id) {
+            $CI->pitchsnap_model->update_menu_item($db_id, ['sort_order' => $sort_index + 1]);
+        }
+    }
+
+    return ['created' => $created, 'matched' => $matched, 'error' => null];
 }
 
 // ─── HTML file sync (site-level) ──────────────────────────────────────────────

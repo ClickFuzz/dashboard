@@ -619,15 +619,17 @@ function clickfuzz_web_publish_site($site_id)
     $_sync_pub      = $CI->pitchsnap_model->get_published_pages_for_site($site_id);
     $_sync_custom   = $CI->pitchsnap_model->get_custom_domain_for_site($site_id);
     $_sync_base     = $_sync_custom ? 'https://' . $_sync_custom->hostname : 'https://' . $hostname;
-    // Initial menu import — only on first publish (idempotent: skips if managed menus already exist).
-    // Imports AI-generated nav items into the Menu Editor as the starting configuration.
+    // Reconcile every ordinary link in the generated primary marker region with
+    // the Menu Editor. The import helper is idempotent and creates only links
+    // that cannot be matched to an existing managed row.
     $_menus_were_initialized = $CI->pitchsnap_model->has_managed_menus($site_id);
-    if (!$_menus_were_initialized) {
-        if (!function_exists('clickfuzz_web_import_menu_from_html')) {
-            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
-        }
-        $_import_pages = $CI->pitchsnap_model->get_active_pages_for_site($site_id);
-        clickfuzz_web_import_menu_from_html($site_id, $html, $_import_pages, 'primary');
+    if (!function_exists('clickfuzz_web_import_menu_from_html')) {
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
+    }
+    $_import_pages = $CI->pitchsnap_model->get_active_pages_for_site($site_id);
+    $_primary_import = clickfuzz_web_import_menu_from_html($site_id, $html, $_import_pages, 'primary', $_sync_base);
+    if (!empty($_primary_import['error'])) {
+        log_message('error', 'ClickFuzz primary menu publish reconciliation skipped: ' . $_primary_import['error']);
     }
     // Initialize the footer in the same one-time menu bootstrap. Once either
     // location is managed, an intentionally empty footer is never re-imported.
@@ -636,7 +638,6 @@ function clickfuzz_web_publish_site($site_id)
         if (!function_exists('clickfuzz_web_import_menu_from_html')) {
             require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
         }
-        $_import_pages = $_import_pages ?? $CI->pitchsnap_model->get_active_pages_for_site($site_id);
         clickfuzz_web_import_menu_from_html($site_id, $html, $_import_pages, 'footer');
     }
 
@@ -646,24 +647,18 @@ function clickfuzz_web_publish_site($site_id)
             require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
         }
         $_sync_nav_data = clickfuzz_web_build_nav_from_menus($_sync_menus, $_sync_indexed, $_sync_base);
-        // Stamp data-clickfuzz-menu-id into the rendered HTML for any items not yet stamped.
-        // Done at publish time so runtime menu control works immediately without waiting for
-        // the admin to manually trigger a menu save.
-        $_unstamped = array_filter($_sync_menus, function ($m) { return empty($m->html_element_id); });
-        if (!empty($_unstamped)) {
-            if (!function_exists('clickfuzz_web_render_nav_with_menu_ids')) {
-                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
+        // Always render DB-backed navigation with its persistent element IDs.
+        // This keeps regenerated chrome editable without changing those IDs.
+        if (!function_exists('clickfuzz_web_render_nav_with_menu_ids')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
+        }
+        $_render        = clickfuzz_web_render_nav_with_menu_ids($_sync_nav_data['primary'], $_sync_base . '/');
+        $_sync_nav_html = $_render['html'];
+        foreach ($_render['id_map'] as $_cf_id => $_eid) {
+            $_mi_row = $CI->pitchsnap_model->get_menu_item_by_cf_id($_cf_id);
+            if ($_mi_row && $_mi_row->html_element_id !== $_eid) {
+                $CI->pitchsnap_model->update_menu_item((int) $_mi_row->id, ['html_element_id' => $_eid]);
             }
-            $_render        = clickfuzz_web_render_nav_with_menu_ids($_sync_nav_data['primary'], $_sync_base . '/');
-            $_sync_nav_html = $_render['html'];
-            foreach ($_render['id_map'] as $_cf_id => $_eid) {
-                $_mi_row = $CI->pitchsnap_model->get_menu_item_by_cf_id($_cf_id);
-                if ($_mi_row) {
-                    $CI->pitchsnap_model->update_menu_item((int) $_mi_row->id, ['html_element_id' => $_eid]);
-                }
-            }
-        } else {
-            $_sync_nav_html = clickfuzz_web_render_primary_nav_html($_sync_nav_data['primary'], $_sync_base . '/');
         }
     } else {
         $_sync_nav_data = clickfuzz_web_build_nav_items($_sync_indexed, $_sync_base);
