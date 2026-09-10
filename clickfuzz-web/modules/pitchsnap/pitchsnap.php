@@ -1697,7 +1697,7 @@ function clickfuzz_web_db_upgrade()
     $tm46 = db_prefix() . 'pitchsnap_menus';
     if (!$CI->db->table_exists($tm46)) {
         $CI->db->query("
-            CREATE TABLE IF NOT EXISTS `{$tm42}` (
+            CREATE TABLE IF NOT EXISTS `{$tm46}` (
                 `id`              INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
                 `site_id`         INT(11) NOT NULL,
                 `location`        VARCHAR(20) NOT NULL DEFAULT 'primary',

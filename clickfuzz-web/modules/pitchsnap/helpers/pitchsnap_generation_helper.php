@@ -430,6 +430,29 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
         }
     }
 
+    // Replace the header and footer in index.html with SSI includes so the
+    // homepage uses _cf/header.html as the single source of truth, the same
+    // as every inner page. Both partials must have been successfully extracted.
+    if (!empty($chrome['header']) && !empty($chrome['footer'])) {
+        log_message('error', 'CF CHROME REWRITE ' . json_encode([
+            'header_found' => strpos($html, $chrome['header']) !== false,
+            'footer_found' => strpos($html, $chrome['footer']) !== false,
+        ]));
+        $ssi_html = str_replace($chrome['header'], '<!--#include virtual="_cf/header.html"-->', $html);
+        $ssi_html = str_replace($chrome['footer'], '<!--#include virtual="_cf/footer.html"-->', $ssi_html);
+        log_message('error', 'CF CHROME RESULT ' . json_encode([
+            'has_ssi_header' => strpos($ssi_html, '<!--#include virtual="_cf/header.html"-->') !== false,
+            'has_ssi_footer' => strpos($ssi_html, '<!--#include virtual="_cf/footer.html"-->') !== false,
+            'header_remains' => strpos($ssi_html, '<header') !== false,
+            'footer_remains' => strpos($ssi_html, '<footer') !== false,
+            'html_changed'   => $ssi_html !== $html,
+        ]));
+        if ($ssi_html !== $html) {
+            $r = clickfuzz_web_site_put($slug, 'index.html', $ssi_html);
+            if (!$r['success']) { $errors[] = 'index.html SSI rewrite: ' . $r['error']; }
+        }
+    }
+
     return ['success' => empty($errors), 'errors' => $errors];
 }
 
@@ -974,15 +997,16 @@ The output must be a complete, single-file HTML document starting with <!DOCTYPE
 Include valid <html>, <head>, and <body> elements.
 
 SEMANTIC LAYOUT — use these exact elements with no exceptions:
-— <header> element (not a div) as a direct child of <body>, containing the site logo/name and primary navigation.
+— <header> element (not a div) as a direct child of <body>, containing the site logo/name, primary navigation, hamburger trigger, and mobile nav panel (if any). ALL global header UI must live inside this single <header> — no mobile nav element or drawer may exist outside it.
 — Inside <header>, navigation links MUST be wrapped in a <nav> element (not a ul or div).
+— NAV STRUCTURE RULE (hard requirement, no exceptions): The primary <nav> must contain exactly one <ul> as its direct child, and that <ul> must contain <li> elements each wrapping an <a>. No wrapper divs between <nav> and <ul>. You may freely choose any class names on <nav> and <ul> for styling, but the structure must be: <nav data-clickfuzz-nav="primary" class="..."><ul class="..."><li><a href="...">Label</a></li>...</ul></nav>
 — The logo/site name must be placed OUTSIDE and BEFORE the <nav> element inside <header>. Do NOT place the logo inside <nav>.
   Correct: <header><div class="logo">…</div><nav>…</nav></header>
   Wrong:   <header><nav><div class="logo">…</div>…</nav></header>
-— Wrap the primary <nav> with ClickFuzz menu markers: place <!-- cf-nav-start --> immediately before <nav> and <!-- cf-nav-end --> immediately after </nav>. These markers are required for automated menu management.
-  Example: <header><div class="logo">…</div><!-- cf-nav-start --><nav>…</nav><!-- cf-nav-end --></header>
+— ClickFuzz menu markers must be placed INSIDE the <ul>, wrapping only the <li> items: place <!-- cf-nav-start --> immediately after the <ul> opening tag (before the first <li>) and <!-- cf-nav-end --> immediately before the </ul> closing tag (after the last <li>). Do NOT place markers outside <nav> or outside <ul>.
+  Example: <nav data-clickfuzz-nav="primary" class="..."><ul class="..."><!-- cf-nav-start --><li>…</li><!-- cf-nav-end --></ul></nav>
 — Every nav link must have a real href value (absolute URL or root-relative path like /about). Do not use "#" or "javascript:void(0)" as the final href. Do not use <button> elements as nav links.
-— Mobile hamburger toggle is allowed using CSS or minimal JS, but the underlying <a> links must be present in the DOM with real hrefs. Do NOT add a second <nav> element for the mobile menu — use a div or ul inside the same header structure for the mobile panel.
+— Mobile hamburger toggle is allowed using CSS or minimal JS, but the underlying <a> links must be present in the DOM with real hrefs. The mobile panel MUST be a descendant of <header> — do NOT place any mobile nav element outside <header>. If the mobile panel uses a <nav> element, add data-clickfuzz-nav="mobile" to it.
 — <main> element containing the primary page content, sections, and hero areas.
 — <footer> element (not a div) as a direct child of <body> (or its outermost wrapper), containing contact info, links, and copyright. Footer navigation links must be a single <nav> or <ul> inside <footer> — one footer nav block only, no duplicates.
 — Do NOT wrap the entire page in an arbitrary container div (e.g. .site-shell, .page-wrapper). <header>, <main>, and <footer> must be the top-level structural children of <body>.
@@ -1237,12 +1261,14 @@ NAVIGATION STRUCTURE — MANDATORY
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 These rules are required for downstream menu management. Do not deviate.
 
-— Primary navigation: must be a <nav> element directly inside <header>, containing only <a> tags with real href values (absolute URLs or root-relative paths like /about). No onclick-only links, no JavaScript-driven navigation.
+— Primary navigation: must be a <nav> element directly inside <header>. Every nav link must be an <a> element inside a <li> inside the primary <ul>. No onclick-only links, no JavaScript-driven navigation.
+— NAV STRUCTURE RULE (hard requirement, no exceptions): The primary <nav> must contain exactly one <ul> as its direct child, and that <ul> must contain <li><a> items. No wrapper divs between <nav> and <ul>. You may freely choose any class names on <nav> and <ul> for styling. Required structure: <nav class="..."><ul class="..."><li><a href="...">Label</a></li>...</ul></nav>
 — Footer navigation: must be a single <nav> or <ul> element inside <footer>. One footer nav block only — do not repeat or duplicate the nav structure within the footer.
 — Every nav link must have a real, meaningful href — not "#" or "javascript:void(0)" as the final value.
 — Do not use <button> elements as navigation links.
 — Mobile nav toggle (hamburger) is allowed using CSS or minimal JS, but the underlying <a> links must still be present in the DOM with real hrefs.
-— Wrap the primary nav with comment markers: place <!-- cf-nav-start --> immediately before <nav> and <!-- cf-nav-end --> immediately after </nav>.
+— ClickFuzz menu markers must be placed INSIDE the <ul>, around only the <li> items: place <!-- cf-nav-start --> immediately after the <ul> opening tag and <!-- cf-nav-end --> immediately before </ul>. Do NOT place markers outside <nav> or outside <ul>.
+  Required: <nav class="..."><ul class="..."><!-- cf-nav-start --><li>…</li><!-- cf-nav-end --></ul></nav>
 — The logo must be in <header> but placed OUTSIDE and BEFORE the <nav> element. Do not place the logo inside <nav>.
 
 COPYRIGHT_YEAR_PLACEHOLDER
@@ -1316,12 +1342,14 @@ HTML_OUTPUT_RULES_PLACEHOLDER
 
 NAVIGATION STRUCTURE — MANDATORY:
 These rules are required for downstream menu management. Do not deviate.
-- Primary navigation: must be a <nav> element directly inside <header>, containing only <a> tags with real href values (absolute URLs or root-relative paths like /about). No onclick-only links, no JavaScript-driven navigation.
+- Primary navigation: must be a <nav> element directly inside <header>. Every nav link must be an <a> element inside a <li> inside the primary <ul>. No onclick-only links, no JavaScript-driven navigation.
+- NAV STRUCTURE RULE (hard requirement, no exceptions): The primary <nav> must contain exactly one <ul> as its direct child, and that <ul> must contain <li><a> items. No wrapper divs between <nav> and <ul>. You may freely choose any class names on <nav> and <ul> for styling. Required structure: <nav class="..."><ul class="..."><li><a href="...">Label</a></li>...</ul></nav>
 - Footer navigation: must be a single <nav> or <ul> element inside <footer>. One footer nav block only — do not repeat or duplicate the nav structure within the footer.
 - Every nav link must have a real, meaningful href — not "#" or "javascript:void(0)" as the final value.
 - Do not use <button> elements as navigation links.
 - Mobile nav toggle (hamburger) is allowed using CSS or minimal JS, but the underlying <a> links must still be present in the DOM with real hrefs.
-- Wrap the primary nav with comment markers: place <!-- cf-nav-start --> immediately before <nav> and <!-- cf-nav-end --> immediately after </nav>.
+- ClickFuzz menu markers must be placed INSIDE the <ul>, around only the <li> items: place <!-- cf-nav-start --> immediately after the <ul> opening tag and <!-- cf-nav-end --> immediately before </ul>. Do NOT place markers outside <nav> or outside <ul>.
+  Required: <nav class="..."><ul class="..."><!-- cf-nav-start --><li>…</li><!-- cf-nav-end --></ul></nav>
 - The logo must be in <header> but placed OUTSIDE and BEFORE the <nav> element. Do not place the logo inside <nav>.
 
 COPYRIGHT_YEAR_PLACEHOLDER

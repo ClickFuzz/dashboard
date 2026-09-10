@@ -306,7 +306,7 @@ class Pitchsnap extends AdminController
             redirect($detail_url);
         }
         $website = $this->pitchsnap_model->get($id);
-        if (!$website || $website->status !== 'ready_to_publish') {
+        if (!$website || !in_array($website->status, ['ready_to_publish', 'published'])) {
             set_alert('warning', 'Approve the design before publishing.');
             redirect($detail_url);
         }
