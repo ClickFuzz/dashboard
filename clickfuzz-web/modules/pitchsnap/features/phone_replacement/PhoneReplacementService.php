@@ -120,6 +120,34 @@ class PhoneReplacementService
         ];
     }
 
+    /**
+     * Extract only semantically marked call targets from ClickFuzz-owned HTML.
+     * These values are safe matching candidates because they are already the
+     * phone actions rendered on the published site.
+     */
+    public static function originalPhonesFromHtml($html)
+    {
+        $phones = [];
+        if (!is_string($html) || $html === '' || !preg_match_all('/<a\b[^>]*>/i', $html, $anchors)) {
+            return $phones;
+        }
+
+        foreach (array_slice($anchors[0], 0, 25) as $anchor) {
+            if (!preg_match('/\bdata-clickfuzz-action\s*=\s*(["\'])phone\1/i', $anchor)) {
+                continue;
+            }
+            if (!preg_match('/\bhref\s*=\s*(["\'])\s*(tel:[^"\']+)\1/i', $anchor, $match)) {
+                continue;
+            }
+            $phone = html_entity_decode(trim($match[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            if ($phone !== '' && !in_array($phone, $phones, true)) {
+                $phones[] = $phone;
+            }
+        }
+
+        return $phones;
+    }
+
     public function runtimeConfig($site, $legacy_value = '')
     {
         if (!$site || ($site->status ?? '') !== 'published') {
@@ -150,6 +178,19 @@ class PhoneReplacementService
         $business_phone = $this->site_model->get_site_data_value((int) $site->id, self::BUSINESS_PHONE_KEY);
         if (is_array($business_phone) && !empty($business_phone['value'])) {
             $original_values[] = (string) $business_phone['value'];
+        }
+
+        // The generated homepage is the authoritative source for phone
+        // actions that ClickFuzz actually published. This covers sites where
+        // the CRM lead phone differs from the business number on its website.
+        if (!empty($site->source_website_id) && method_exists($this->site_model, 'get')) {
+            $source_website = $this->site_model->get((int) $site->source_website_id);
+            if ($source_website && !empty($source_website->generation_result)) {
+                $original_values = array_merge(
+                    $original_values,
+                    self::originalPhonesFromHtml($source_website->generation_result)
+                );
+            }
         }
 
         $original_variants = [];

@@ -26,6 +26,7 @@ class PrFakeModel
 {
     public $data = [];
     public $writes = [];
+    public $websites = [];
 
     public function get_site_data_value($site_id, $key)
     {
@@ -39,6 +40,11 @@ class PrFakeModel
         $this->data[$index] = $value;
         $this->writes[] = ['site_id'=>(int) $site_id, 'data_key'=>$key, 'value'=>$value];
         return true;
+    }
+
+    public function get($website_id)
+    {
+        return $this->websites[(int) $website_id] ?? null;
     }
 }
 
@@ -118,6 +124,14 @@ pr_ok('missing original phone fails safely', $service->runtimeConfig($missing_or
 $model->data['2:business.phone'] = '+44 20 7000 0000';
 $intl_config = $service->runtimeConfig($missing_original);
 pr_ok('canonical business.phone is a safe original fallback', in_array('442070000000', $intl_config['originals'], true));
+
+$model->websites[77] = (object) ['generation_result' => '<a class="phone" href="tel:+1 (970) 712-1924" data-clickfuzz-action="phone">Call</a><a href="tel:+1 970 999 0000">Unmarked</a>'];
+$published_from_html = (object) ['id'=>3, 'status'=>'published', 'source_lead_id'=>10, 'source_website_id'=>77];
+$service->save(3, '+1 607 667-8888');
+$html_config = $service->runtimeConfig($published_from_html);
+pr_ok('published ClickFuzz phone actions are authoritative original candidates', in_array('19707121924', $html_config['originals'], true));
+pr_ok('unmarked tel links are not exposed as replacement candidates', !in_array('19709990000', $html_config['originals'], true));
+pr_eq('source HTML extraction handles attribute order', PhoneReplacementService::originalPhonesFromHtml('<a data-clickfuzz-action="phone" href="tel:970-712-1924">Call</a>'), ['tel:970-712-1924']);
 
 $site_two = (object) ['id'=>2, 'status'=>'published', 'source_lead_id'=>20];
 $config_two = $service->runtimeConfig($site_two);
