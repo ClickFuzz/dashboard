@@ -64,6 +64,11 @@ class PhoneReplacementService
         if (strlen($digits) < 7 || strlen($digits) > 15) {
             return null;
         }
+        if ($is_original && !$has_international_prefix && strlen($digits) < 10) {
+            // Short local numbers collide too easily with IDs, prices, and
+            // other numeric content. Require a country prefix or 10+ digits.
+            return null;
+        }
         if (!$is_original) {
             // A tel target needs a country-qualified value. Ten unprefixed
             // digits retain the established NANP behavior; other international

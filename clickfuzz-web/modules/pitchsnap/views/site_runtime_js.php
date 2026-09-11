@@ -1,8 +1,5 @@
 <?php
 // Served as application/javascript by Pitchsnap_runtime::site_script().
-// Phone Replacement is rendered by its feature package; this legacy endpoint
-// continues to compose it with the pre-existing tracking/chat configuration.
-echo $phone_replacement_js ?? '';
 ?>(function (cfg) {
     'use strict';
 

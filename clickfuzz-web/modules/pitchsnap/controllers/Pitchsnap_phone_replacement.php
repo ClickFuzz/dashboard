@@ -41,15 +41,18 @@ class Pitchsnap_phone_replacement extends CI_Controller
         }
 
         $site = $this->pitchsnap_model->get_site_by_token($site_token);
-        if (!$site) {
+        if (!$site || ($site->status ?? '') !== 'published') {
             return $this->_notFound();
         }
 
         $legacy_phone = '';
-        $this->load->model('pitchsnap_ghl_model');
-        $ghl_config = $this->pitchsnap_ghl_model->get_by_site((int) $site->id);
-        if ($ghl_config) {
-            $legacy_phone = (string) ($ghl_config->lc_phone_number ?? '');
+        $canonical = $this->pitchsnap_model->get_site_data_value((int) $site->id, PhoneReplacementService::DATA_KEY);
+        if (!is_array($canonical)) {
+            $this->load->model('pitchsnap_ghl_model');
+            $ghl_config = $this->pitchsnap_ghl_model->get_by_site((int) $site->id);
+            if ($ghl_config) {
+                $legacy_phone = (string) ($ghl_config->lc_phone_number ?? '');
+            }
         }
 
         $service = new PhoneReplacementService($this->pitchsnap_model, $this->db);

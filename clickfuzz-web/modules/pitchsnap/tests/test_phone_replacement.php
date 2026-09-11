@@ -7,8 +7,10 @@
 defined('BASEPATH') or define('BASEPATH', '/');
 defined('FCPATH') or define('FCPATH', dirname(__DIR__, 3) . '/');
 function db_prefix() { return 'tbl'; }
+function base_url($path = '') { return 'https://clickfuzz.test/' . ltrim($path, '/'); }
 
 require_once FCPATH . 'modules/pitchsnap/features/phone_replacement/PhoneReplacementService.php';
+require_once FCPATH . 'modules/pitchsnap/features/feature_registry.php';
 
 $passed = 0;
 $failed = 0;
@@ -74,6 +76,8 @@ pr_eq('explicit international tel is preserved', $intl['tel'], '+442079460958');
 pr_ok('malformed configured phone fails safely', PhoneReplacementService::normalize('call-me-now') === null);
 pr_ok('overlong configured phone fails safely', PhoneReplacementService::normalize('+1234567890123456') === null);
 pr_ok('ambiguous international local number is rejected', PhoneReplacementService::normalize('020 7946 0958') === null);
+pr_ok('short unprefixed original is rejected as collision-prone', PhoneReplacementService::normalize('555-0100', true) === null);
+pr_ok('country-qualified short original remains valid', PhoneReplacementService::normalize('+352 26 12 34', true) !== null);
 
 $model = new PrFakeModel();
 $db = new PrFakeDb();
@@ -127,13 +131,25 @@ $after = PhoneReplacementService::renderRuntimeScript($after_config);
 pr_ok('changing config changes live script without publish output', $before !== $after && strpos($after, '(303) 555-3434') !== false);
 
 $controller = file_get_contents(FCPATH . 'modules/pitchsnap/controllers/Pitchsnap_phone_replacement.php');
+$shared_controller = file_get_contents(FCPATH . 'modules/pitchsnap/controllers/Pitchsnap_runtime.php');
 $runtime = file_get_contents(FCPATH . 'modules/pitchsnap/views/runtime_js.php');
 $asset = file_get_contents(FCPATH . 'modules/pitchsnap/features/phone_replacement/assets/phone_replacement.js');
 $routes = file_get_contents(FCPATH . 'modules/pitchsnap/config/routes.php');
+$admin_tab = file_get_contents(FCPATH . 'modules/pitchsnap/views/admin_detail/tab_ghl.php');
+$registered_features = clickfuzz_web_published_runtime_features();
 pr_ok('admin save requires admin ownership boundary', strpos($controller, 'if (!is_admin())') !== false);
 pr_ok('runtime token format is validated', strpos($controller, "preg_match('/^[a-f0-9]{64}$/', \$site_token)") !== false);
 pr_ok('runtime resolves site by token before configuration', strpos($controller, 'get_site_by_token($site_token)') !== false);
+pr_ok('runtime endpoint enforces authoritative published status', strpos($controller, "(\$site->status ?? '') !== 'published'") !== false);
+pr_ok('canonical site data is checked before legacy GHL fallback', strpos($controller, 'get_site_data_value') < strpos($controller, "load->model('pitchsnap_ghl_model')"));
 pr_ok('runtime config is loaded only from published markup', strpos($runtime, 'if (IS_PUBLISHED && SITE_TOKEN)') !== false);
+pr_ok('shared runtime consumes the generic feature manifest', strpos($runtime, 'PUBLISHED_FEATURES') !== false);
+pr_ok('shared runtime contains no phone-specific loader', strpos($runtime, 'PHONE_REPLACEMENT_URL') === false && strpos($runtime, 'cf-phone-replacement-runtime') === false);
+pr_ok('legacy combined endpoint contains no Phone Replacement behavior', strpos($shared_controller, 'phone_replacement_js') === false && strpos($shared_controller, 'PhoneReplacementService') === false);
+pr_eq('registry exposes one published feature', count($registered_features), 1);
+pr_eq('registry preserves the feature package key', $registered_features[0]['key'], 'phone_replacement');
+pr_eq('registry produces the public feature endpoint URL', $registered_features[0]['url'], 'https://clickfuzz.test/pitchsnap/phone-replacement');
+pr_ok('GHL admin slot composes registered feature partials', strpos($admin_tab, "clickfuzz_web_feature_admin_partials('ghl')") !== false);
 pr_ok('public feature endpoint is routed explicitly', strpos($routes, "pitchsnap/phone-replacement/(:any)") !== false);
 pr_ok('runtime uses DOM APIs rather than raw HTML rewrite', strpos($asset, 'createTreeWalker') !== false && strpos($asset, 'innerHTML') === false);
 pr_ok('runtime avoids a global MutationObserver', strpos($asset, 'MutationObserver') === false);

@@ -50,15 +50,19 @@ const visible = { nodeType: 3, nodeValue: 'Call (303) 555-0100 or 303.555.0100.'
 const unrelated = { nodeType: 3, nodeValue: 'ZIP 80303, license 303-555-9999, year 2026.' };
 const scriptParent = { tagName: 'SCRIPT', parentNode: null };
 const scriptText = { nodeType: 3, nodeValue: 'var tracking="303-555-0100";', parentNode: scriptParent };
+const optionParent = { tagName: 'OPTION', parentNode: null };
+const optionText = { nodeType: 3, nodeValue: '(303) 555-0100', parentNode: optionParent };
 const callLink = anchor('tel:+13035550100', 'phone');
 const otherLink = anchor('tel:+13035559999', 'phone');
-const doc = documentFixture([visible, unrelated, scriptText], [callLink, otherLink]);
+const doc = documentFixture([visible, unrelated, scriptText, optionText], [callLink, otherLink]);
 scriptParent.parentNode = doc.body;
+optionParent.parentNode = doc.body;
 
 runtime.run(doc, config);
 assert.strictEqual(visible.nodeValue, 'Call (303) 555-1212 or (303) 555-1212.', 'visible known phone formats are replaced');
 assert.strictEqual(unrelated.nodeValue, 'ZIP 80303, license 303-555-9999, year 2026.', 'unrelated numeric content is untouched');
 assert.strictEqual(scriptText.nodeValue, 'var tracking="303-555-0100";', 'script content is untouched');
+assert.strictEqual(optionText.nodeValue, '(303) 555-0100', 'form option text is untouched');
 assert.strictEqual(callLink.attrs.href, 'tel:+13035551212', 'known tel target is replaced');
 assert.strictEqual(callLink.attrs['data-clickfuzz-action'], 'phone', 'phone CTA semantics are preserved');
 assert.strictEqual(otherLink.attrs.href, 'tel:+13035559999', 'unrelated tel target is untouched');

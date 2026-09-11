@@ -20,7 +20,8 @@ class Pitchsnap_runtime extends CI_Controller
     {
         $chat_url     = rtrim(base_url('pitchsnap/chat'), '/');
         $purchase_url = rtrim(base_url('pitchsnap/purchase'), '/');
-        $phone_replacement_url = rtrim(base_url('pitchsnap/phone-replacement'), '/');
+        require_once FCPATH . 'modules/pitchsnap/features/feature_registry.php';
+        $published_runtime_features = clickfuzz_web_published_runtime_features();
         $raw_video = get_option('pitchsnap_video_demo_url') ?: '';
         $video_embed_url = $raw_video ? $this->_normalize_video_url($raw_video) : '';
         $price_display = '$' . number_format((float)(get_option('pitchsnap_price') ?: '295.00'), 0, '.', ',');
@@ -1459,7 +1460,6 @@ class Pitchsnap_runtime extends CI_Controller
     // -----------------------------------------------------------------------
     // GET /pitchsnap/site_script/{site_token}
     // Serves the legacy combined per-site runtime JS (tracking and widget).
-    // Phone Replacement delegates to its feature package for compatibility.
     // -----------------------------------------------------------------------
 
     public function site_script($site_token = '')
@@ -1480,17 +1480,9 @@ class Pitchsnap_runtime extends CI_Controller
         // GHL runtime config
         $this->_load_ghl_model();
         $ghl_config          = $this->pitchsnap_ghl_model->get_by_site((int) $site->id);
-        $lc_phone            = $ghl_config ? (string) ($ghl_config->lc_phone_number ?? '') : '';
         $tracking_id         = $ghl_config ? (string) ($ghl_config->ghl_tracking_id  ?? '') : '';
         $chat_widget_id      = $ghl_config ? (string) ($ghl_config->chat_widget_id   ?? '') : '';
         $chat_widget_enabled = $ghl_config && !empty($ghl_config->chat_widget_enabled);
-
-        require_once FCPATH . 'modules/pitchsnap/features/phone_replacement/PhoneReplacementService.php';
-        $phone_service = new PhoneReplacementService($this->pitchsnap_model, $this->db);
-        $phone_config = $phone_service->runtimeConfig($site, $lc_phone);
-        $phone_replacement_js = $phone_config
-            ? PhoneReplacementService::renderRuntimeScript($phone_config)
-            : '';
 
         ob_start();
         include FCPATH . 'modules/pitchsnap/views/site_runtime_js.php';

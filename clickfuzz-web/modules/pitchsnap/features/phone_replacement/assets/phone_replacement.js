@@ -9,7 +9,7 @@
 }(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
 
-    var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEXTAREA: 1, IFRAME: 1 };
+    var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEXTAREA: 1, OPTION: 1, IFRAME: 1 };
 
     function cleanOriginals(values) {
         var seen = {};

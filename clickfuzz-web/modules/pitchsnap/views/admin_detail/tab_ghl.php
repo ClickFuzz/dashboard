@@ -85,7 +85,12 @@
 
                         <div id="ps_ghl_status" style="margin-top:8px; font-size:12px;"></div>
 
-                        <?php include FCPATH . 'modules/pitchsnap/features/phone_replacement/views/admin.php'; ?>
+                        <?php
+                        require_once FCPATH . 'modules/pitchsnap/features/feature_registry.php';
+                        foreach (clickfuzz_web_feature_admin_partials('ghl') as $feature_partial) {
+                            include $feature_partial;
+                        }
+                        ?>
 
                         <hr style="margin:16px 0;">
                         <h6 class="tw-font-semibold mbot8">GHL Runtime Configuration</h6>

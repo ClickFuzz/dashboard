@@ -1,6 +1,6 @@
 <?php
 // Served as application/javascript by Pitchsnap_runtime::script()
-// $chat_url, $purchase_url, $phone_replacement_url, $video_embed_url injected by the controller
+// $chat_url, $purchase_url, $published_runtime_features, $video_embed_url injected by the controller
 ?>(function () {
     'use strict';
 
@@ -21,7 +21,10 @@
     var SITE_MODE    = (scriptTag && scriptTag.getAttribute('data-site-mode'))     || '';
     var IS_PUBLISHED = SITE_MODE === 'published';
     var MENU_URL     = '<?php echo addslashes(rtrim(base_url('pitchsnap/menu_config'), '/')); ?>/';
-    var PHONE_REPLACEMENT_URL = '<?php echo addslashes($phone_replacement_url); ?>/';
+    var PUBLISHED_FEATURES = <?php echo json_encode(
+        $published_runtime_features,
+        JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+    ); ?>;
 
     // ── CORE: populate [data-pitchsnap-current-year] ─────────────────────────
     // Runs unconditionally — does not require TOKEN or chat widget interaction.
@@ -82,15 +85,18 @@
             }
         }());
 
-        // Feature packages are loaded only for published markup. The endpoint
-        // independently verifies the site token and authoritative site status.
+        // Registered feature packages load only for published markup. Every
+        // endpoint independently verifies the token and authoritative status.
         (function () {
-            if (document.getElementById('cf-phone-replacement-runtime')) { return; }
-            var featureScript = document.createElement('script');
-            featureScript.id = 'cf-phone-replacement-runtime';
-            featureScript.src = PHONE_REPLACEMENT_URL + encodeURIComponent(SITE_TOKEN);
-            featureScript.async = true;
-            (document.head || document.body).appendChild(featureScript);
+            for (var i = 0; i < PUBLISHED_FEATURES.length; i++) {
+                var feature = PUBLISHED_FEATURES[i];
+                if (!feature.id || !feature.url || document.getElementById(feature.id)) { continue; }
+                var featureScript = document.createElement('script');
+                featureScript.id = feature.id;
+                featureScript.src = feature.url + '/' + encodeURIComponent(SITE_TOKEN);
+                featureScript.async = true;
+                (document.head || document.body).appendChild(featureScript);
+            }
         }());
     }
 
