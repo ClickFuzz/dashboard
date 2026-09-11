@@ -48,14 +48,14 @@ The broader Lead Connect communication subsystem is not implemented. LeadConnect
 - **LeadConnect Phone Replacement:** runtime-first replacement of known original business phone numbers on published HTML sites.
 - Canonical configuration uses `tblpitchsnap_site_data` key `ghl.leadconnect_phone`; the older `tblpitchsnap_ghl_locations.lc_phone_number` value is read only as a compatibility fallback until the canonical key is saved.
 - Original-number matching is restricted to the source lead `phonenumber` and canonical onboarding `business.phone` site data.
-- The internal feature package owns validation, normalization, runtime DOM behavior, and its admin partial. Thin shared hooks load the package from the published runtime and GHL site tab.
+- The internal feature package owns validation, normalization, runtime DOM behavior, and its admin partial. The explicit feature registry supplies generic published-runtime and GHL admin-slot composition, avoiding phone-specific shared loaders.
 - Local Phone Replacement coverage passes in PHP 8.3 and Node. Relevant existing regressions are unchanged: Forms/runtime 86/86, publish foundation/menu 67/67, Phase 1 42/42, Phase 2 51/51, Phase 3 76/76, and publishing domains 121/121; Phase 4 media-prompt (1) and Phase 5 legacy publishing expectations (6) remain the documented unrelated baseline failures.
 
 ---
 
 ## In Progress
 
-- Phone Replacement local validation and regression review on `feature/phone-replacement`.
+- Phone Replacement is locally implemented and audited on `feature/phone-replacement`; production overlap review, deployment, and manual production validation remain separate future work.
 
 ---
 
@@ -70,7 +70,7 @@ The broader Lead Connect communication subsystem is not implemented. LeadConnect
 ## Architecture / Important Decisions
 
 - **Lead Connect is part of the ClickFuzz Web module.** All Lead Connect code lives under `modules/pitchsnap/`. Do not create a separate Perfex module for it.
-- New isolated capabilities should use lightweight internal packages under `modules/pitchsnap/features/{feature}/`, with explicit thin controller/view/runtime hooks. Do not add filesystem discovery, an event bus, or a second Perfex module.
+- New isolated capabilities must follow `docs/feature-rules.md`, use lightweight internal packages under `modules/pitchsnap/features/{feature}/`, and compose through the explicit feature registry when they need published-runtime or admin-slot integration. Do not add filesystem discovery, an event bus, or a second Perfex module.
 - **Multiple task worktrees are expected.** Because Lead Connect is large, development will use separate task branches per component (e.g., `claude/lead-connect-callback-sms`, `claude/lead-connect-chat-forms`, `claude/lead-connect-call-routing`). All merge back into `main`.
 - **No permanent `lead-connect` worktree.** Create task worktrees only when a specific component is being actively developed.
 - Twilio webhooks are unauthenticated HTTP POSTs; they must be excluded from CSRF protection and must verify the Twilio signature header before processing.
@@ -95,6 +95,7 @@ The broader Lead Connect communication subsystem is not implemented. LeadConnect
 | `modules/pitchsnap/features/phone_replacement/PhoneReplacementService.php` | Canonical config, normalization, original-number resolution, runtime config |
 | `modules/pitchsnap/features/phone_replacement/assets/phone_replacement.js` | Idempotent DOM text and `tel:` replacement |
 | `modules/pitchsnap/features/phone_replacement/views/admin.php` | Per-site LeadConnect phone control |
+| `modules/pitchsnap/features/feature_registry.php` | Explicit declarative composition for internal runtime/admin feature hooks |
 | `modules/pitchsnap/controllers/Pitchsnap_phone_replacement.php` | Thin admin-save and public-runtime adapter |
 
 ### Planned Lead Connect files
@@ -130,3 +131,4 @@ Phone Replacement is implemented locally only. Nothing from this branch has been
 
 - **2026-08-23** — Lead Connect workstream defined; no code exists; component split strategy established
 - **2026-09-11** — LeadConnect Phone Replacement implemented locally as the first internal feature package. Uses `ghl.leadconnect_phone` site data, known-original DOM matching, published-only server-authorized runtime delivery, and a dedicated GHL-tab admin partial. Not deployed.
+- **2026-09-11** — Audited Phone Replacement for parallel-feature safety. Replaced phone-specific shared loading with the explicit feature registry, delayed legacy-model access until canonical data is absent, rejected collision-prone short originals, excluded form options, and established `docs/feature-rules.md`. Not deployed.

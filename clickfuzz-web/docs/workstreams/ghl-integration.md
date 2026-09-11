@@ -43,7 +43,7 @@ GoHighLevel is the operational infrastructure layer under ClickFuzz. Each ClickF
 - **Link location:** `POST pitchsnap/ghl_link_location/{site_id}` — verifies location via GHL API, stores mapping on success, rejects without modifying existing record on failure.
 - **Test connection:** `POST pitchsnap/ghl_test_connection/{site_id}` — re-verifies the linked location, updates `last_verified_at` on success.
 - **Save GHL runtime config:** `POST pitchsnap/ghl_save_runtime_config/{site_id}` saves tracking ID, chat widget ID, and chat widget enabled to `tblpitchsnap_ghl_locations`. Phone Replacement now owns its setting separately.
-- **Legacy site runtime endpoint:** `GET pitchsnap/site_script/{site_token}` still composes External Tracking and Chat; Phone Replacement delegates to its feature package when this legacy endpoint is used.
+- **Legacy site runtime endpoint:** `GET pitchsnap/site_script/{site_token}` remains limited to its existing External Tracking and Chat configuration. Internal feature packages use the canonical runtime feature registry instead of adding behavior to this legacy endpoint.
 - **Phone Replacement:** canonical configuration, runtime, and admin behavior moved to `modules/pitchsnap/features/phone_replacement/` on `feature/phone-replacement`. It uses `tblpitchsnap_site_data` key `ghl.leadconnect_phone`; `lc_phone_number` is compatibility-read-only.
 - **Admin UI tab:** `tab_ghl.php` shows agency/location controls, includes the Phone Replacement feature-owned partial, and retains separate External Tracking/Chat configuration. `$site` must be non-null for controls to render.
 
