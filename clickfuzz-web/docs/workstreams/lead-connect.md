@@ -114,7 +114,7 @@ The broader Lead Connect communication subsystem is not implemented. LeadConnect
 
 ## Production Status
 
-Phone Replacement feature-owned files, thin controller, and canonical-only shared admin/save reconciliation were deployed on 2026-09-11. Production hashes match the committed files; the admin and core-runtime smoke checks return HTTP 200 with no PHP error signatures. The runtime-only legacy read fallback remains, but production admin code no longer reads or writes `lc_phone_number`.
+Phone Replacement feature-owned files, thin controller, and canonical-only shared admin/save reconciliation were deployed on 2026-09-11. The initial hyphenated custom admin route returned 404 under Perfex; commit `45ca27c` moved saving to a thin `Pitchsnap::phone_replacement_save()` adapter that delegates to the feature service. Production hashes match the committed files, the new admin route resolves to the authentication boundary, and admin/core-runtime smoke checks contain no PHP error signatures. The runtime-only legacy read fallback remains, but production admin code no longer reads or writes `lc_phone_number`.
 
 ---
 
@@ -135,3 +135,4 @@ Phone Replacement feature-owned files, thin controller, and canonical-only share
 - **2026-09-11** — Deployed only the Phone Replacement feature package and thin controller after verifying the reconciled production registry/routes/runtime. Remote hashes match local files; runtime smoke check passed. Manual opcheck pending.
 - **2026-09-11** — Opcheck exposed a duplicate legacy phone field/write in production shared files. Reconciled locally to the canonical `ghl.leadconnect_phone` feature save path, retained the runtime-only legacy fallback, and added source-contract regressions. Not deployed.
 - **2026-09-11** — Deployed the hash-verified canonical-only admin partial, production-aligned GHL tab, and shared controller reconciliation. Legacy admin field/payload/backend write are absent; External Tracking remains registered in the single runtime. Final manual opcheck pending.
+- **2026-09-11** — Fixed and deployed the Phone Replacement admin-save 404 by routing the AJAX request through `Pitchsnap::phone_replacement_save()`, a thin adapter to `PhoneReplacementService`. Remote hashes match and the route now resolves through Perfex admin authentication. Authenticated save retest pending.

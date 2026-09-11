@@ -89,16 +89,19 @@ Unrelated existing baseline failures remain unchanged:
 - `9591bcf docs: record phone replacement architecture`
 - `38acd91 fix: harden feature runtime composition`
 - `2051256 docs: standardize internal feature development`
+- `470e84c fix: remove legacy phone admin path`
+- `bce8209 fix: use canonical phone value in admin`
+- `45ca27c fix: route phone save through admin controller`
 
-The branch contains the committed local feature and audit work listed above;
-inspect `git log` for the handoff-only commit that follows them. Nothing has
-been pushed or merged. On 2026-09-11, only the feature package and thin
-controller were deployed; reconciled shared production files were not
-overwritten.
+The branch contains the committed local feature, reconciliation, and route-fix
+work listed above; inspect `git log` for documentation-only commits. Nothing has
+been pushed or merged. The feature package, thin public controller,
+production-aligned GHL tab, shared admin controller reconciliation, and admin
+route fix were deployed on 2026-09-11. Production hashes match local commits.
 
 ## Exact Next Step
 
-Complete the manual Phone Replacement opcheck: verify visible text and matching
+Retry the authenticated Save Phone Number action, then complete the manual Phone Replacement opcheck: verify visible text and matching
 `tel:` links on a published site, unchanged preview behavior, blank-disable, and
 live configuration changes without republishing. Then integrate through `main`
 only when instructed.
