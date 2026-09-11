@@ -1456,6 +1456,26 @@ class Pitchsnap extends AdminController
         return $this->_json(['success' => true, 'message' => 'Runtime configuration saved.']);
     }
 
+    public function phone_replacement_save($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'message' => 'Invalid request.']); }
+
+        $site_id = (int) $id;
+        $site = $site_id > 0 ? $this->pitchsnap_model->get_site_by_id($site_id) : null;
+        if (!$site) {
+            return $this->_json(['success' => false, 'message' => 'Site not found.']);
+        }
+
+        require_once FCPATH . 'modules/pitchsnap/features/phone_replacement/PhoneReplacementService.php';
+        $service = new PhoneReplacementService($this->pitchsnap_model, $this->db);
+        $result = $service->save($site_id, $this->input->post('leadconnect_phone', true));
+        if ($result['success']) {
+            log_activity('ClickFuzz Web: LeadConnect phone configuration saved [Site ID: ' . $site_id . ']');
+        }
+        return $this->_json($result);
+    }
+
     // ─── Menu actions ─────────────────────────────────────────────────────────
 
     /**

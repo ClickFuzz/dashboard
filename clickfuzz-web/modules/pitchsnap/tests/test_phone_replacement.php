@@ -155,8 +155,9 @@ pr_ok('GHL admin slot composes registered feature partials', strpos($admin_tab, 
 pr_ok('legacy phone field is absent from shared GHL admin UI', strpos($admin_tab, 'ps_lc_phone_number') === false && strpos($admin_tab, 'LeadConnector Phone Number') === false);
 pr_ok('legacy phone payload is absent from shared GHL admin save', strpos($admin_tab, 'lc_phone_number:') === false);
 pr_ok('legacy phone write is absent from shared GHL backend save', strpos($admin_controller, "post('lc_phone_number'") === false && strpos($admin_controller, "'lc_phone_number'") === false);
-pr_ok('feature admin reads canonical site data and uses canonical save endpoint', strpos($admin_partial, 'configuredValueFromRows($site_data') !== false && strpos($admin_partial, 'pitchsnap/phone-replacement/save/') !== false);
+pr_ok('feature admin reads canonical site data and uses canonical admin save endpoint', strpos($admin_partial, 'configuredValueFromRows($site_data') !== false && strpos($admin_partial, 'pitchsnap/phone_replacement_save/') !== false);
 pr_ok('feature admin does not read the legacy phone field', strpos($admin_partial, 'lc_phone_number') === false);
+pr_ok('admin save delegates to the feature service', strpos($admin_controller, 'function phone_replacement_save') !== false && strpos($admin_controller, 'new PhoneReplacementService') !== false);
 pr_ok('public feature endpoint is routed explicitly', strpos($routes, "pitchsnap/phone-replacement/(:any)") !== false);
 pr_ok('runtime uses DOM APIs rather than raw HTML rewrite', strpos($asset, 'createTreeWalker') !== false && strpos($asset, 'innerHTML') === false);
 pr_ok('runtime avoids a global MutationObserver', strpos($asset, 'MutationObserver') === false);

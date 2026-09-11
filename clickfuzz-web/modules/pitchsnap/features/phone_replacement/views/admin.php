@@ -31,7 +31,7 @@ function cfPhoneReplacementSave(siteId) {
     btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Saving…');
     $('#cf_phone_replacement_status').html('');
     $.ajax({
-        url: admin_url + 'pitchsnap/phone-replacement/save/' + siteId,
+        url: admin_url + 'pitchsnap/phone_replacement_save/' + siteId,
         type: 'POST',
         dataType: 'json',
         data: {
