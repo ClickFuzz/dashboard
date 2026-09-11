@@ -36,16 +36,18 @@ GoHighLevel is the operational infrastructure layer under ClickFuzz. Each ClickF
 ## Implemented / Needs Testing
 
 - **DB migration (v14):** `tblpitchsnap_ghl_locations` table created via `clickfuzz_web_db_upgrade()`. Fields: `id`, `site_id`, `ghl_location_id`, `ghl_location_name`, `status`, `last_error`, `last_verified_at`, `created_at`, `updated_at`. (v12 = site_domains table; v13 = SSL/verification columns — both publishing-domains.)
-- **DB migration (v45):** Four runtime config columns added to `tblpitchsnap_ghl_locations`: `lc_phone_number`, `ghl_tracking_id`, `chat_widget_id`, `chat_widget_enabled`. (Renumbered from v15 after merging main's v15–v44 block.)
+- **DB migration (v45):** Four runtime config columns added to `tblpitchsnap_ghl_locations`: `lc_phone_number`, `ghl_tracking_id`, `chat_widget_id`, `chat_widget_enabled`. (Renumbered from v15 after merging main's v15–v44 block.) `lc_phone_number` is compatibility-read-only — Phone Replacement now owns its setting via `tblpitchsnap_site_data`.
 - **Global config:** `pitchsnap_ghl_api_key` option seeded in v14 migration. GHL section added to admin Settings page (`pitchsnap/settings`).
 - **GHL API client:** `Pitchsnap_ghl` — `get_location($location_id)` via `GET /locations/{id}`. Handles auth header, version header, timeout, HTTP status, structured errors. Does not log the API key.
 - **GHL model:** `Pitchsnap_ghl_model` — `get_by_site($site_id)`, `mark_connected($site_id, $location_id, $location_name)`, `save_runtime_config($site_id, $data)`.
 - **Link location:** `POST pitchsnap/ghl_link_location/{site_id}` — verifies location via GHL API, stores mapping on success, rejects without modifying existing record on failure.
 - **Test connection:** `POST pitchsnap/ghl_test_connection/{site_id}` — re-verifies the linked location, updates `last_verified_at` on success.
-- **Save runtime config:** `POST pitchsnap/ghl_save_runtime_config/{site_id}` — saves LC phone, tracking ID, chat widget ID, chat widget enabled flag to `tblpitchsnap_ghl_locations`.
-- **Site runtime endpoint:** `GET pitchsnap/site_script/{site_token}` — served by `Pitchsnap_runtime::site_script()`. Loads site by token, pulls original phone from lead record, loads GHL config, serves `site_runtime_js.php` with embedded per-site config as `application/javascript`.
-- **Site runtime JS** (`views/site_runtime_js.php`): Published-site runtime with three features: (1) LeadConnector phone replacement via DOM text-node walker + MutationObserver + tel: link replacement, supports all 7 common US phone display formats; (2) GHL External Tracking script injection; (3) GHL Chat Widget injection. All three are no-ops when config is absent.
-- **Admin UI tab:** `tab_ghl.php` — shows agency connection status, location details, link/update input, Test Connection button, and runtime config section (LC phone, tracking ID, chat widget ID/enabled). `$site` must be non-null for controls to render.
+- **Save GHL runtime config:** `POST pitchsnap/ghl_save_runtime_config/{site_id}` saves tracking ID, chat widget ID, and chat widget enabled to `tblpitchsnap_ghl_locations`. Phone Replacement now owns its setting separately.
+- **Legacy site runtime endpoint:** `GET pitchsnap/site_script/{site_token}` remains limited to its existing External Tracking and Chat configuration. Internal feature packages use the canonical runtime feature registry instead of adding behavior to this legacy endpoint. The endpoint is published-only: unpublished sites receive a no-op JS comment.
+- **External Tracking feature partial:** `modules/pitchsnap/features/external_tracking/runtime.js.php` — idempotent script injection using `go.clickfuzz.com/js/external-tracking.js` with `data-tracking-id`. Currently composed via `site_runtime_js.php` include. Eventual canonical path: feature registry entry with its own published-runtime route endpoint.
+- **Phone Replacement:** canonical configuration, runtime, and admin behavior moved to `modules/pitchsnap/features/phone_replacement/` on `feature/phone-replacement` (Codex lane). It uses `tblpitchsnap_site_data` key `ghl.leadconnect_phone`; `lc_phone_number` is compatibility-read-only.
+- **Admin UI tab:** `tab_ghl.php` shows agency/location controls, includes the Phone Replacement feature-owned partial via the feature registry admin consumer (`clickfuzz_web_feature_admin_partials('ghl')`), and retains separate External Tracking/Chat configuration. `$site` must be non-null for controls to render.
+- **Feature registry:** `modules/pitchsnap/features/feature_registry.php` — declarative registry listing features, their published-runtime routes (`cf-feature-{key}` script IDs), and admin-slot partials. `runtime_js.php` uses `$published_runtime_features` (from `clickfuzz_web_published_runtime_features()`) for a generic script-injection loop on published pages.
 
 ---
 
@@ -72,18 +74,18 @@ Do not implement: lead/contact creation, opportunities, SMS, conversations, LC P
 
 ## Known Issues / Risks (continued)
 
-- **GHL Tracking script URL:** `https://widgets.leadconnectorhq.com/loader.js` with `data-tracking-id` is the assumed GHL external tracking embed. Confirm actual URL/attribute from GHL docs or account portal before first live deployment.
-- **GHL Chat Widget embed format:** The widget is injected via `loader.js` with `data-resources-url` and `data-widget-id`. GHL may require a different attribute name (e.g. `location-id` on a `<chat-widget>` element). Verify against GHL Chat Widget embed docs before enabling on a live site.
-- **MutationObserver loop safety:** Phone replacement modifies `node.nodeValue` (character data change), which does NOT trigger the `childList` MutationObserver. The `_cfDone` flag on text nodes prevents redundant passes. No infinite loop risk.
+- **GHL Tracking script URL:** External Tracking uses `go.clickfuzz.com/js/external-tracking.js` with `data-tracking-id` — this is the confirmed-working GHL form capture mechanism. Do not substitute `widgets.leadconnectorhq.com/loader.js` for tracking; `loader.js` is unverified for this purpose.
+- **GHL Chat Widget embed format:** The widget is injected via `loader.js` with `data-resources-url` and `data-widget-id`. GHL may require a different attribute name (e.g. `location-id` on a `<chat-widget>` element). Verify against GHL Chat Widget embed docs before enabling on a live site. Chat Widget is currently suppressed in `site_script()`.
+- **External Tracking registry migration:** The current External Tracking partial is composed via `site_runtime_js.php` include — it works but is not yet registered in `feature_registry.php`. When a registry entry is added, the `site_script` legacy endpoint can be retired for tracking and External Tracking will load via the generic feature-script loop in `runtime_js.php`.
+- **Phone Replacement runtime isolation:** The superseding feature package performs one idempotent DOM pass after load and does not install a global `MutationObserver`. Dynamic operational config is fetched on each published page load with `no-store`; runtime failure leaves static phone behavior intact.
 
 ## Next
 
-1. **Production test:** Visit a linked site's GHL admin tab → enter LC phone, tracking ID, chat widget ID → save → visit `pitchsnap/site_script/{token}` in browser and confirm JSON config is embedded and scripts would inject correctly.
+1. **Production test (External Tracking):** Enter a tracking ID in the GHL admin tab → publish the site → confirm `pitchsnap/site_script/{token}` injects `go.clickfuzz.com/js/external-tracking.js` with correct `data-tracking-id` on the published page.
 2. **Verify v45 migration ran:** Check the GHL tab for a site after first load — if Runtime Config fields render without PHP errors, migration ran successfully.
-3. **Confirm GHL tracking embed URL:** `https://widgets.leadconnectorhq.com/loader.js` with `data-tracking-id` is assumed. Verify against GHL sub-account → Settings → External Tracking docs.
-4. **Confirm Chat Widget embed format:** `loader.js` with `data-resources-url` and `data-widget-id` is assumed. GHL may use a custom element `<chat-widget location-id="...">` instead — verify.
-5. **Wire into publishing:** When the publishing flow generates site HTML, it should inject `<script src=".../pitchsnap/site_script/{site_token}" defer></script>` into the `<head>`.
-6. **Contact/lead push:** When ready, extend `Pitchsnap_ghl` with `create_contact($location_id, $data)` for form-submit → GHL contact creation.
+3. **Register External Tracking in feature registry:** Add an `external_tracking` entry to `feature_registry.php` with a dedicated published-runtime route endpoint; retire tracking from `site_script` legacy endpoint.
+4. **Confirm Chat Widget embed format:** `loader.js` with `data-resources-url` and `data-widget-id` is assumed. GHL may use a custom element `<chat-widget location-id="...">` instead — verify before enabling.
+5. **Contact/lead push:** When ready, extend `Pitchsnap_ghl` with `create_contact($location_id, $data)` for form-submit → GHL contact creation.
 
 ---
 
@@ -92,3 +94,4 @@ Do not implement: lead/contact creation, opportunities, SMS, conversations, LC P
 - **2026-08-25:** Phase 1 implemented — DB migration (v14), GHL library, model, admin partial, controller actions, settings. Not yet deployed to production.
 - **2026-08-25:** Synced publishing-domains Phase 5A (v13 SSL/verification columns) into worktree. GHL migration renumbered from v13 → v14 to avoid collision. All GHL changes re-applied cleanly; no conflicts.
 - **2026-09-07:** Phase 2 implemented and deployed to production — DB migration (v45) adds runtime config columns to ghl_locations; `save_runtime_config()` model method; `ghl_save_runtime_config` controller action; admin GHL tab Runtime Configuration section; `Pitchsnap_runtime::site_script()` endpoint; `views/site_runtime_js.php` (LC phone replacement 7 US formats + MutationObserver, GHL external tracking injection, GHL chat widget injection). Merged main (through f837e54/generation workstream) into branch before deploy.
+- **2026-09-11:** Aligned with Codex lane feature-registry architecture. Phone Replacement superseded the dormant Phase 2 phone implementation locally in Codex lane. External Tracking feature partial created at `features/external_tracking/runtime.js.php` using `go.clickfuzz.com/js/external-tracking.js`; legacy Forms-based tracking and `save_ghl_tracking_id()` removed. `site_runtime_js.php` reconciled with Codex's structure (Phone Replacement output outside IIFE via `$phone_replacement_js`). Canonical feature-rules established. Not deployed.

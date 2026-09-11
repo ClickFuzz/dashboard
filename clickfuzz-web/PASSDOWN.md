@@ -327,6 +327,9 @@ The client-site managed-form implementation is deployed and manually validated f
 ## Cross-Workstream Decisions
 
 - **Lead Connect is part of the ClickFuzz Web module** — not a separate Perfex module.
+- **Feature rules are canonical:** every feature session must read and follow `docs/feature-rules.md` before investigation or implementation, especially in parallel worktrees.
+- **Internal feature packages:** isolated capabilities live under `modules/pitchsnap/features/{feature}/` and own their domain logic, runtime asset, and admin partial. `modules/pitchsnap/features/feature_registry.php` is the explicit declarative runtime/admin composition point. Shared controllers/views/routes should contain only thin generic integration hooks; do not build discovery or event-bus infrastructure.
+- **Phone Replacement canonical setting:** `tblpitchsnap_site_data` key `ghl.leadconnect_phone`. The legacy GHL-location column (`lc_phone_number`) is compatibility-read-only after the feature-package transition; no DB migration is required.
 - **All DB migrations live in `clickfuzz_web_db_upgrade()`** in `pitchsnap.php`. Increment the version gate (`pitchsnap_db_version`) after each schema change.
 - **Secrets (API keys, Twilio credentials) go in `tbl_options`**, not in config files or git.
 - **Probe/diagnostic scripts** are gitignored and self-deleting where possible. The permanent `ps_colorprobe.php` is token-protected and lives in the server root — it should eventually move to the admin UI.

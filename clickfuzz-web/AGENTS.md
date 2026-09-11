@@ -31,3 +31,5 @@ Parallel feature worktrees are allowed. Before any production deployment, identi
 Two feature worktrees must not independently deploy conflicting versions of the same shared production file. Reconcile the work through `main`, sequence the deployments, or move the feature logic into separate feature-owned files before deploying.
 
 New feature logic should favor internal feature packages (dedicated controllers, helpers, services, partials, or module files) instead of continuing to grow large shared ClickFuzz files.
+
+Before investigating or implementing any feature, read and follow `docs/feature-rules.md`. It defines the shared internal feature-package, runtime-composition, security, testing, and parallel-worktree contract.

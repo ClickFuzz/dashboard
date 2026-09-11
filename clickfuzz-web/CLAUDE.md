@@ -81,8 +81,9 @@ Before making code changes in any session, read these in order:
 1. The umbrella rules at the repo root `CLAUDE.md` (already loaded by the session environment)
 2. **This file** — `clickfuzz-web/CLAUDE.md`
 3. **Global passdown** — `clickfuzz-web/PASSDOWN.md` (overall architecture, production state, active worktrees, blockers)
-4. **Workstream doc** — `clickfuzz-web/docs/workstreams/[workstream].md` for the subsystem you are touching
-5. **Worktree context** — `clickfuzz-web/CLAUDE.local.md` if it exists (task scope, branch, exclusions — takes precedence for workstream-specific decisions)
+4. **Feature rules** — `clickfuzz-web/docs/feature-rules.md` for every feature investigation or implementation
+5. **Workstream doc** — `clickfuzz-web/docs/workstreams/[workstream].md` for the subsystem you are touching
+6. **Worktree context** — `clickfuzz-web/CLAUDE.local.md` if it exists (task scope, branch, exclusions — takes precedence for workstream-specific decisions)
 
 Reading order matters: the local file may restrict or override general guidance.
 
