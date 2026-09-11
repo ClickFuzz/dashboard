@@ -16,6 +16,15 @@ function clickfuzz_web_feature_registry()
                 'route'     => 'pitchsnap/external-tracking',
             ],
         ],
+        'phone_replacement' => [
+            'published_runtime' => [
+                'script_id' => 'cf-feature-phone-replacement',
+                'route'     => 'pitchsnap/phone-replacement',
+            ],
+            'admin_partials' => [
+                'ghl' => FCPATH . 'modules/pitchsnap/features/phone_replacement/views/admin.php',
+            ],
+        ],
     ];
 }
 
