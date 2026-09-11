@@ -94,16 +94,17 @@ Unrelated existing baseline failures remain unchanged:
 - `bce8209 fix: use canonical phone value in admin`
 - `45ca27c fix: route phone save through admin controller`
 
-The branch contains the committed local feature, reconciliation, and route-fix
-work listed above; inspect `git log` for documentation-only commits. Nothing has
-been pushed or merged. The production opcheck fix for CRM/source-site phone
-mismatches is implemented and tested locally but not yet committed or deployed.
+The branch contains the committed local feature, reconciliation, route fix, and
+generated-homepage source matching work; inspect `git log` for documentation-only
+commits. Nothing has been pushed or merged. The updated feature service is
+deployed and hash-verified on production.
 
 ## Exact Next Step
 
-Commit and deploy the feature-owned `PhoneReplacementService.php`, then verify
-site 65 changes visible `(970) 712-1924` text and `tel:+19707121924` links to the
-saved canonical number. Complete preview, blank-disable, and no-republish checks.
+Hard-refresh `https://leland-mechanical.clickfuzz.com/` and confirm visible text
+and `tel:` links show `+1 607 667-8888`. The live no-store response already
+contains the correct original/replacement pair. Then verify preview exclusion
+and blank-disable.
 
 If the next task is a different feature, preserve this reusable lane, use the
 appropriate new feature branch, and apply `docs/feature-rules.md` from the start.

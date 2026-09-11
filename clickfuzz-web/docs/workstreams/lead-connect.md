@@ -45,7 +45,7 @@ The broader Lead Connect communication subsystem is not implemented. LeadConnect
 
 ## Implemented / Needs Retesting
 
-- **LeadConnect Phone Replacement:** feature runtime and canonical-only admin/save path are deployed; final manual production opcheck remains pending.
+- **LeadConnect Phone Replacement:** feature runtime, canonical-only admin/save path, and generated-homepage original-number matching are deployed; final browser-visible production opcheck remains pending.
 - Canonical configuration uses `tblpitchsnap_site_data` key `ghl.leadconnect_phone`; the older `tblpitchsnap_ghl_locations.lc_phone_number` value is read only as a compatibility fallback until the canonical key is saved.
 - Original-number matching is restricted to the source lead `phonenumber`, canonical onboarding `business.phone` site data, and semantically marked phone actions in the ClickFuzz-owned generated homepage.
 - The internal feature package owns validation, normalization, runtime DOM behavior, and its admin partial. The explicit feature registry supplies generic published-runtime and GHL admin-slot composition, avoiding phone-specific shared loaders.
@@ -55,7 +55,7 @@ The broader Lead Connect communication subsystem is not implemented. LeadConnect
 
 ## In Progress
 
-- Manual validation of visible phone text, matching `tel:` links, preview exclusion, blank-disable behavior, and configuration changes without republishing remains pending.
+- The production runtime response for site 65 now contains its published original `970-712-1924` and configured replacement `+1 607 667-8888` with `no-store`; browser-visible text/link confirmation, preview exclusion, and blank-disable behavior remain pending.
 
 ---
 
@@ -136,4 +136,4 @@ Phone Replacement feature-owned files, thin controller, and canonical-only share
 - **2026-09-11** — Opcheck exposed a duplicate legacy phone field/write in production shared files. Reconciled locally to the canonical `ghl.leadconnect_phone` feature save path, retained the runtime-only legacy fallback, and added source-contract regressions. Not deployed.
 - **2026-09-11** — Deployed the hash-verified canonical-only admin partial, production-aligned GHL tab, and shared controller reconciliation. Legacy admin field/payload/backend write are absent; External Tracking remains registered in the single runtime. Final manual opcheck pending.
 - **2026-09-11** — Fixed and deployed the Phone Replacement admin-save 404 by routing the AJAX request through `Pitchsnap::phone_replacement_save()`, a thin adapter to `PhoneReplacementService`. Remote hashes match and the route now resolves through Perfex admin authentication. Authenticated save retest pending.
-- **2026-09-11** — Production opcheck on site 65 exposed a source mismatch: its CRM lead phone differed from the phone rendered from the business's source website. Added bounded extraction of `data-clickfuzz-action="phone"` `tel:` targets from the generated homepage so the runtime can match what ClickFuzz actually published without broad number replacement. Focused PHP coverage passes 54/54; deployment/opcheck pending.
+- **2026-09-11** — Production opcheck on site 65 exposed a source mismatch: its CRM lead phone differed from the phone rendered from the business's source website. Added and deployed bounded extraction of `data-clickfuzz-action="phone"` `tel:` targets from the generated homepage so the runtime can match what ClickFuzz actually published without broad number replacement. Focused PHP coverage passes 54/54, the browser runtime suite passes, the deployed service hash matches, and site 65's live no-store response now contains the correct original/replacement pair. Browser-visible opcheck pending.

@@ -189,7 +189,7 @@ The three mobile-nav helper files are deployed and hash-verified on production. 
 | Lead Capture | **Merged & deployed** — GHL forms, External Tracking, field builder live (2026-09-03) | `claude/lead-capture` |
 | Onboarding | **Merged & deployed** — Phases 1A–1J, wizard, phone field, usage tags, auto-link, site data (v41) live (2026-09-03) | `claude/onboarding` |
 | Sales Flow | **Merged & deployed** — Stripe checkout, subscription, agreement live | `claude/sales-flow` |
-| Lead Connect | Phone Replacement and canonical-only admin/save reconciliation deployed; final opcheck pending | `feature/phone-replacement` in reusable Codex lane |
+| Lead Connect | Phone Replacement, canonical-only admin/save reconciliation, and published-homepage phone matching deployed; final browser opcheck pending | `feature/phone-replacement` in reusable Codex lane |
 | Reviews | Not started | no worktree yet |
 | Reporting | View tracking only, no dashboard | no worktree yet |
 
@@ -214,7 +214,7 @@ See `docs/workstreams/` for detailed subsystem history and status.
 | `claude/convert-to-wp` | `worktrees/dashboard/convert-to-wp` | **Parked** — Reset to main (2026-08-30). Old auth-model code wiped. Clean baseline. |
 | `claude/wp-connector` | `worktrees/dashboard/wp-connector` | **Merged** — v2 fast-forward merged to main (2026-08-30). WP connector confirmed working end-to-end. |
 | `claude/pages-publish` | `worktrees/dashboard/pages-publish` | **Merged & deployed** — canonical SSI chrome, menu lifecycle, Home reconciliation, footer/actions, and mobile primary-nav mirror. Mobile behavior operationally verified on `ps-60-6068` (2026-09-10). |
-| `feature/phone-replacement` | `worktrees/dashboard/clickfuzz-features-cdx` | **Active Codex feature lane** — Phone Replacement and canonical-only admin/save reconciliation deployed; final opcheck pending. |
+| `feature/phone-replacement` | `worktrees/dashboard/clickfuzz-features-cdx` | **Active Codex feature lane** — Phone Replacement and source-number matching fixes deployed; final browser opcheck pending. |
 
 ---
 
