@@ -22,10 +22,9 @@ implementation in this lane.
 
 ## Where Phone Replacement Stopped
 
-LeadConnect Phone Replacement is fully implemented and its feature-owned files
-are deployed. Opcheck found the production shared GHL UI/backend still expose
-the legacy phone save path; canonical-only reconciliation is local and must not
-be described as deployed yet.
+LeadConnect Phone Replacement and its canonical-only admin/save reconciliation
+are fully implemented, tested, committed, and deployed. Final manual production
+opcheck is pending.
 
 The implementation:
 
@@ -99,10 +98,10 @@ overwritten.
 
 ## Exact Next Step
 
-Before any further deployment, compare production External Tracking versions of
-`tab_ghl.php` and `Pitchsnap.php`, apply only the committed legacy-phone removal,
-and verify no tracking/chat changes are overwritten. Then complete the manual
-Phone Replacement opcheck and integrate through `main` only when instructed.
+Complete the manual Phone Replacement opcheck: verify visible text and matching
+`tel:` links on a published site, unchanged preview behavior, blank-disable, and
+live configuration changes without republishing. Then integrate through `main`
+only when instructed.
 
 If the next task is a different feature, preserve this reusable lane, use the
 appropriate new feature branch, and apply `docs/feature-rules.md` from the start.
