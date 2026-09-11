@@ -31,8 +31,9 @@ The implementation:
 - stores site-specific configuration in `tblpitchsnap_site_data` under
   `ghl.leadconnect_phone`
 - treats a canonical blank value as disabled and does not revive legacy data
-- reads the original number from the source lead `phonenumber`, with
-  `business.phone` as the canonical site-data fallback
+- reads original-number candidates from the source lead `phonenumber`,
+  `business.phone`, and semantically marked phone actions in the ClickFuzz-owned
+  generated homepage
 - runs only on published sites after server-side token and site-status checks
 - replaces only known original visible phone text and matching `tel:` links
 - preserves `data-clickfuzz-action="phone"` semantics
@@ -67,7 +68,7 @@ The implementation:
 
 Passing locally through the PHP 8.3 WASM harness and Node:
 
-- Phone Replacement PHP: 45/45
+- Phone Replacement PHP: 54/54
 - Phone Replacement browser runtime: pass
 - changed PHP load/syntax check: pass
 - Forms/runtime: 86/86
@@ -95,16 +96,14 @@ Unrelated existing baseline failures remain unchanged:
 
 The branch contains the committed local feature, reconciliation, and route-fix
 work listed above; inspect `git log` for documentation-only commits. Nothing has
-been pushed or merged. The feature package, thin public controller,
-production-aligned GHL tab, shared admin controller reconciliation, and admin
-route fix were deployed on 2026-09-11. Production hashes match local commits.
+been pushed or merged. The production opcheck fix for CRM/source-site phone
+mismatches is implemented and tested locally but not yet committed or deployed.
 
 ## Exact Next Step
 
-Retry the authenticated Save Phone Number action, then complete the manual Phone Replacement opcheck: verify visible text and matching
-`tel:` links on a published site, unchanged preview behavior, blank-disable, and
-live configuration changes without republishing. Then integrate through `main`
-only when instructed.
+Commit and deploy the feature-owned `PhoneReplacementService.php`, then verify
+site 65 changes visible `(970) 712-1924` text and `tel:+19707121924` links to the
+saved canonical number. Complete preview, blank-disable, and no-republish checks.
 
 If the next task is a different feature, preserve this reusable lane, use the
 appropriate new feature branch, and apply `docs/feature-rules.md` from the start.
