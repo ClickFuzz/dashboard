@@ -16,6 +16,7 @@ $route['pitchsnap/subscription_complete/(:any)']   = 'pitchsnap_runtime/subscrip
 $route['pitchsnap/payment_complete/(:num)/(:any)'] = 'pitchsnap_runtime/payment_complete/$1/$2';
 $route['pitchsnap/track_view/(:any)']              = 'pitchsnap_runtime/track_view/$1';
 $route['pitchsnap/site_script/(:any)']             = 'pitchsnap_runtime/site_script/$1';
+$route['pitchsnap/external-tracking/(:any)']       = 'pitchsnap_external_tracking/script/$1';
 $route['pitchsnap/menu_config/(:any)']             = 'pitchsnap_runtime/menu_config/$1';
 
 $route['pitchsnap/redesigns']  = 'pitchsnap/websites';

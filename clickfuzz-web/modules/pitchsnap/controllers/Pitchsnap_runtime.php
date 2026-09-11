@@ -23,6 +23,8 @@ class Pitchsnap_runtime extends CI_Controller
         $raw_video = get_option('pitchsnap_video_demo_url') ?: '';
         $video_embed_url = $raw_video ? $this->_normalize_video_url($raw_video) : '';
         $price_display = '$' . number_format((float)(get_option('pitchsnap_price') ?: '295.00'), 0, '.', ',');
+        require_once FCPATH . 'modules/pitchsnap/features/feature_registry.php';
+        $published_runtime_features = clickfuzz_web_published_runtime_features();
         ob_start();
         include FCPATH . 'modules/pitchsnap/views/runtime_js.php';
         $js = ob_get_clean();
@@ -1457,7 +1459,7 @@ class Pitchsnap_runtime extends CI_Controller
 
     // -----------------------------------------------------------------------
     // GET /pitchsnap/site_script/{site_token}
-    // Serves per-site published runtime JS (phone replacement, tracking, widget)
+    // Serves per-site published runtime JS (chat widget only; tracking via feature registry)
     // -----------------------------------------------------------------------
 
     public function site_script($site_token = '')
@@ -1475,24 +1477,18 @@ class Pitchsnap_runtime extends CI_Controller
             return;
         }
 
-        // Original phone from the source lead
-        $original_phone = '';
-        if (!empty($site->source_lead_id)) {
-            $lead = $this->db
-                ->select('phonenumber')
-                ->where('id', (int) $site->source_lead_id)
-                ->get(db_prefix() . 'leads')
-                ->row();
-            $original_phone = $lead ? (string) $lead->phonenumber : '';
+        // Only published sites receive the active runtime
+        if (!$this->pitchsnap_model->is_site_published($site)) {
+            $this->output
+                ->set_content_type('application/javascript')
+                ->set_header('Cache-Control: no-store')
+                ->set_output('/* not published */');
+            return;
         }
 
-        // GHL runtime config
-        $this->_load_ghl_model();
-        $ghl_config          = $this->pitchsnap_ghl_model->get_by_site((int) $site->id);
-        $lc_phone            = $ghl_config ? (string) ($ghl_config->lc_phone_number ?? '') : '';
-        $tracking_id         = $ghl_config ? (string) ($ghl_config->ghl_tracking_id  ?? '') : '';
-        $chat_widget_id      = $ghl_config ? (string) ($ghl_config->chat_widget_id   ?? '') : '';
-        $chat_widget_enabled = $ghl_config && !empty($ghl_config->chat_widget_enabled);
+        // Chat Widget config (External Tracking is now delivered via feature registry)
+        $chat_widget_id      = '';
+        $chat_widget_enabled = false;
 
         ob_start();
         include FCPATH . 'modules/pitchsnap/views/site_runtime_js.php';
@@ -1814,9 +1810,7 @@ class Pitchsnap_runtime extends CI_Controller
         $html .= '<div class="cf-msg" style="display:none"></div>';
         $html .= '</form>';
 
-        $ghl_tracking_id = (string) (get_option('pitchsnap_ghl_tracking_id_' . (int) $form->site_id) ?: '');
-
-        return $this->_json(['success' => true, 'html' => $html, 'form_id' => $form_id, 'ghl_tracking_id' => $ghl_tracking_id]);
+        return $this->_json(['success' => true, 'html' => $html, 'form_id' => $form_id]);
     }
 
     /**

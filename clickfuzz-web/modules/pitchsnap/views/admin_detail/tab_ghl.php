@@ -1,4 +1,7 @@
-<?php defined('BASEPATH') or exit('No direct script access allowed'); ?>
+<?php
+defined('BASEPATH') or exit('No direct script access allowed');
+require_once FCPATH . 'modules/pitchsnap/features/feature_registry.php';
+?>
             <!-- ══════════════════════════════════════════════════════════
                  TAB 5 — GHL
                  ══════════════════════════════════════════════════════════ -->
@@ -137,6 +140,10 @@
                         <div id="ps_ghl_runtime_status" style="margin-top:8px; font-size:12px;"></div>
 
 
+                        <?php foreach (clickfuzz_web_feature_admin_partials('ghl') as $_feature_partial): ?>
+                        <?php include $_feature_partial; ?>
+                        <?php endforeach; ?>
+
                         <?php else: ?>
                         <p class="text-muted" style="font-size:13px;">
                             <i class="fa fa-info-circle"></i>
@@ -202,24 +209,6 @@ function ps_ghl_save_runtime(site_id) {
             btn.prop('disabled', false).html('Save Runtime Config');
             $('#ps_ghl_runtime_status').html('<span class="text-danger">Request failed. Please try again.</span>');
         }
-    });
-}
-
-function ps_ghl_save_tracking(site_id) {
-    var val = $('#ps_ghl_tracking_id').val().trim();
-    $.ajax({
-        url: admin_url + 'pitchsnap/save_ghl_tracking_id/' + site_id,
-        type: 'POST',
-        dataType: 'json',
-        data: {
-            tracking_id: val,
-            <?php echo $this->security->get_csrf_token_name(); ?>: '<?php echo $this->security->get_csrf_hash(); ?>'
-        },
-        success: function(r) {
-            if (r.success) { alert_float('success', 'Tracking ID saved.'); }
-            else { alert_float('danger', r.message || 'Save failed.'); }
-        },
-        error: function() { alert_float('danger', 'Request failed.'); }
     });
 }
 
