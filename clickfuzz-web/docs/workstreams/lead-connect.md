@@ -33,25 +33,29 @@ The automated lead response and communication subsystem. Lead Connect is part of
 
 ## Current State
 
-**Not yet implemented.** No Lead Connect code exists in the current ClickFuzz Web module. This is a planned major subsystem.
+The broader Lead Connect communication subsystem is not implemented. LeadConnect Phone Replacement is the first isolated capability and is implemented locally on `feature/phone-replacement`; it has not been deployed or production-tested.
 
 ---
 
 ## Confirmed Working
 
-- Nothing. Lead Connect has not been built yet.
+- Nothing is production-confirmed yet.
 
 ---
 
 ## Implemented / Needs Retesting
 
-- Nothing.
+- **LeadConnect Phone Replacement:** runtime-first replacement of known original business phone numbers on published HTML sites.
+- Canonical configuration uses `tblpitchsnap_site_data` key `ghl.leadconnect_phone`; the older `tblpitchsnap_ghl_locations.lc_phone_number` value is read only as a compatibility fallback until the canonical key is saved.
+- Original-number matching is restricted to the source lead `phonenumber` and canonical onboarding `business.phone` site data.
+- The internal feature package owns validation, normalization, runtime DOM behavior, and its admin partial. Thin shared hooks load the package from the published runtime and GHL site tab.
+- Local Phone Replacement coverage passes in PHP 8.3 and Node. Relevant existing regressions are unchanged: Forms/runtime 86/86, publish foundation/menu 67/67, Phase 1 42/42, Phase 2 51/51, Phase 3 76/76, and publishing domains 121/121; Phase 4 media-prompt (1) and Phase 5 legacy publishing expectations (6) remain the documented unrelated baseline failures.
 
 ---
 
 ## In Progress
 
-- Nothing. No Lead Connect worktree is active as of 2026-08-23.
+- Phone Replacement local validation and regression review on `feature/phone-replacement`.
 
 ---
 
@@ -66,6 +70,7 @@ The automated lead response and communication subsystem. Lead Connect is part of
 ## Architecture / Important Decisions
 
 - **Lead Connect is part of the ClickFuzz Web module.** All Lead Connect code lives under `modules/pitchsnap/`. Do not create a separate Perfex module for it.
+- New isolated capabilities should use lightweight internal packages under `modules/pitchsnap/features/{feature}/`, with explicit thin controller/view/runtime hooks. Do not add filesystem discovery, an event bus, or a second Perfex module.
 - **Multiple task worktrees are expected.** Because Lead Connect is large, development will use separate task branches per component (e.g., `claude/lead-connect-callback-sms`, `claude/lead-connect-chat-forms`, `claude/lead-connect-call-routing`). All merge back into `main`.
 - **No permanent `lead-connect` worktree.** Create task worktrees only when a specific component is being actively developed.
 - Twilio webhooks are unauthenticated HTTP POSTs; they must be excluded from CSRF protection and must verify the Twilio signature header before processing.
@@ -83,7 +88,16 @@ The automated lead response and communication subsystem. Lead Connect is part of
 
 ---
 
-## Relevant Files (planned, not yet created)
+## Relevant Files
+
+| File | Purpose |
+|---|---|
+| `modules/pitchsnap/features/phone_replacement/PhoneReplacementService.php` | Canonical config, normalization, original-number resolution, runtime config |
+| `modules/pitchsnap/features/phone_replacement/assets/phone_replacement.js` | Idempotent DOM text and `tel:` replacement |
+| `modules/pitchsnap/features/phone_replacement/views/admin.php` | Per-site LeadConnect phone control |
+| `modules/pitchsnap/controllers/Pitchsnap_phone_replacement.php` | Thin admin-save and public-runtime adapter |
+
+### Planned Lead Connect files
 
 | File | Purpose |
 |---|---|
@@ -99,20 +113,20 @@ The automated lead response and communication subsystem. Lead Connect is part of
 
 ## Production Status
 
-Not deployed. Not implemented.
+Phone Replacement is implemented locally only. Nothing from this branch has been deployed.
 
 ---
 
 ## Next
 
-1. Design Twilio integration architecture (provisioning, webhook validation, TwiML responses)
-2. Design DB schema for call and SMS logs
-3. Implement `lead-connect-callback-sms` task worktree first (highest value: auto-callback after intake form submission)
-4. Then `lead-connect-call-routing` (routing logic, retries, working hours)
-5. Then `lead-connect-chat-forms` and `lead-connect-admin`
+1. Review production overlap and execute the documented manual production test in a separate deployment session.
+2. Design Twilio integration architecture (provisioning, webhook validation, TwiML responses).
+3. Design DB schema for call and SMS logs.
+4. Implement callback/SMS, routing, chat, and admin as separately scoped future features.
 
 ---
 
 ## History
 
 - **2026-08-23** — Lead Connect workstream defined; no code exists; component split strategy established
+- **2026-09-11** — LeadConnect Phone Replacement implemented locally as the first internal feature package. Uses `ghl.leadconnect_phone` site data, known-original DOM matching, published-only server-authorized runtime delivery, and a dedicated GHL-tab admin partial. Not deployed.

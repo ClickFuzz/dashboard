@@ -189,7 +189,7 @@ The three mobile-nav helper files are deployed and hash-verified on production. 
 | Lead Capture | **Merged & deployed** — GHL forms, External Tracking, field builder live (2026-09-03) | `claude/lead-capture` |
 | Onboarding | **Merged & deployed** — Phases 1A–1J, wizard, phone field, usage tags, auto-link, site data (v41) live (2026-09-03) | `claude/onboarding` |
 | Sales Flow | **Merged & deployed** — Stripe checkout, subscription, agreement live | `claude/sales-flow` |
-| Lead Connect | Not started | task worktrees created as needed |
+| Lead Connect | Phone Replacement implemented locally; not deployed | `feature/phone-replacement` in reusable Codex lane |
 | Reviews | Not started | no worktree yet |
 | Reporting | View tracking only, no dashboard | no worktree yet |
 
@@ -214,6 +214,7 @@ See `docs/workstreams/` for detailed subsystem history and status.
 | `claude/convert-to-wp` | `worktrees/dashboard/convert-to-wp` | **Parked** — Reset to main (2026-08-30). Old auth-model code wiped. Clean baseline. |
 | `claude/wp-connector` | `worktrees/dashboard/wp-connector` | **Merged** — v2 fast-forward merged to main (2026-08-30). WP connector confirmed working end-to-end. |
 | `claude/pages-publish` | `worktrees/dashboard/pages-publish` | **Merged & deployed** — canonical SSI chrome, menu lifecycle, Home reconciliation, footer/actions, and mobile primary-nav mirror. Mobile behavior operationally verified on `ps-60-6068` (2026-09-10). |
+| `feature/phone-replacement` | `worktrees/dashboard/clickfuzz-features-cdx` | **Active Codex feature lane** — Phone Replacement implemented locally; no deployment. The worktree is reusable and not permanently scoped to this feature. |
 
 ---
 
@@ -240,7 +241,7 @@ Full "Deploy to WordPress" flow confirmed end-to-end on `https://homesincda.com`
 
 - Production deployment of 2026-08-23 recovery changes (lead tab + conversation empty state)
 - End-to-end purchase path not confirmed tested
-- Lead Connect not started (gating Reviews and full Reporting)
+- Broader Lead Connect communications are not started (gating Reviews and full Reporting); Phone Replacement exists only on its local feature branch
 - `claude/wp-connector` has significant uncommitted changes — needs commit + merge to main
 
 ---
@@ -327,6 +328,8 @@ The client-site managed-form implementation is deployed and manually validated f
 ## Cross-Workstream Decisions
 
 - **Lead Connect is part of the ClickFuzz Web module** — not a separate Perfex module.
+- **Internal feature packages:** isolated capabilities may live under `modules/pitchsnap/features/{feature}/` and own their domain logic, runtime asset, and admin partial. Shared controllers/views/routes should contain only explicit thin integration hooks; do not build discovery or event-bus infrastructure.
+- **Phone Replacement canonical setting:** `tblpitchsnap_site_data` key `ghl.leadconnect_phone`. The legacy GHL-location column is compatibility-read-only after the feature-package transition; no DB migration is required.
 - **All DB migrations live in `clickfuzz_web_db_upgrade()`** in `pitchsnap.php`. Increment the version gate (`pitchsnap_db_version`) after each schema change.
 - **Secrets (API keys, Twilio credentials) go in `tbl_options`**, not in config files or git.
 - **Probe/diagnostic scripts** are gitignored and self-deleting where possible. The permanent `ps_colorprobe.php` is token-protected and lives in the server root — it should eventually move to the admin UI.
