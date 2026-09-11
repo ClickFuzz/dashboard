@@ -1434,28 +1434,65 @@ class Pitchsnap extends AdminController
     public function ghl_save_runtime_config($id = '')
     {
         if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
-        if (!$this->input->post()) { return $this->_json(['success' => false, 'message' => 'Invalid request.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'message' => 'Invalid request.']); }
         $site_id = (int) $id;
         if (!$site_id) { return $this->_json(['success' => false, 'message' => 'Invalid site ID.']); }
 
         $site = $this->pitchsnap_model->get_site_by_id($site_id);
         if (!$site) { return $this->_json(['success' => false, 'message' => 'Site not found.']); }
 
-        $lc_phone            = trim((string) $this->input->post('lc_phone_number',   true));
-        $tracking_id         = trim((string) $this->input->post('ghl_tracking_id',   true));
-        $chat_widget_id      = trim((string) $this->input->post('chat_widget_id',    true));
-        $chat_widget_enabled = $this->input->post('chat_widget_enabled') ? 1 : 0;
+        $tracking_id = trim((string) $this->input->post('ghl_tracking_id', true));
 
         $this->load->model('pitchsnap_ghl_model');
         $this->pitchsnap_ghl_model->save_runtime_config($site_id, [
-            'lc_phone_number'    => $lc_phone       !== '' ? $lc_phone       : null,
-            'ghl_tracking_id'    => $tracking_id    !== '' ? $tracking_id    : null,
-            'chat_widget_id'     => $chat_widget_id !== '' ? $chat_widget_id : null,
-            'chat_widget_enabled' => $chat_widget_enabled,
+            'ghl_tracking_id' => $tracking_id !== '' ? $tracking_id : null,
         ]);
 
         log_activity('ClickFuzz Web: GHL runtime config saved [Site ID: ' . $site_id . ']');
         return $this->_json(['success' => true, 'message' => 'Runtime configuration saved.']);
+    }
+
+    public function phone_replacement_save($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'message' => 'Invalid request.']); }
+
+        $site_id = (int) $id;
+        $site = $site_id > 0 ? $this->pitchsnap_model->get_site_by_id($site_id) : null;
+        if (!$site) {
+            return $this->_json(['success' => false, 'message' => 'Site not found.']);
+        }
+
+        require_once FCPATH . 'modules/pitchsnap/features/phone_replacement/PhoneReplacementService.php';
+        $service = new PhoneReplacementService($this->pitchsnap_model, $this->db);
+        $result = $service->save($site_id, $this->input->post('leadconnect_phone', true));
+        if ($result['success']) {
+            log_activity('ClickFuzz Web: LeadConnect phone configuration saved [Site ID: ' . $site_id . ']');
+        }
+        return $this->_json($result);
+    }
+
+    public function chat_save($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'message' => 'Invalid request.']); }
+        $site_id = (int) $id;
+        if (!$site_id) { return $this->_json(['success' => false, 'message' => 'Invalid site ID.']); }
+
+        $site = $this->pitchsnap_model->get_site_by_id($site_id);
+        if (!$site) { return $this->_json(['success' => false, 'message' => 'Site not found.']); }
+
+        $widget_id = trim((string) $this->input->post('chat_widget_id', true));
+        $enabled   = $this->input->post('chat_widget_enabled') ? 1 : 0;
+
+        $this->load->model('pitchsnap_ghl_model');
+        $this->pitchsnap_ghl_model->save_runtime_config($site_id, [
+            'chat_widget_id'      => $widget_id !== '' ? $widget_id : null,
+            'chat_widget_enabled' => $enabled,
+        ]);
+
+        log_activity('ClickFuzz Web: GHL Chat configuration saved [Site ID: ' . $site_id . ']');
+        return $this->_json(['success' => true, 'message' => 'Chat configuration saved.']);
     }
 
     // ─── Menu actions ─────────────────────────────────────────────────────────

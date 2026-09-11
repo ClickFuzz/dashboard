@@ -92,17 +92,6 @@ require_once FCPATH . 'modules/pitchsnap/features/feature_registry.php';
                         <h6 class="tw-font-semibold mbot8">Runtime Configuration</h6>
 
                         <div class="form-group" style="margin-bottom:8px;">
-                            <label style="font-size:12px; font-weight:600;">LeadConnector Phone Number</label>
-                            <input type="text"
-                                   id="ps_lc_phone_number"
-                                   class="form-control input-sm"
-                                   style="max-width:240px;"
-                                   placeholder="e.g. 720-555-9876"
-                                   value="<?php echo (!empty($ghl_link) && !empty($ghl_link->lc_phone_number)) ? e($ghl_link->lc_phone_number) : ''; ?>">
-                            <p class="text-muted" style="font-size:11px; margin:2px 0 0;">Replaces the original business phone on published pages.</p>
-                        </div>
-
-                        <div class="form-group" style="margin-bottom:8px;">
                             <label style="font-size:12px; font-weight:600;">GHL External Tracking ID</label>
                             <input type="text"
                                    id="ps_ghl_tracking_id"
@@ -111,26 +100,6 @@ require_once FCPATH . 'modules/pitchsnap/features/feature_registry.php';
                                    placeholder="e.g. tk_xxxxxxxxxxxxxxxxx"
                                    value="<?php echo (!empty($ghl_link) && !empty($ghl_link->ghl_tracking_id)) ? e($ghl_link->ghl_tracking_id) : ''; ?>">
                             <p class="text-muted" style="font-size:11px; margin:2px 0 0;">Found in GHL → Settings → Tracking &amp; Analytics.</p>
-                        </div>
-
-                        <div class="form-group" style="margin-bottom:8px;">
-                            <label style="font-size:12px; font-weight:600;">GHL Chat Widget ID</label>
-                            <input type="text"
-                                   id="ps_chat_widget_id"
-                                   class="form-control input-sm"
-                                   style="max-width:300px;"
-                                   placeholder="Widget ID from GHL Chat Widget settings"
-                                   value="<?php echo (!empty($ghl_link) && !empty($ghl_link->chat_widget_id)) ? e($ghl_link->chat_widget_id) : ''; ?>">
-                        </div>
-
-                        <div class="form-group" style="margin-bottom:10px;">
-                            <label style="font-size:12px; font-weight:600;">
-                                <input type="checkbox"
-                                       id="ps_chat_widget_enabled"
-                                       value="1"
-                                       <?php echo (!empty($ghl_link) && !empty($ghl_link->chat_widget_enabled)) ? 'checked' : ''; ?>>
-                                Enable Chat Widget on published site
-                            </label>
                         </div>
 
                         <button class="btn btn-primary btn-sm" id="ps_ghl_save_runtime_btn"
@@ -191,10 +160,7 @@ function ps_ghl_save_runtime(site_id) {
         type:     'POST',
         dataType: 'json',
         data: {
-            lc_phone_number:     $('#ps_lc_phone_number').val().trim(),
-            ghl_tracking_id:     $('#ps_ghl_tracking_id').val().trim(),
-            chat_widget_id:      $('#ps_chat_widget_id').val().trim(),
-            chat_widget_enabled: $('#ps_chat_widget_enabled').is(':checked') ? '1' : '',
+            ghl_tracking_id: $('#ps_ghl_tracking_id').val().trim(),
             <?php echo $this->security->get_csrf_token_name(); ?>: '<?php echo $this->security->get_csrf_hash(); ?>'
         },
         success: function(r) {

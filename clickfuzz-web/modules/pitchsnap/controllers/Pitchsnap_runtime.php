@@ -1462,6 +1462,9 @@ class Pitchsnap_runtime extends CI_Controller
     // Serves per-site published runtime JS (chat widget only; tracking via feature registry)
     // -----------------------------------------------------------------------
 
+    // Serves per-site published runtime JS.
+    // Retained for backward compatibility with generated sites that embed the
+    // site_script tag; Chat Widget is now delivered via the feature registry.
     public function site_script($site_token = '')
     {
         $site_token = trim($site_token);
@@ -1477,7 +1480,6 @@ class Pitchsnap_runtime extends CI_Controller
             return;
         }
 
-        // Only published sites receive the active runtime
         if (!$this->pitchsnap_model->is_site_published($site)) {
             $this->output
                 ->set_content_type('application/javascript')
@@ -1485,10 +1487,6 @@ class Pitchsnap_runtime extends CI_Controller
                 ->set_output('/* not published */');
             return;
         }
-
-        // Chat Widget config (External Tracking is now delivered via feature registry)
-        $chat_widget_id      = '';
-        $chat_widget_enabled = false;
 
         ob_start();
         include FCPATH . 'modules/pitchsnap/views/site_runtime_js.php';
