@@ -33,7 +33,7 @@ The automated lead response and communication subsystem. Lead Connect is part of
 
 ## Current State
 
-The broader Lead Connect communication subsystem is not implemented. LeadConnect Phone Replacement is the first isolated capability and is implemented locally on `feature/phone-replacement`; it has not been deployed or production-tested.
+The broader Lead Connect communication subsystem is not implemented. LeadConnect Phone Replacement feature files are deployed; a duplicate legacy production admin field was found during opcheck, and the shared-file reconciliation is complete locally but not yet deployed.
 
 ---
 
@@ -45,7 +45,7 @@ The broader Lead Connect communication subsystem is not implemented. LeadConnect
 
 ## Implemented / Needs Retesting
 
-- **LeadConnect Phone Replacement:** runtime-first replacement of known original business phone numbers on published HTML sites.
+- **LeadConnect Phone Replacement:** feature runtime is deployed; canonical-only admin/save reconciliation is complete locally and awaiting deployment and opcheck.
 - Canonical configuration uses `tblpitchsnap_site_data` key `ghl.leadconnect_phone`; the older `tblpitchsnap_ghl_locations.lc_phone_number` value is read only as a compatibility fallback until the canonical key is saved.
 - Original-number matching is restricted to the source lead `phonenumber` and canonical onboarding `business.phone` site data.
 - The internal feature package owns validation, normalization, runtime DOM behavior, and its admin partial. The explicit feature registry supplies generic published-runtime and GHL admin-slot composition, avoiding phone-specific shared loaders.
@@ -55,7 +55,7 @@ The broader Lead Connect communication subsystem is not implemented. LeadConnect
 
 ## In Progress
 
-- Phone Replacement is locally implemented and audited on `feature/phone-replacement`; production overlap review, deployment, and manual production validation remain separate future work.
+- Production still exposes the legacy `lc_phone_number` admin field/write alongside the canonical feature partial. The local shared GHL tab/controller remove that legacy write path while preserving the runtime-only fallback.
 
 ---
 
@@ -114,13 +114,13 @@ The broader Lead Connect communication subsystem is not implemented. LeadConnect
 
 ## Production Status
 
-Phone Replacement is implemented locally only. Nothing from this branch has been deployed.
+Phone Replacement feature-owned files and its thin controller were deployed on 2026-09-11. Shared runtime and registry files were not overwritten. Opcheck found that production `tab_ghl.php` and `Pitchsnap.php` still contain the legacy phone admin/save path; the canonical-only reconciliation is committed locally and not deployed.
 
 ---
 
 ## Next
 
-1. Review production overlap and execute the documented manual production test in a separate deployment session.
+1. Deploy the reconciled shared `tab_ghl.php` and `Pitchsnap.php` only after a fresh production-overlap review, then complete the manual production opcheck.
 2. Design Twilio integration architecture (provisioning, webhook validation, TwiML responses).
 3. Design DB schema for call and SMS logs.
 4. Implement callback/SMS, routing, chat, and admin as separately scoped future features.
@@ -132,3 +132,5 @@ Phone Replacement is implemented locally only. Nothing from this branch has been
 - **2026-08-23** — Lead Connect workstream defined; no code exists; component split strategy established
 - **2026-09-11** — LeadConnect Phone Replacement implemented locally as the first internal feature package. Uses `ghl.leadconnect_phone` site data, known-original DOM matching, published-only server-authorized runtime delivery, and a dedicated GHL-tab admin partial. Not deployed.
 - **2026-09-11** — Audited Phone Replacement for parallel-feature safety. Replaced phone-specific shared loading with the explicit feature registry, delayed legacy-model access until canonical data is absent, rejected collision-prone short originals, excluded form options, and established `docs/feature-rules.md`. Not deployed.
+- **2026-09-11** — Deployed only the Phone Replacement feature package and thin controller after verifying the reconciled production registry/routes/runtime. Remote hashes match local files; runtime smoke check passed. Manual opcheck pending.
+- **2026-09-11** — Opcheck exposed a duplicate legacy phone field/write in production shared files. Reconciled locally to the canonical `ghl.leadconnect_phone` feature save path, retained the runtime-only legacy fallback, and added source-contract regressions. Not deployed.
