@@ -187,6 +187,7 @@ The three mobile-nav helper files are deployed and hash-verified on production. 
 |---|---|---|
 | Generation | **Merged & deployed** — pages pipeline, WP connector, GHL destinations all live | `claude/generation` |
 | Lead Capture | **Merged & deployed** — GHL forms, External Tracking, field builder live (2026-09-03) | `claude/lead-capture` |
+| Features (canonical) | **Deployed, pending merge** — External Tracking + Phone Replacement registry architecture live on production; 2 shared files uncommitted in `clickfuzz-features-cld` worktree | `clickfuzz-features-cld` |
 | Onboarding | **Merged & deployed** — Phases 1A–1J, wizard, phone field, usage tags, auto-link, site data (v41) live (2026-09-03) | `claude/onboarding` |
 | Sales Flow | **Merged & deployed** — Stripe checkout, subscription, agreement live | `claude/sales-flow` |
 | Lead Connect | Not started | task worktrees created as needed |
@@ -202,6 +203,7 @@ See `docs/workstreams/` for detailed subsystem history and status.
 | Branch | Worktree | Status |
 |---|---|---|
 | `main` | `/Users/mymac/Desktop/Projects/software/Clickfuzz/dashboard` | Canonical — contains `37e4ea6` mobile-nav merge; local commits not pushed |
+| detached `f5c4b00` | `worktrees/dashboard/clickfuzz-features-cld` | External Tracking canonical + Phone Replacement registry — deployed, 2 files uncommitted, not merged to main |
 | `claude/generation` | `worktrees/dashboard/generation` | **Merged** — closed via ours-strategy merge 2026-09-03 (content was already in main via lead-capture/onboarding) |
 | `claude/ghl-integration` | `worktrees/dashboard/ghl-integration` | **Merged & deployed** — Phase 1 live at `ef02893`. Awaiting live connection test. |
 | `claude/lead-capture` | `worktrees/dashboard/lead-capture` | **Merged** — GHL forms + External Tracking confirmed working (2026-09-02). Fast-forward merged to main. |
@@ -328,7 +330,7 @@ The client-site managed-form implementation is deployed and manually validated f
 
 - **Lead Connect is part of the ClickFuzz Web module** — not a separate Perfex module.
 - **Feature rules are canonical:** every feature session must read and follow `docs/feature-rules.md` before investigation or implementation, especially in parallel worktrees.
-- **Internal feature packages:** isolated capabilities live under `modules/pitchsnap/features/{feature}/` and own their domain logic, runtime asset, and admin partial. `modules/pitchsnap/features/feature_registry.php` is the explicit declarative runtime/admin composition point. Shared controllers/views/routes should contain only thin generic integration hooks; do not build discovery or event-bus infrastructure.
+- **Internal feature packages — canonical architecture (finalized 2026-09-11):** isolated capabilities live under `modules/pitchsnap/features/{feature_key}/` and own their domain logic, runtime asset, and admin partial. `modules/pitchsnap/features/feature_registry.php` is the explicit declarative composition point for all features. See `HANDOFF.md` for the exact registry entry shape, runtime integration path, admin partial slot pattern, and route conventions. Existing features: `external_tracking` (no admin partial) and `phone_replacement` (admin_partials.ghl slot). Shared controllers/views/routes should contain only thin generic integration hooks; do not build discovery or event-bus infrastructure.
 - **Phone Replacement canonical setting:** `tblpitchsnap_site_data` key `ghl.leadconnect_phone`. The legacy GHL-location column (`lc_phone_number`) is compatibility-read-only after the feature-package transition; no DB migration is required.
 - **All DB migrations live in `clickfuzz_web_db_upgrade()`** in `pitchsnap.php`. Increment the version gate (`pitchsnap_db_version`) after each schema change.
 - **Secrets (API keys, Twilio credentials) go in `tbl_options`**, not in config files or git.
