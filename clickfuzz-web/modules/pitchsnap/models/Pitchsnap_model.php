@@ -667,6 +667,9 @@ class Pitchsnap_model extends App_Model
 
         $this->db->insert($this->site_table, $data);
         $id = $this->db->insert_id();
+        if ($id) {
+            $this->seed_default_forms((int) $id);
+        }
         return $id ? (int) $id : false;
     }
 
@@ -1914,6 +1917,15 @@ class Pitchsnap_model extends App_Model
         return $this->db->where('id', (int) $id)->get($this->forms_table)->row();
     }
 
+    public function get_form_by_type($site_id, $form_type)
+    {
+        return $this->db->where('site_id', (int) $site_id)
+            ->where('form_type', $form_type)
+            ->order_by('id', 'ASC')
+            ->limit(1)
+            ->get($this->forms_table)->row();
+    }
+
     public function create_form($data)
     {
         $now = date('Y-m-d H:i:s');
@@ -1938,47 +1950,18 @@ class Pitchsnap_model extends App_Model
 
     public function seed_default_forms($site_id)
     {
-        $existing = $this->db->where('site_id', (int) $site_id)
-            ->where('form_type', 'system')
-            ->get($this->forms_table)->result();
-        $existing_names = array_column($existing, 'name');
-
-        $now = date('Y-m-d H:i:s');
-
-        $contact_fields = json_encode([
-            ['label' => 'Full Name',     'type' => 'text',     'required' => true,  'ghl_field' => 'full_name'],
-            ['label' => 'Phone',         'type' => 'tel',      'required' => true,  'ghl_field' => 'phone'],
-            ['label' => 'Email',         'type' => 'email',    'required' => true,  'ghl_field' => 'email'],
-            ['label' => 'Message',       'type' => 'textarea', 'required' => false, 'ghl_field' => 'message'],
-        ]);
-
-        $quote_fields = json_encode([
-            ['label' => 'Full Name',     'type' => 'text',     'required' => true,  'ghl_field' => 'full_name'],
-            ['label' => 'Phone',         'type' => 'tel',      'required' => true,  'ghl_field' => 'phone'],
-            ['label' => 'Email',         'type' => 'email',    'required' => true,  'ghl_field' => 'email'],
-            ['label' => 'Service Needed','type' => 'text',     'required' => false, 'ghl_field' => 'service_type'],
-            ['label' => 'Details',       'type' => 'textarea', 'required' => false, 'ghl_field' => 'message'],
-        ]);
-
-        $defaults = [
-            ['name' => 'Contact Form',       'fields' => $contact_fields],
-            ['name' => 'Request a Quote',    'fields' => $quote_fields],
-        ];
-
-        foreach ($defaults as $d) {
-            if (in_array($d['name'], $existing_names, true)) {
-                continue;
-            }
-            $this->db->insert($this->forms_table, [
-                'site_id'     => (int) $site_id,
-                'name'        => $d['name'],
-                'form_type'   => 'system',
-                'fields'      => $d['fields'],
-                'settings'    => json_encode(['submit_label' => 'Submit', 'success_message' => 'Thank you! We\'ll be in touch soon.']),
-                'dateadded'   => $now,
-                'dateupdated' => $now,
-            ]);
+        if (!function_exists('clickfuzz_web_initialize_canonical_forms')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_form_helper.php';
         }
+        return clickfuzz_web_initialize_canonical_forms($this, (int) $site_id);
+    }
+
+    public function sync_onboarding_quote_fields($site_id, $raw_value)
+    {
+        if (!function_exists('clickfuzz_web_sync_onboarding_quote_form')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_form_helper.php';
+        }
+        return clickfuzz_web_sync_onboarding_quote_form($this, (int) $site_id, $raw_value);
     }
 
     // -------------------------------------------------------------------------

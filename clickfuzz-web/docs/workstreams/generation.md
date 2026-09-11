@@ -205,6 +205,17 @@ Core pipeline is implemented and confirmed working in production. Both Anthropic
 - **WP body**: Generation prompt is body-only (prohibits `<header>`, site `<nav>`, `<footer>`). `clickfuzz_web_normalize_page_body_html()` strips any accidental chrome before DB storage and again at WP publish time. WP `content` payload contains normalized body only — WP theme owns header/footer/nav. Chrome duplication resolved in Phase 5 hardening.
 - **Tests**: `test_phase5_pages.php` — 14 test groups, 60+ pure-PHP assertions, 30+ DB/API/filesystem SKIPs. Groups: T1 slug validation, T2 URL path building, T3 eligibility, T4 nav building, T5 nav HTML, T6 nav injection, T7 menu exclusion, T8 full HTML doc, T9 sitemap, T10 version cleanup, T11 WP hierarchy, T12 publish type consistency, T13 Phase 4 lifecycle regression, T14 Phase 3 SVG regression
 
+## Client-site managed forms (2026-09-11, deployed and manually validated)
+
+- Every site is idempotently assigned one canonical `quote` form and one canonical `contact` form before prompt assembly. Legacy system forms are reclassified by canonical name without changing their fields, settings, order, or mappings; duplicate canonical types are preserved as custom forms.
+- New forms use the GHL destination registry dynamically. Quote defaults are First Name, Last Name, Phone, Email, and Project / Quote Details; Contact defaults are First Name, Last Name, Email, Phone, and Message. Details/Message map to Quote Content in `multiple` mode.
+- Onboarding `forms.quote_fields` values now persist stable `key` values and synchronize only fields marked `source=onboarding:forms.quote_fields`. The owned block is ordered before Project / Quote Details; manual fields survive edits/deletions.
+- Shared Anthropic/Manus rules receive canonical types and numeric IDs even when an admin prompt omits the forms placeholder. AI owns the shell/design; ClickFuzz owns field markup and submission.
+- New HTML contract: outer `[data-clickfuzz-form=quote|contact]`, controlled inner `[data-cf-form=ID]`, optional modal mode, quote action, and close action. Runtime keeps the controlled wrapper, renders inside it, and owns modal open/close/backdrop/Escape/focus behavior. Legacy `[data-cf-popup-form]` remains supported.
+- Modal mode now has functional safety CSS tied to the existing `.cf-form-open` state: `[hidden]` always wins while closed; visible shells remain fixed/inset viewport overlays through their fade-out lifecycle, with a high z-index, centered grid, overflow handling, mobile padding, and a low-specificity dim backdrop. The default opacity transition is 420ms, runtime waits for the computed transition before restoring `hidden`, reopening cancels a pending hide, and reduced-motion is respected. Shared AI rules require design-specific modal CSS to target the actual emitted shell and list the real runtime `.cf-*` field selectors so generated page CSS styles injected controls. The triggering preview styled `.quote-modal-shell` but omitted that class from its shell and contained no `.cf-*` rules.
+- Runtime form render and submit calls now send the real site token and enforce DB ownership between that site and the numeric form ID.
+- Production focused suite: 86 passed, 0 failed. Runtime JS parses successfully; ownership failure paths and admin route smoke checks are healthy. Manual browser validation confirmed canonical rendering, modal presentation, field styling, open/close behavior, and the 420ms fade.
+
 ---
 
 ## In Progress
@@ -301,6 +312,9 @@ All phases (1–5) deployed to production (2026-08-26). DB migrated to v17 (v16 
 
 ## History
 
+- **2026-09-11** — User manually accepted the production client-site form architecture and modal presentation/fade. Prepared the tested feature for canonical `main` integration.
+- **2026-09-10** — Added a polished modal fade using the existing `.cf-form-open` lifecycle: 420ms fallback opacity transition, computed-duration close delay before `hidden`, safe reopen cancellation, and reduced-motion handling. Shared provider rules recommend a 350–500ms site-designed transition. Deployed; focused suite 86/86.
+- **2026-09-10** — Strengthened the AI/runtime form presentation contract after browser testing: modal shells receive fixed full-viewport safety behavior through `.cf-form-open`, `[hidden]` is authoritative, the fallback backdrop and field CSS remain low-specificity, and shared Anthropic/Manus rules now expose the exact runtime field selectors and require CSS to target the actual emitted shell. Deployed; focused suite 82/82.
 - **2026-09-10** — Implemented mobile navigation as a one-way mirror of primary Menu Editor records: mandatory generated mobile nav hook/markers, mobile source identity via primary `cf_item_id`, deterministic publish/save synchronization, and mobile CTA-above-nav generation requirement. No schema, footer, runtime, or routing changes.
 - **2026-09-10** — Added the shared generation contract for semantic header/footer action links (`primary-cta`, `phone`, `email`). Actions remain AI-designed, outside menu markers, and never receive menu IDs. Confirmed the existing substring-based chrome extraction/publish path preserves the attributes without parser or runtime changes; added extraction regression assertions.
 

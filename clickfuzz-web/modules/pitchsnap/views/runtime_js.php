@@ -658,21 +658,27 @@
     var BASE_URL = '<?php echo addslashes(rtrim(base_url("pitchsnap"), "/")); ?>/';
 
     var FORM_CSS = [
-        '.cf-form { font-family: inherit; }',
-        '.cf-field { margin-bottom: 14px; }',
-        '.cf-field label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 4px; }',
-        '.cf-field input:not([type="checkbox"]), .cf-field select, .cf-field textarea { width: 100%; box-sizing: border-box;',
-        '  padding: 9px 12px; border: 1px solid #ccc; border-radius: 4px; font-size: 15px; font-family: inherit; }',
-        '.cf-field select { appearance: auto; }',
-        '.cf-field textarea { resize: vertical; }',
-        '.cf-required { color: #e74c3c; margin-left: 2px; }',
-        '.cf-submit { display: inline-block; padding: 11px 28px; background: #2563eb; color: #fff;',
-        '  border: none; border-radius: 4px; font-size: 15px; font-weight: 600; cursor: pointer; }',
-        '.cf-submit:hover { background: #1d4ed8; }',
-        '.cf-submit:disabled { opacity: 0.6; cursor: default; }',
-        '.cf-msg { margin-top: 10px; font-size: 14px; padding: 9px 12px; border-radius: 4px; }',
-        '.cf-msg.cf-success { background: #d1fae5; color: #065f46; }',
-        '.cf-msg.cf-error   { background: #fee2e2; color: #991b1b; }',
+        '[data-clickfuzz-form-mode="modal"][hidden] { display: none !important; }',
+        '[data-clickfuzz-form][data-clickfuzz-form-mode="modal"]:not(dialog):not([hidden]) { position: fixed; inset: 0;',
+        '  z-index: 99997; display: grid; place-items: center; overflow: auto; box-sizing: border-box;',
+        '  padding: clamp(16px, 4vw, 40px); }',
+        ':where([data-clickfuzz-form-mode="modal"]:not(dialog):not([hidden])) { opacity: 0; visibility: hidden;',
+        '  pointer-events: none; background: rgba(0,0,0,.48); transition: opacity var(--cf-form-fade-duration, 420ms) cubic-bezier(.22,1,.36,1), visibility 0s linear var(--cf-form-fade-duration, 420ms); }',
+        ':where([data-clickfuzz-form-mode="modal"].cf-form-open) { opacity: 1; visibility: visible;',
+        '  pointer-events: auto; transition-delay: 0s, 0s; }',
+        '@media (prefers-reduced-motion: reduce) { [data-clickfuzz-form-mode="modal"] { --cf-form-fade-duration: 1ms; } }',
+        ':where(.cf-form) { font-family: inherit; }',
+        ':where(.cf-field) { margin-bottom: 14px; }',
+        ':where(.cf-field label) { display: block; margin-bottom: 4px; }',
+        ':where(.cf-field input:not([type="checkbox"]), .cf-field select, .cf-field textarea) { width: 100%; max-width: 100%; box-sizing: border-box; font: inherit; }',
+        ':where(.cf-checkbox-label, .cf-multi-option) { display: flex; align-items: center; gap: 8px; cursor: pointer; }',
+        ':where(.cf-checkbox-label input, .cf-multi-option input) { width: auto; margin: 0; }',
+        ':where(.cf-multi-select) { display: flex; flex-direction: column; gap: 6px; }',
+        ':where(.cf-submit) { cursor: pointer; }',
+        ':where(.cf-submit:disabled) { opacity: 0.6; cursor: default; }',
+        ':where(.cf-msg) { margin-top: 10px; }',
+        ':where(.cf-msg.cf-success) { color: #065f46; }',
+        ':where(.cf-msg.cf-error) { color: #991b1b; }',
         '.cf-popup-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 99998;',
         '  display: flex; align-items: center; justify-content: center; }',
         '.cf-popup-box { background: #fff; border-radius: 8px; padding: 28px; max-width: 480px;',
@@ -690,8 +696,8 @@
     }
 
     function getSiteToken() {
-        var sc = document.querySelector('script[data-redesign-token]');
-        return sc ? (sc.getAttribute('data-redesign-token') || '') : '';
+        var sc = document.querySelector('script[data-site-token]');
+        return sc ? (sc.getAttribute('data-site-token') || '') : '';
     }
 
     var _ghlInjected = false;
@@ -707,7 +713,7 @@
 
     function fetchForm(formId, callback) {
         var xhr = new XMLHttpRequest();
-        xhr.open('GET', BASE_URL + 'form_render/' + formId, true);
+        xhr.open('GET', BASE_URL + 'form_render/' + formId + '?site_token=' + encodeURIComponent(getSiteToken()), true);
         xhr.onreadystatechange = function () {
             if (xhr.readyState !== 4) { return; }
             try {
@@ -809,15 +815,105 @@
         });
     }
 
+    var activeFormShell = null;
+    var formShellOpener = null;
+
+    function formShellForAction(action) {
+        var href = action.getAttribute('href') || '';
+        if (href.charAt(0) === '#') {
+            var target = document.getElementById(href.slice(1));
+            if (target && target.getAttribute('data-clickfuzz-form') === 'quote') { return target; }
+        }
+        return document.querySelector('[data-clickfuzz-form="quote"]');
+    }
+
+    function focusFormShell(shell) {
+        var focusTarget = shell.querySelector('[data-clickfuzz-action="close-form"], input, select, textarea, button, a[href]');
+        if (!focusTarget) {
+            shell.setAttribute('tabindex', '-1');
+            focusTarget = shell;
+        }
+        window.setTimeout(function () { try { focusTarget.focus(); } catch (e) {} }, 0);
+    }
+
+    function formShellMotionMs(shell) {
+        var style = window.getComputedStyle(shell);
+        var durations = (style.transitionDuration || '0s').split(',');
+        var delays    = (style.transitionDelay || '0s').split(',');
+        var count     = Math.max(durations.length, delays.length);
+        var max       = 0;
+        function toMs(value) {
+            value = (value || '0s').trim();
+            return value.slice(-2) === 'ms' ? (parseFloat(value) || 0) : (parseFloat(value) || 0) * 1000;
+        }
+        for (var i = 0; i < count; i++) {
+            max = Math.max(max, toMs(durations[i % durations.length]) + toMs(delays[i % delays.length]));
+        }
+        return Math.min(max, 2000);
+    }
+
+    function openFormShell(shell, opener) {
+        var isDialog = shell.tagName === 'DIALOG' && typeof shell.showModal === 'function';
+        var isModal  = isDialog || shell.getAttribute('data-clickfuzz-form-mode') === 'modal';
+        if (shell._cfCloseTimer) {
+            window.clearTimeout(shell._cfCloseTimer);
+            shell._cfCloseTimer = null;
+        }
+        formShellOpener = isModal ? (opener || null) : null;
+        activeFormShell = isModal ? shell : null;
+        if (isDialog) {
+            shell.hidden = false;
+            if (!shell.open) { shell.showModal(); }
+        } else if (isModal) {
+            shell.hidden = false;
+            shell.setAttribute('role', shell.getAttribute('role') || 'dialog');
+            shell.setAttribute('aria-modal', 'true');
+            shell.setAttribute('aria-hidden', 'false');
+            shell.getBoundingClientRect(); // establish the transparent start state before fading in
+            shell.classList.add('cf-form-open');
+        } else {
+            shell.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+        if (isModal && opener) { opener.setAttribute('aria-expanded', 'true'); }
+        focusFormShell(shell);
+    }
+
+    function closeFormShell(shell) {
+        if (!shell) { return; }
+        if (shell.tagName === 'DIALOG' && typeof shell.close === 'function' && shell.open) {
+            shell.close();
+        } else if (shell.getAttribute('data-clickfuzz-form-mode') === 'modal') {
+            shell.classList.remove('cf-form-open');
+            shell.setAttribute('aria-hidden', 'true');
+            var hideAfter = formShellMotionMs(shell);
+            shell._cfCloseTimer = window.setTimeout(function () {
+                if (!shell.classList.contains('cf-form-open')) { shell.hidden = true; }
+                shell._cfCloseTimer = null;
+            }, hideAfter + 34);
+        }
+        activeFormShell = null;
+        if (formShellOpener) {
+            formShellOpener.setAttribute('aria-expanded', 'false');
+            try { formShellOpener.focus(); } catch (e) {}
+            formShellOpener = null;
+        }
+    }
+
     function init() {
         injectStyles();
 
-        // Replace inline form markers
+        var modalShells = document.querySelectorAll('[data-clickfuzz-form][data-clickfuzz-form-mode="modal"]');
+        for (var m = 0; m < modalShells.length; m++) {
+            modalShells[m].hidden = true;
+            modalShells[m].setAttribute('aria-hidden', 'true');
+        }
+
+        // Render inside controlled regions. The marker and all AI-owned outer markup survive.
         var markers = document.querySelectorAll('[data-cf-form]');
         for (var i = 0; i < markers.length; i++) {
             (function (el) {
                 fetchForm(el.getAttribute('data-cf-form'), function (html) {
-                    el.outerHTML = html;
+                    el.innerHTML = html;
                 });
             }(markers[i]));
         }
@@ -828,6 +924,51 @@
             if (!btn) { return; }
             e.preventDefault();
             openPopup(btn.getAttribute('data-cf-popup-form'));
+        });
+
+        // Canonical AI-designed form shells; ClickFuzz owns reliable modal behavior.
+        document.body.addEventListener('click', function (e) {
+            var quoteAction = e.target && e.target.closest && e.target.closest('[data-clickfuzz-action="quote-form"]');
+            if (quoteAction) {
+                var shell = formShellForAction(quoteAction);
+                if (shell) {
+                    e.preventDefault();
+                    openFormShell(shell, quoteAction);
+                }
+                return;
+            }
+            var closeAction = e.target && e.target.closest && e.target.closest('[data-clickfuzz-action="close-form"]');
+            if (closeAction) {
+                var closeShell = closeAction.closest('[data-clickfuzz-form]');
+                if (closeShell) {
+                    e.preventDefault();
+                    closeFormShell(closeShell);
+                }
+                return;
+            }
+            if (activeFormShell && e.target === activeFormShell
+                && (activeFormShell.tagName === 'DIALOG' || activeFormShell.getAttribute('data-clickfuzz-form-mode') === 'modal')) {
+                closeFormShell(activeFormShell);
+            }
+        });
+
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && activeFormShell) {
+                e.preventDefault();
+                closeFormShell(activeFormShell);
+                return;
+            }
+            if (e.key === 'Tab' && activeFormShell && activeFormShell.tagName !== 'DIALOG') {
+                var focusable = activeFormShell.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+                if (!focusable.length) { e.preventDefault(); activeFormShell.focus(); return; }
+                var first = focusable[0];
+                var last  = focusable[focusable.length - 1];
+                if (e.shiftKey && document.activeElement === first) {
+                    e.preventDefault(); last.focus();
+                } else if (!e.shiftKey && document.activeElement === last) {
+                    e.preventDefault(); first.focus();
+                }
+            }
         });
 
         // Form submission (delegated)

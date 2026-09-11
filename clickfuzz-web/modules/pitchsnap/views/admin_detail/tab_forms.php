@@ -47,7 +47,7 @@
                             <?php foreach ($forms as $f) {
                                 $f_fields   = json_decode($f->fields ?? '[]', true) ?: [];
                                 $f_settings = json_decode($f->settings ?? '{}', true) ?: [];
-                                $is_system  = ($f->form_type === 'system');
+                                $is_system  = in_array($f->form_type, ['system','quote','contact'], true);
                             ?>
                                 <tr data-form-row="<?php echo (int) $f->id; ?>">
                                     <td>
@@ -56,7 +56,7 @@
                                     </td>
                                     <td>
                                         <?php if ($is_system) { ?>
-                                        <span class="label label-info">System</span>
+                                        <span class="label label-info"><?php echo e(ucfirst($f->form_type === 'system' ? 'system' : $f->form_type)); ?></span>
                                         <?php } else { ?>
                                         <span class="label label-default">Custom</span>
                                         <?php } ?>
@@ -232,6 +232,7 @@
     var SITE_ID     = <?php echo (int) ($site->id ?? 0); ?>;
     var ADMIN_URL   = '<?php echo addslashes(admin_url("pitchsnap")); ?>';
     var RUNTIME_URL = '<?php echo addslashes(site_url("pitchsnap")); ?>';
+    var SITE_TOKEN  = '<?php echo addslashes($site->site_token ?? ""); ?>';
     var CSRF_NAME   = '<?php echo addslashes($csrf_name ?? ""); ?>';
     var CSRF_HASH   = '<?php echo addslashes($csrf_hash ?? ""); ?>';
 
@@ -357,6 +358,8 @@
         }
 
         var wrapper = $('<div class="cf-field-row" style="margin-bottom:8px;border:1px solid #e0e0e0;border-radius:4px;padding:6px 8px;">');
+        if (field.data_key) { wrapper.attr('data-field-key', field.data_key); }
+        if (field.source)   { wrapper.attr('data-field-source', field.source); }
         var row1    = $('<div style="display:flex;gap:6px;align-items:flex-start;flex-wrap:wrap;">');
 
         var labelInput = $('<input type="text" class="form-control input-sm cf-field-label" placeholder="Label" style="flex:1;min-width:120px;">').val(field.label || '');
@@ -476,7 +479,7 @@
                 if (singleUsed[dest.id]) { dupError = dest.label; return false; }
                 singleUsed[dest.id] = true;
             }
-            fields.push({
+            var savedField = {
                 label:         row.find('.cf-field-label').val(),
                 type:          type,
                 ghl_dest_id:   destId,
@@ -484,7 +487,10 @@
                 ghl_dest_mode: dest ? dest.mode    : '',
                 required:      row.find('.cf-field-required').prop('checked'),
                 options:       opts,
-            });
+            };
+            if (row.attr('data-field-key'))    { savedField.data_key = row.attr('data-field-key'); }
+            if (row.attr('data-field-source')) { savedField.source   = row.attr('data-field-source'); }
+            fields.push(savedField);
         });
 
         if (dupError) {
@@ -599,10 +605,11 @@
         }
         tbody.empty();
         formsData.forEach(function (fd) {
-            var isSystem = (fd.type === 'system');
+            var isSystem = ['system','quote','contact'].indexOf(fd.type) !== -1;
             var row = $('<tr>').attr('data-form-row', fd.id);
             var nameCell = $('<td>').append($('<strong>').text(fd.name)).append('<br>').append($('<small class="text-muted">').text('ID: ' + fd.id));
-            var typeCell = $('<td>').append(isSystem ? $('<span class="label label-info">').text('System') : $('<span class="label label-default">').text('Custom'));
+            var typeLabel = fd.type === 'quote' ? 'Quote' : (fd.type === 'contact' ? 'Contact' : 'System');
+            var typeCell = $('<td>').append(isSystem ? $('<span class="label label-info">').text(typeLabel) : $('<span class="label label-default">').text('Custom'));
             var countCell = $('<td>').text((fd.fields || []).length);
             var previewBtn = $('<button class="btn btn-info btn-xs" title="Preview">').html('<i class="fa fa-eye"></i>')
                 .on('click', (function (fid) { return function () { cfPreviewForm(fid); }; }(fd.id)));
@@ -651,7 +658,7 @@
         var body = $('#cf-preview-body');
         body.html('<p class="text-muted" style="padding:20px 24px;">Loading…</p>');
         $('#cf-preview-modal').modal('show');
-        $.getJSON(RUNTIME_URL + '/form_render/' + formId, function (r) {
+        $.getJSON(RUNTIME_URL + '/form_render/' + formId, {site_token: SITE_TOKEN}, function (r) {
             if (!r.success) { body.html('<p class="text-danger" style="padding:20px 24px;">Could not load form.</p>'); return; }
             body.html('<div style="padding:24px;">' + r.html + '</div>');
             // Register capture-phase aggregation before GHL script loads — same pattern as runtime_js.php.
@@ -714,7 +721,7 @@
                 if (msgEl)     { msgEl.style.display = 'none'; msgEl.className = 'cf-msg'; }
                 $.ajax({
                     url: RUNTIME_URL + '/form_submit', type: 'POST', contentType: 'application/json',
-                    data: JSON.stringify({ form_id: parseInt(fid, 10), site_token: '', fields: fields }),
+                    data: JSON.stringify({ form_id: parseInt(fid, 10), site_token: SITE_TOKEN, fields: fields }),
                     success: function (data) {
                         if (submitBtn) { submitBtn.disabled = false; }
                         if (msgEl) {

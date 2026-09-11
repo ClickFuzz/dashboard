@@ -196,6 +196,7 @@ function clickfuzz_web_ensure_site($website_id, $lead_id = null)
 
     $site = $CI->pitchsnap_model->get_site_by_website_id($website_id);
     if ($site) {
+        $CI->pitchsnap_model->seed_default_forms($site->id);
         return $site;
     }
 
@@ -1005,21 +1006,23 @@ Do not use PHP.';
 function clickfuzz_web_forms_instruction()
 {
     return '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CONTACT FORMS — MANDATORY RULES
+CLICKFUZZ FORMS — MANDATORY
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-The following ClickFuzz-managed forms are available for this site:
+Canonical forms available for this site:
 
 {{available_forms}}
 
-FORM PLACEMENT RULES — DO NOT VIOLATE:
-— Place forms by inserting the exact marker element: <div data-cf-form="FORM_ID"></div>
-  Replace FORM_ID with the numeric ID shown above (e.g. data-cf-form="3").
-— The ClickFuzz runtime renders the actual form fields at display time.
-— Do NOT write any <form> HTML, <input> fields, or submit buttons. The runtime owns all form markup.
-— Do NOT invent a form that is not listed above.
-— Contact Form: place its marker in the Contact or Footer section of the page.
-— Request a Quote: place its marker in a prominent CTA section if one fits naturally.
-— If no forms are listed above, omit all form markers.';
+ClickFuzz owns all fields, keys, labels, options, required state, GHL mapping, rendering, and submission. You own the form shell presentation: placement, layout, modal design, surrounding copy, typography, responsive styling, close-button design, and animation styles.
+
+For each form you use, mark the AI-designed outer shell with data-clickfuzz-form="quote" or data-clickfuzz-form="contact". Inside it, place one controlled region using the listed numeric ID exactly: <div data-cf-form="FORM_ID"></div>. Keep headings, copy, modal controls, and layout wrappers outside that controlled region. ClickFuzz replaces only its contents.
+
+MODAL QUOTE FORMS: When using data-clickfuzz-form-mode="modal", the outer shell must be a full-viewport overlay, never normal document content: fixed positioning, inset:0, high z-index, centered responsive panel, dimmed backdrop, mobile-safe spacing, and panel/content scrolling on short screens. Modal CSS must target the actual outer shell you emit; prefer its stable [data-clickfuzz-form="quote"][data-clickfuzz-form-mode="modal"] hooks, and never style a modal class that is absent from the shell. Start the shell hidden and never override [hidden] visibility. Runtime removes hidden and adds .cf-form-open while open, then removes that class and restores hidden after the CSS transition on close; use that state for a polished, slightly slower fade/soft panel transition (about 350–500ms) and respect prefers-reduced-motion. Style a visible focus state and close control using data-clickfuzz-action="close-form". The backdrop may be the shell itself; if it is a child element, give that child data-clickfuzz-action="close-form" too. Use the site visual language. Do not write modal open/close JavaScript; ClickFuzz owns open, close, backdrop, Escape-key, and focus behavior.
+
+CLICKFUZZ RUNTIME FORM CLASSES: Fields are inserted after page load as <form class="cf-form"> containing .cf-field wrappers, labels, input/textarea/select controls, optional .cf-checkbox-label, .cf-multi-select, .cf-multi-option and .cf-ms-opt elements, a .cf-submit button, .cf-required markers, and .cf-msg with .cf-success or .cf-error state. Whenever you include a ClickFuzz form, you MUST provide design-appropriate CSS for .cf-form, .cf-field, .cf-field label, .cf-field input, .cf-field textarea, .cf-field select, .cf-field input[type="checkbox"], .cf-submit, .cf-msg, and .cf-required; also style the optional selectors when relevant. Match the site typography, colors, spacing, control backgrounds/borders/radii/padding, full available control width, focus states, submit button, responsive behavior, and feedback states. Do not rely on hardcoded inputs inside data-cf-form; runtime content is authoritative.
+
+Quote/estimate CTAs that open the Quote Form must use a real href targeting its shell ID plus data-clickfuzz-action="quote-form". Telephone links remain href="tel:..." with data-clickfuzz-action="phone" and must never be quote-form actions.
+
+Do not create form fields, business-specific questions, custom submission JavaScript, or third-party form endpoints. Do not remove, rename, duplicate, or modify ClickFuzz form/action hooks. Legacy data-cf-popup-form is not the generation contract.';
 }
 
 function clickfuzz_web_widget_instruction($preview_token)
@@ -1076,15 +1079,16 @@ SEMANTIC LAYOUT — use these exact elements with no exceptions:
 
 SPECIAL ACTION LINKS / BUTTONS:
 — Prominent action links that are not normal site navigation must remain OUTSIDE both ClickFuzz-managed menu regions: <!-- cf-nav-start -->…<!-- cf-nav-end --> and <!-- cf-footer-nav-start -->…<!-- cf-footer-nav-end -->.
-— Add data-clickfuzz-action="primary-cta" to the site's main conversion action, regardless of its visible wording (for example: Get a Quote, Get an Estimate, Request Service, Book Now, or Schedule Service).
-— If the header has a primary conversion CTA, repeat that CTA near the TOP of the opened mobile panel, ABOVE the <nav data-clickfuzz-nav="mobile"> list, so it is immediately visible without scrolling. Give the mobile copy data-clickfuzz-action="primary-cta" too. It must remain outside cf-mobile-nav-start/end. A desktop-header CTA and a mobile-panel copy are expected.
+— Add data-clickfuzz-action="quote-form" to quote/estimate actions that target the ClickFuzz Quote Form (for example: Get a Quote, Get an Estimate, Request a Quote, Request an Estimate, Free Estimate, or Schedule an Estimate).
+— Add data-clickfuzz-action="primary-cta" to the site's main non-form conversion action when applicable (for example: Request Service or Book Now).
+— If the header has a primary conversion CTA, repeat that CTA near the TOP of the opened mobile panel, ABOVE the <nav data-clickfuzz-nav="mobile"> list, so it is immediately visible without scrolling. Give the mobile copy the same semantic data-clickfuzz-action value as the desktop CTA. It must remain outside cf-mobile-nav-start/end. A desktop-header CTA and a mobile-panel copy are expected.
 — Add data-clickfuzz-action="phone" to an action that initiates a phone call.
 — Add data-clickfuzz-action="email" to an action that initiates an email.
-— Choose action type from the link's purpose, not its visible label. Keep visible wording specific to the business and page context.
+— Choose exactly one action type from the link purpose, not its visible label. Keep visible wording specific to the business and page context.
 — Never add data-clickfuzz-menu-id to these special action links. They are not editable menu items.
 — The AI owns each action's placement, classes, wrappers, styling, and visible wording. Do not force a particular action wrapper or class.
 — Do not classify social-media links as primary-cta, phone, or email actions.
-— Header example outside the primary nav: <a href="mailto:service@example.com" data-clickfuzz-action="email">Email Us</a> <a href="tel:+19707121924" data-clickfuzz-action="phone">Call (970) 712-1924</a> <a href="#contact" data-clickfuzz-action="primary-cta">Get an Estimate</a>
+— Header example outside the primary nav: <a href="mailto:service@example.com" data-clickfuzz-action="email">Email Us</a> <a href="tel:+19707121924" data-clickfuzz-action="phone">Call (970) 712-1924</a> <a href="#clickfuzz-quote-form" data-clickfuzz-action="quote-form">Get an Estimate</a>
 — Apply the same rule in <footer>: managed footer navigation stays inside its footer markers, while footer phone, email, and primary CTA actions stay outside those markers.
 
 CSS — embed all styles:
@@ -1204,6 +1208,9 @@ function clickfuzz_web_assemble_site_prompt($template, array $data)
     }
     if (!$has_html_reqs) {
         $rendered .= "\n\n" . clickfuzz_web_html_output_requirements();
+    }
+    if (strpos($rendered, 'CLICKFUZZ FORMS — MANDATORY') === false) {
+        $rendered .= "\n\n" . clickfuzz_web_render_prompt(clickfuzz_web_forms_instruction(), $data);
     }
     $unresolved = [];
     foreach (['HTML_OUTPUT_RULES_PLACEHOLDER', 'COPYRIGHT_YEAR_PLACEHOLDER', 'WIDGET_INSTRUCTION_PLACEHOLDER', 'FORMS_INSTRUCTION_PLACEHOLDER', 'CORE_GENERATION_RULES_PLACEHOLDER'] as $_token) {

@@ -662,6 +662,32 @@ function _qbOptRow(val) {
     return d;
 }
 
+function _qbKey(value, fallback) {
+    var key = (value || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    if (!key || !/^[a-z]/.test(key)) { key = fallback || 'field'; }
+    return key.slice(0, 100);
+}
+
+function _qbAssignKey(container, row) {
+    if (row.dataset.key) { return row.dataset.key; }
+    var label = row.querySelector('.wiz-qb-qlabel').value.trim();
+    if (!label) { return ''; }
+    var base = _qbKey(label, 'field');
+    var key  = base;
+    var n    = 2;
+    var used = {};
+    container.querySelectorAll('.wiz-qb-row').forEach(function(other) {
+        if (other !== row && other.dataset.key) { used[other.dataset.key] = true; }
+    });
+    while (used[key]) {
+        var suffix = '_' + n++;
+        key = base.slice(0, 100 - suffix.length) + suffix;
+    }
+    row.dataset.key = key;
+    return key;
+}
+
 function _qbAddRow(container, data) {
     data = data || {};
     var idx     = container.querySelectorAll('.wiz-qb-row').length + 1;
@@ -670,6 +696,7 @@ function _qbAddRow(container, data) {
 
     var row = document.createElement('div');
     row.className = 'wiz-qb-row';
+    row.dataset.key = data.key || '';
     row.innerHTML =
         '<div class="wiz-qb-row-header">'
         +   '<span class="wiz-qb-handle" title="Drag to reorder">&#9776;</span>'
@@ -702,6 +729,10 @@ function _qbAddRow(container, data) {
     });
 
     row.querySelector('.wiz-qb-qlabel').addEventListener('input', _qbSerializeAll);
+    row.querySelector('.wiz-qb-qlabel').addEventListener('blur', function() {
+        _qbAssignKey(container, row);
+        _qbSerializeAll();
+    });
 
     row.querySelector('.wiz-qb-qtype').addEventListener('change', function() {
         var optsSection = row.querySelector('.wiz-qb-opts');
@@ -767,7 +798,7 @@ function _qbSerialize(container) {
                 if (v) opts.push(v);
             });
         }
-        result.push({label: label, type: type, options: opts});
+        result.push({key: row.dataset.key || '', label: label, type: type, options: opts});
     });
     return JSON.stringify(result);
 }

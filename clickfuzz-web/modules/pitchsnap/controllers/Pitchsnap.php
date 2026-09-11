@@ -3413,7 +3413,9 @@ class Pitchsnap extends AdminController
         $form_id = (int) $form_id;
         $form    = $this->pitchsnap_model->get_form($form_id);
         if (!$form) { return $this->_json(['success' => false, 'message' => 'Form not found.']); }
-        if ($form->form_type === 'system') { return $this->_json(['success' => false, 'message' => 'System forms cannot be deleted.']); }
+        if (in_array($form->form_type, ['system','quote','contact'], true)) {
+            return $this->_json(['success' => false, 'message' => 'Canonical forms cannot be deleted.']);
+        }
 
         $this->pitchsnap_model->delete_form($form_id);
         return $this->_json(['success' => true, 'message' => 'Form deleted.']);
