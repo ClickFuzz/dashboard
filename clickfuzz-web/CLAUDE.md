@@ -42,6 +42,25 @@ Before implementing any feature, read **`docs/architecture-rules.md`**. It docum
 - Do not expose secrets, API keys, credentials, or sensitive configuration.
 - Before destructive operations, verify exactly what will be affected.
 
+## Parallel Feature Development
+
+Parallel feature worktrees are allowed. Before any production deployment, the
+agent responsible for the deployment must identify and review:
+
+- all files changed by the feature
+- any shared or merge-sensitive files changed
+- the exact production files that will be deployed
+- likely overlap with every other active feature
+
+Two feature worktrees must not independently deploy conflicting versions of the
+same shared production file. Reconcile the work through `main`, sequence the
+deployments, or move the feature logic into separate feature-owned files before
+deploying.
+
+New feature logic should favor internal feature packages (dedicated
+controllers, helpers, services, partials, or module files) instead of continuing
+to grow large shared ClickFuzz files.
+
 ## Git & Worktree Safety
 
 Each Claude session runs inside one git worktree. Treat the worktree as your sandbox.
