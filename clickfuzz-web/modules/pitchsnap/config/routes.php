@@ -18,6 +18,10 @@ $route['pitchsnap/track_view/(:any)']              = 'pitchsnap_runtime/track_vi
 $route['pitchsnap/site_script/(:any)']             = 'pitchsnap_runtime/site_script/$1';
 $route['pitchsnap/menu_config/(:any)']             = 'pitchsnap_runtime/menu_config/$1';
 
+// Phone Replacement — public runtime and admin configuration
+$route['pitchsnap/phone-replacement/save/(:num)'] = 'pitchsnap_phone_replacement/save/$1';
+$route['pitchsnap/phone-replacement/(:any)']      = 'pitchsnap_phone_replacement/script/$1';
+
 $route['pitchsnap/redesigns']  = 'pitchsnap/websites';
 
 // Final design approval — triggers canonicalization (Manus) or validates (Anthropic)

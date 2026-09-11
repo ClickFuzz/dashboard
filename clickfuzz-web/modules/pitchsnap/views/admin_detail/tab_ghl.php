@@ -85,19 +85,10 @@
 
                         <div id="ps_ghl_status" style="margin-top:8px; font-size:12px;"></div>
 
-                        <hr style="margin:16px 0;">
-                        <h6 class="tw-font-semibold mbot8">Runtime Configuration</h6>
+                        <?php include FCPATH . 'modules/pitchsnap/features/phone_replacement/views/admin.php'; ?>
 
-                        <div class="form-group" style="margin-bottom:8px;">
-                            <label style="font-size:12px; font-weight:600;">LeadConnector Phone Number</label>
-                            <input type="text"
-                                   id="ps_lc_phone_number"
-                                   class="form-control input-sm"
-                                   style="max-width:240px;"
-                                   placeholder="e.g. 720-555-9876"
-                                   value="<?php echo (!empty($ghl_link) && !empty($ghl_link->lc_phone_number)) ? e($ghl_link->lc_phone_number) : ''; ?>">
-                            <p class="text-muted" style="font-size:11px; margin:2px 0 0;">Replaces the original business phone on published pages.</p>
-                        </div>
+                        <hr style="margin:16px 0;">
+                        <h6 class="tw-font-semibold mbot8">GHL Runtime Configuration</h6>
 
                         <div class="form-group" style="margin-bottom:8px;">
                             <label style="font-size:12px; font-weight:600;">GHL External Tracking ID</label>
@@ -184,7 +175,6 @@ function ps_ghl_save_runtime(site_id) {
         type:     'POST',
         dataType: 'json',
         data: {
-            lc_phone_number:     $('#ps_lc_phone_number').val().trim(),
             ghl_tracking_id:     $('#ps_ghl_tracking_id').val().trim(),
             chat_widget_id:      $('#ps_chat_widget_id').val().trim(),
             chat_widget_enabled: $('#ps_chat_widget_enabled').is(':checked') ? '1' : '',

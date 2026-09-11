@@ -1,6 +1,6 @@
 <?php
 // Served as application/javascript by Pitchsnap_runtime::script()
-// $chat_url, $purchase_url, $video_embed_url injected by the controller
+// $chat_url, $purchase_url, $phone_replacement_url, $video_embed_url injected by the controller
 ?>(function () {
     'use strict';
 
@@ -21,6 +21,7 @@
     var SITE_MODE    = (scriptTag && scriptTag.getAttribute('data-site-mode'))     || '';
     var IS_PUBLISHED = SITE_MODE === 'published';
     var MENU_URL     = '<?php echo addslashes(rtrim(base_url('pitchsnap/menu_config'), '/')); ?>/';
+    var PHONE_REPLACEMENT_URL = '<?php echo addslashes($phone_replacement_url); ?>/';
 
     // ── CORE: populate [data-pitchsnap-current-year] ─────────────────────────
     // Runs unconditionally — does not require TOKEN or chat widget interaction.
@@ -79,6 +80,17 @@
             } else {
                 fetchMenuConfig();
             }
+        }());
+
+        // Feature packages are loaded only for published markup. The endpoint
+        // independently verifies the site token and authoritative site status.
+        (function () {
+            if (document.getElementById('cf-phone-replacement-runtime')) { return; }
+            var featureScript = document.createElement('script');
+            featureScript.id = 'cf-phone-replacement-runtime';
+            featureScript.src = PHONE_REPLACEMENT_URL + encodeURIComponent(SITE_TOKEN);
+            featureScript.async = true;
+            (document.head || document.body).appendChild(featureScript);
         }());
     }
 
