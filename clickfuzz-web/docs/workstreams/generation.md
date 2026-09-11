@@ -312,7 +312,7 @@ All phases (1–5) deployed to production (2026-08-26). DB migrated to v17 (v16 
 
 ## History
 
-- **2026-09-11** — User manually accepted the production client-site form architecture and modal presentation/fade. Prepared the tested feature for canonical `main` integration.
+- **2026-09-11** — User manually accepted the production client-site form architecture and modal presentation/fade. Committed the tested implementation as `852b1ce` and merged it into canonical `main`.
 - **2026-09-10** — Added a polished modal fade using the existing `.cf-form-open` lifecycle: 420ms fallback opacity transition, computed-duration close delay before `hidden`, safe reopen cancellation, and reduced-motion handling. Shared provider rules recommend a 350–500ms site-designed transition. Deployed; focused suite 86/86.
 - **2026-09-10** — Strengthened the AI/runtime form presentation contract after browser testing: modal shells receive fixed full-viewport safety behavior through `.cf-form-open`, `[hidden]` is authoritative, the fallback backdrop and field CSS remain low-specificity, and shared Anthropic/Manus rules now expose the exact runtime field selectors and require CSS to target the actual emitted shell. Deployed; focused suite 82/82.
 - **2026-09-10** — Implemented mobile navigation as a one-way mirror of primary Menu Editor records: mandatory generated mobile nav hook/markers, mobile source identity via primary `cf_item_id`, deterministic publish/save synchronization, and mobile CTA-above-nav generation requirement. No schema, footer, runtime, or routing changes.

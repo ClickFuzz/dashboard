@@ -306,7 +306,7 @@ The client-site managed-form implementation is deployed and manually validated f
 - Runtime ownership smoke: valid-format nonexistent token fails safely with HTTP 404.
 - Admin websites route: HTTP 200 with no PHP error signature.
 - Existing suites: Phase 1 42/42, Phase 2 51/51, Phase 3 76/76, Publish Foundation 67/67, Publishing Domains 103/103. Phase 4 currently reports one unrelated media-prompt failure; Phase 5 reports six unrelated page-publishing expectation failures. Neither failing suite exercises the new form code.
-- Manual browser validation passed on 2026-09-11, including modal presentation and fade behavior. The tested implementation is being integrated into canonical `main`.
+- Manual browser validation passed on 2026-09-11, including modal presentation and fade behavior. The tested implementation was committed as `852b1ce` and merged into canonical `main`.
 
 ---
 
