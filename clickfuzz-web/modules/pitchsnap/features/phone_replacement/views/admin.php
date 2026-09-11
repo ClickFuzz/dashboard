@@ -2,8 +2,7 @@
 defined('BASEPATH') or exit('No direct script access allowed');
 
 require_once FCPATH . 'modules/pitchsnap/features/phone_replacement/PhoneReplacementService.php';
-$legacy_phone = !empty($ghl_link) ? (string) ($ghl_link->lc_phone_number ?? '') : '';
-$phone_replacement_value = PhoneReplacementService::configuredValueFromRows($site_data ?? [], $legacy_phone);
+$phone_replacement_value = PhoneReplacementService::configuredValueFromRows($site_data ?? []);
 ?>
 <hr style="margin:16px 0;">
 <h6 class="tw-font-semibold mbot8">Phone Replacement</h6>
