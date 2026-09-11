@@ -83,7 +83,8 @@ function clickfuzz_web_cron_run()
                 $site_forms = $CI->pitchsnap_model->get_forms_for_site($ps_site_for_forms->id);
                 $form_lines = [];
                 foreach ($site_forms as $sf) {
-                    $form_lines[] = 'Form ID ' . $sf->id . ': ' . $sf->name;
+                    if (!in_array($sf->form_type, ['quote','contact'], true)) { continue; }
+                    $form_lines[] = 'Form type ' . $sf->form_type . ' — Form ID ' . $sf->id . ' — ' . $sf->name;
                 }
                 $available_forms = implode("\n", $form_lines);
             }
@@ -667,4 +668,3 @@ function clickfuzz_web_email_templates_section()
     </div>
     <?php
 }
-

@@ -297,6 +297,19 @@ All 30 changed files uploaded via DA MCP. DB migrated from v15 → v17:
 
 ---
 
+## Client-site Forms — Production Baseline (2026-09-10)
+
+The client-site managed-form implementation is deployed and manually validated from `claude/pages-publish`. Production initializes one canonical Quote Form and Contact Form per site, synchronizes owned onboarding quote questions, supplies the shared AI form contract to Anthropic/Manus, renders fields inside AI-owned shells, owns quote-modal behavior, and validates form/site ownership using `data-site-token`. The presentation follow-up adds fixed full-viewport safety behavior for modal mode and gives both providers the exact runtime `.cf-*` styling contract.
+
+- Focused production suite: 86 passed, 0 failed. Modal fallback now fades in/out over 420ms, waits for computed transition duration before restoring `hidden`, and respects reduced-motion preferences.
+- Runtime JS: HTTP 200 and Node syntax check passed.
+- Runtime ownership smoke: valid-format nonexistent token fails safely with HTTP 404.
+- Admin websites route: HTTP 200 with no PHP error signature.
+- Existing suites: Phase 1 42/42, Phase 2 51/51, Phase 3 76/76, Publish Foundation 67/67, Publishing Domains 103/103. Phase 4 currently reports one unrelated media-prompt failure; Phase 5 reports six unrelated page-publishing expectation failures. Neither failing suite exercises the new form code.
+- Manual browser validation passed on 2026-09-11, including modal presentation and fade behavior. The tested implementation is being integrated into canonical `main`.
+
+---
+
 ## Deployment Policy
 
 1. Develop in a task worktree (branch off main)

@@ -10,6 +10,7 @@ Author: ClickFuzz
 */
 
 require_once __DIR__ . '/helpers/pitchsnap_scraper_helper.php';
+require_once __DIR__ . '/helpers/pitchsnap_form_helper.php';
 require_once __DIR__ . '/helpers/pitchsnap_generation_helper.php';
 require_once __DIR__ . '/helpers/pitchsnap_cron_helper.php';
 

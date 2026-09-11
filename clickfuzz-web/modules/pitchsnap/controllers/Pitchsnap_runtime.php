@@ -475,6 +475,9 @@ class Pitchsnap_runtime extends CI_Controller
             $value = $this->_ob_normalize_value($q, $submitted[$qid] ?? null);
             if ($value === null) { continue; } // file questions saved via upload endpoint
             $this->pitchsnap_model->upsert_site_data($site_id, $data_key, $value);
+            if ($data_key === 'forms.quote_fields') {
+                $this->pitchsnap_model->sync_onboarding_quote_fields($site_id, $value);
+            }
         }
 
         $update_link = ['status' => 'completed'];
@@ -545,6 +548,9 @@ class Pitchsnap_runtime extends CI_Controller
             $value = $this->_ob_normalize_value($all_questions[$qid], $raw);
             if ($value === null) { continue; } // file questions saved via upload endpoint
             $this->pitchsnap_model->upsert_site_data($site_id, $data_key, $value);
+            if ($data_key === 'forms.quote_fields') {
+                $this->pitchsnap_model->sync_onboarding_quote_fields($site_id, $value);
+            }
         }
 
         return $this->_json(['success' => true]);
@@ -732,20 +738,10 @@ class Pitchsnap_runtime extends CI_Controller
         }
         if ($ft === 'question_builder') {
             $arr = is_string($raw) ? json_decode($raw, true) : null;
-            if (!is_array($arr)) { $arr = []; }
-            $allowed_types = ['text','textarea','number','email','phone','select','radio','checkbox','yes_no'];
-            $normalized = [];
-            foreach ($arr as $item) {
-                if (!is_array($item)) { continue; }
-                $normalized[] = [
-                    'label'   => mb_substr(strip_tags((string) ($item['label'] ?? '')), 0, 500),
-                    'type'    => in_array($item['type'] ?? '', $allowed_types, true) ? $item['type'] : 'text',
-                    'options' => is_array($item['options'] ?? null)
-                        ? array_values(array_map(function ($o) { return mb_substr(strip_tags((string) $o), 0, 200); }, $item['options']))
-                        : [],
-                ];
+            if (!function_exists('clickfuzz_web_normalize_quote_questions')) {
+                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_form_helper.php';
             }
-            return json_encode($normalized);
+            return json_encode(clickfuzz_web_normalize_quote_questions(is_array($arr) ? $arr : []));
         }
         return mb_substr(strip_tags((string) ($raw ?? '')), 0, 2000);
     }
@@ -1725,11 +1721,12 @@ class Pitchsnap_runtime extends CI_Controller
             return $this->_json(['success' => false, 'error' => 'Invalid form ID.'], 400);
         }
 
-        $this->_load_model();
-        $form = $this->pitchsnap_model->get_form($form_id);
-        if (!$form) {
-            return $this->_json(['success' => false, 'error' => 'Form not found.'], 404);
+        $site_token = trim((string) $this->input->get('site_token'));
+        $owned = $this->_owned_runtime_form($form_id, $site_token);
+        if (!$owned['success']) {
+            return $this->_json(['success' => false, 'error' => $owned['error']], $owned['status']);
         }
+        $form = $owned['form'];
 
         $fields   = json_decode($form->fields ?? '[]', true) ?: [];
         $settings = json_decode($form->settings ?? '{}', true) ?: [];
@@ -1775,8 +1772,8 @@ class Pitchsnap_runtime extends CI_Controller
             $html .= '<div class="cf-field">';
 
             if ($type === 'checkbox') {
-                $html .= '<label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;">';
-                $html .= '<input type="checkbox" name="' . $field_name . '" value="yes"' . $req_attr . $data_idx . $data_dest . $data_label . ' style="width:auto;margin:0;">';
+                $html .= '<label class="cf-checkbox-label">';
+                $html .= '<input type="checkbox" name="' . $field_name . '" value="yes"' . $req_attr . $data_idx . $data_dest . $data_label . '>';
                 $html .= ' ' . $label . $req_mark;
                 $html .= '</label>';
             } elseif ($type === 'textarea') {
@@ -1793,11 +1790,11 @@ class Pitchsnap_runtime extends CI_Controller
                 $html .= '</select>';
             } elseif ($type === 'multi_select') {
                 $html .= '<label>' . $label . $req_mark . '</label>';
-                $html .= '<div class="cf-multi-select" data-cf-idx="' . $idx . '"' . $data_dest . $data_label . ' style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">';
+                $html .= '<div class="cf-multi-select" data-cf-idx="' . $idx . '"' . $data_dest . $data_label . '>';
                 foreach ($options as $opt) {
                     $os = htmlspecialchars((string) $opt, ENT_QUOTES, 'UTF-8');
-                    $html .= '<label style="display:flex;align-items:center;gap:8px;font-weight:normal;cursor:pointer;margin:0;">';
-                    $html .= '<input type="checkbox" class="cf-ms-opt" value="' . $os . '" style="width:auto;margin:0;">';
+                    $html .= '<label class="cf-multi-option">';
+                    $html .= '<input type="checkbox" class="cf-ms-opt" value="' . $os . '">';
                     $html .= ' ' . $os;
                     $html .= '</label>';
                 }
@@ -1851,15 +1848,17 @@ class Pitchsnap_runtime extends CI_Controller
             return $this->_json(['success' => false, 'error' => 'Missing form_id.'], 400);
         }
 
-        // Honeypot check
+        $owned = $this->_owned_runtime_form($form_id, $site_token);
+        if (!$owned['success']) {
+            return $this->_json(['success' => false, 'error' => $owned['error']], $owned['status']);
+        }
+        $form = $owned['form'];
+        $site = $owned['site'];
+
+        // Validate ownership before silently accepting bot traffic so an invalid
+        // token or cross-site form ID never bypasses the site/form boundary.
         if (!empty($body['cf_trap'])) {
             return $this->_json(['success' => true]); // silent discard
-        }
-
-        $this->_load_model();
-        $form = $this->pitchsnap_model->get_form($form_id);
-        if (!$form) {
-            return $this->_json(['success' => false, 'error' => 'Form not found.'], 404);
         }
 
         // Validate required fields (indexed by form field position)
@@ -1886,17 +1885,8 @@ class Pitchsnap_runtime extends CI_Controller
             }
         }
 
-        // Resolve site for GHL lookup
-        $site = null;
-        if ($site_token !== '') {
-            $site = $this->pitchsnap_model->get_site_by_token($site_token);
-        }
-        if (!$site) {
-            $site = $this->pitchsnap_model->get_site_by_id((int) $form->site_id);
-        }
-
         $ghl_contact_id = null;
-        $site_id        = $site ? (int) $site->id : (int) $form->site_id;
+        $site_id        = (int) $site->id;
 
         // Lead delivery is via GHL External Tracking (client-side). Webhook remains available.
         if ($site) {
@@ -1923,6 +1913,26 @@ class Pitchsnap_runtime extends CI_Controller
         $success_message = $settings['success_message'] ?? 'Thank you! We\'ll be in touch soon.';
 
         return $this->_json(['success' => true, 'message' => $success_message]);
+    }
+
+    private function _owned_runtime_form($form_id, $site_token)
+    {
+        if (!preg_match('/^[a-f0-9]{64}$/', (string) $site_token)) {
+            return ['success' => false, 'error' => 'Invalid site token.', 'status' => 400];
+        }
+        $this->_load_model();
+        $site = $this->pitchsnap_model->get_site_by_token($site_token);
+        if (!$site) {
+            return ['success' => false, 'error' => 'Site not found.', 'status' => 404];
+        }
+        $form = $this->pitchsnap_model->get_form((int) $form_id);
+        if (!function_exists('clickfuzz_web_form_belongs_to_site')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_form_helper.php';
+        }
+        if (!clickfuzz_web_form_belongs_to_site($form, $site)) {
+            return ['success' => false, 'error' => 'Form not found.', 'status' => 404];
+        }
+        return ['success' => true, 'form' => $form, 'site' => $site, 'status' => 200];
     }
 
     private function _post_webhook($url, array $data)
