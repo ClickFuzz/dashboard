@@ -98,6 +98,29 @@ ok_eq('B9 invalid time format produces no entries', 0, count(SchemaService::buil
 
 ok_eq('B10 empty hours array returns empty spec', [], SchemaService::buildHours([]));
 
+// 24-hour preset: all 7 days, 00:00–23:59
+$hours_24h = [];
+foreach (['monday','tuesday','wednesday','thursday','friday','saturday','sunday'] as $_d24) {
+    $hours_24h[$_d24] = [['opens' => '00:00', 'closes' => '23:59']];
+}
+$spec_24h = SchemaService::buildHours($hours_24h);
+ok_eq('B11 24-hour preset generates 7 entries', 7, count($spec_24h));
+ok_eq('B12 24h opens is 00:00', '00:00', $spec_24h[0]['opens']);
+ok_eq('B13 24h closes is 23:59', '23:59', $spec_24h[0]['closes']);
+
+// By-appointment: all days closed → empty spec → no openingHoursSpecification in schema
+$hours_appt = array_fill_keys(['monday','tuesday','wednesday','thursday','friday','saturday','sunday'], []);
+ok_eq('B14 all-days-closed produces empty spec (by-appointment pattern)', [], SchemaService::buildHours($hours_appt));
+
+// by-appointment pattern propagates to build() — no openingHoursSpecification
+$appt_doc = SchemaService::build(['name' => 'Appointment Co', 'hours' => $hours_appt, 'schema_type' => '']);
+ok('B15 by-appointment doc has no openingHoursSpecification', !isset($appt_doc['openingHoursSpecification']));
+
+// 24h propagates to build() — openingHoursSpecification present with 7 entries
+$h24_doc = SchemaService::build(['name' => '24h Biz', 'hours' => $hours_24h, 'schema_type' => '']);
+ok('B16 24h doc has openingHoursSpecification', !empty($h24_doc['openingHoursSpecification']));
+ok_eq('B17 24h doc has 7 spec entries', 7, count($h24_doc['openingHoursSpecification']));
+
 // ── C. build() document ────────────────────────────────────────────────────────
 
 echo "\nC. build() document\n";
@@ -228,6 +251,17 @@ ok('E19 saves business.hours_structured',              strpos($ctrl, "'business.
 ok('E20 saves schema.image',                           strpos($ctrl, "'schema.image'") !== false);
 ok('E21 saves schema.price_range',                     strpos($ctrl, "'schema.price_range'") !== false);
 ok('E22 validates time format HH:MM',                  strpos($ctrl, 'HH:MM') !== false || strpos($ctrl, '\d{2}:\d{2}') !== false);
+
+// Preset UX (admin partial)
+ok('E23 hours preset dropdown present',     strpos($ap, 'cf_hrs_preset') !== false);
+ok('E24 CF_HRS_PRESETS JS object defined',  strpos($ap, 'CF_HRS_PRESETS') !== false);
+ok('E25 preset 24h option present',         strpos($ap, "'24h'") !== false);
+ok('E26 preset appt option present',        strpos($ap, "'appt'") !== false);
+ok('E27 preset resets to custom on manual change',
+    strpos($ap, ".cf-hrs-opens, .cf-hrs-closes") !== false ||
+    strpos($ap, ".cf-hrs-opens,.cf-hrs-closes") !== false);
+ok('E28 24h opens set to 00:00 in preset data',   strpos($ap, "'00:00'") !== false);
+ok('E29 24h closes set to 23:59 in preset data',  strpos($ap, "'23:59'") !== false);
 
 // ── F. Hosted-runtime injection ────────────────────────────────────────────────
 

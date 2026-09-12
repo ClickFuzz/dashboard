@@ -113,6 +113,21 @@ $_preview_json = json_encode($_preview_doc, JSON_UNESCAPED_SLASHES | JSON_UNESCA
                                     <p class="text-muted" style="font-size:11px; margin:0 0 8px;">
                                         Leave Opens/Closes blank or check Closed for days not in service.
                                     </p>
+                                    <div style="margin-bottom:10px;">
+                                        <select id="cf_hrs_preset" class="form-control input-sm"
+                                                style="max-width:300px;"
+                                                title="Select a preset to quickly fill the grid below">
+                                            <option value="">— Quick Fill (select a preset) —</option>
+                                            <option value="mf-9-5">Mon–Fri, 9:00 AM – 5:00 PM</option>
+                                            <option value="mf-8-5">Mon–Fri, 8:00 AM – 5:00 PM</option>
+                                            <option value="mf-8-6">Mon–Fri, 8:00 AM – 6:00 PM</option>
+                                            <option value="ms-9-5">Mon–Sat, 9:00 AM – 5:00 PM</option>
+                                            <option value="all-9-5">Every day, 9:00 AM – 5:00 PM</option>
+                                            <option value="24h">Open 24 hours</option>
+                                            <option value="appt">By appointment (no schema hours)</option>
+                                            <option value="custom">Custom hours</option>
+                                        </select>
+                                    </div>
                                     <table class="table table-condensed" style="font-size:12px; margin-bottom:6px;">
                                         <thead>
                                             <tr>
@@ -265,8 +280,9 @@ $_preview_json = json_encode($_preview_doc, JSON_UNESCAPED_SLASHES | JSON_UNESCA
             </div><!-- #tab-schema -->
 
 <script>
-// Toggle opens/closes inputs when Closed checkbox changes
+// Toggle opens/closes inputs when Closed checkbox changes; reset preset to Custom
 $(document).on('change', '.cf-hrs-closed', function () {
+    if ($('#cf_hrs_preset').val() !== 'custom') { $('#cf_hrs_preset').val('custom'); }
     var day = $(this).data('day');
     var disabled = $(this).is(':checked');
     $('[data-day="' + day + '"].cf-hrs-opens, [data-day="' + day + '"].cf-hrs-closes')
@@ -291,6 +307,44 @@ function cfBuildHours() {
     <?php endforeach; ?>
     return hours;
 }
+
+// Hours presets — UI convenience; canonical value is business.hours_structured
+var CF_HRS_DAYS_ALL = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+var CF_HRS_PRESETS = {
+    'mf-9-5':  { days: ['monday','tuesday','wednesday','thursday','friday'], opens: '09:00', closes: '17:00' },
+    'mf-8-5':  { days: ['monday','tuesday','wednesday','thursday','friday'], opens: '08:00', closes: '17:00' },
+    'mf-8-6':  { days: ['monday','tuesday','wednesday','thursday','friday'], opens: '08:00', closes: '18:00' },
+    'ms-9-5':  { days: ['monday','tuesday','wednesday','thursday','friday','saturday'], opens: '09:00', closes: '17:00' },
+    'all-9-5': { days: CF_HRS_DAYS_ALL, opens: '09:00', closes: '17:00' },
+    '24h':     { days: CF_HRS_DAYS_ALL, opens: '00:00', closes: '23:59' },
+    'appt':    { days: [], opens: '', closes: '' }
+};
+
+$('#cf_hrs_preset').on('change', function () {
+    var id = $(this).val();
+    if (!id || id === 'custom' || !CF_HRS_PRESETS[id]) { return; }
+    var p = CF_HRS_PRESETS[id];
+    CF_HRS_DAYS_ALL.forEach(function (day) {
+        var isOpen    = p.days.indexOf(day) !== -1;
+        var closedChk = $('[data-day="' + day + '"].cf-hrs-closed');
+        var opensInp  = $('[data-day="' + day + '"].cf-hrs-opens');
+        var closesInp = $('[data-day="' + day + '"].cf-hrs-closes');
+        if (isOpen) {
+            closedChk.prop('checked', false);
+            opensInp.prop('disabled', false).val(p.opens);
+            closesInp.prop('disabled', false).val(p.closes);
+        } else {
+            closedChk.prop('checked', true);
+            opensInp.prop('disabled', true).val('');
+            closesInp.prop('disabled', true).val('');
+        }
+    });
+});
+
+// Manual time edits revert the preset selector to Custom
+$(document).on('change', '.cf-hrs-opens, .cf-hrs-closes', function () {
+    if ($('#cf_hrs_preset').val() !== 'custom') { $('#cf_hrs_preset').val('custom'); }
+});
 
 function cfSchemaSave(siteId) {
     var btn = $('#cf_schema_save_btn');
