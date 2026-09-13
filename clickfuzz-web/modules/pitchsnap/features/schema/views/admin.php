@@ -320,7 +320,7 @@ var CF_HRS_PRESETS = {
     'appt':    { days: [], opens: '', closes: '' }
 };
 
-$('#cf_hrs_preset').on('change', function () {
+$(document).on('change', '#cf_hrs_preset', function () {
     var id = $(this).val();
     if (!id || id === 'custom' || !CF_HRS_PRESETS[id]) { return; }
     var p = CF_HRS_PRESETS[id];
