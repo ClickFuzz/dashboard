@@ -334,14 +334,36 @@ if ($ext === 'html' || $ext === 'htm') {
             $_s_dec = json_decode($_s_hrs, true);
             if (is_array($_s_dec)) { $_s_hours = $_s_dec; }
         }
+        // Resolve file-picker JSON blobs to absolute URLs
+        $_ob_base = 'https://clickfuzz.com/dashboard/uploads/pitchsnap/onboarding/' . $site_id . '/';
+        $_s_logo  = '';
+        $_logo_raw = $schema_sd['business.logo'] ?? '';
+        if ($_logo_raw !== '') {
+            $_logo_dec = json_decode($_logo_raw, true);
+            if (is_array($_logo_dec) && !empty($_logo_dec['filename'])) {
+                $_s_logo = $_ob_base . $_logo_dec['filename'];
+            } elseif (strncmp($_logo_raw, 'http', 4) === 0) {
+                $_s_logo = $_logo_raw;
+            }
+        }
+        $_s_image = '';
+        $_image_raw = $schema_sd['schema.image'] ?? '';
+        if ($_image_raw !== '') {
+            $_image_dec = json_decode($_image_raw, true);
+            if (is_array($_image_dec) && !empty($_image_dec['filename'])) {
+                $_s_image = $_ob_base . $_image_dec['filename'];
+            } elseif (strncmp($_image_raw, 'http', 4) === 0) {
+                $_s_image = $_image_raw;
+            }
+        }
         $_s_data  = [
             'name'        => $schema_sd['business.friendly_name'],
             'legal_name'  => $schema_sd['business.legal_name'] ?? '',
             'telephone'   => $_s_phone,
             'email'       => $schema_sd['business.email'] ?? '',
             'url'         => $_s_url,
-            'logo'        => $schema_sd['business.logo'] ?? '',
-            'image'       => $schema_sd['schema.image'] ?? '',
+            'logo'        => $_s_logo,
+            'image'       => $_s_image,
             'description' => $schema_sd['website.about'] ?? '',
             'address'     => [
                 'street'      => $schema_sd['business.address.street'] ?? '',
