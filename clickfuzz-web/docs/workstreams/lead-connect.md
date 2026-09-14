@@ -33,7 +33,7 @@ The automated lead response and communication subsystem. Lead Connect is part of
 
 ## Current State
 
-The broader Lead Connect communication subsystem is not implemented. LeadConnect Phone Replacement and its canonical-only admin/save reconciliation are deployed; final manual production opcheck is pending.
+The broader Lead Connect communication subsystem is not implemented. LeadConnect Phone Replacement is the first isolated capability and is implemented locally on `feature/phone-replacement` (Codex lane); it has not been deployed or production-tested.
 
 ---
 
@@ -45,17 +45,16 @@ The broader Lead Connect communication subsystem is not implemented. LeadConnect
 
 ## Implemented / Needs Retesting
 
-- **LeadConnect Phone Replacement:** feature runtime, canonical-only admin/save path, and generated-homepage original-number matching are deployed; final browser-visible production opcheck remains pending.
+- **LeadConnect Phone Replacement:** runtime-first replacement of known original business phone numbers on published HTML sites.
 - Canonical configuration uses `tblpitchsnap_site_data` key `ghl.leadconnect_phone`; the older `tblpitchsnap_ghl_locations.lc_phone_number` value is read only as a compatibility fallback until the canonical key is saved.
-- Original-number matching is restricted to the source lead `phonenumber`, canonical onboarding `business.phone` site data, and semantically marked phone actions in the ClickFuzz-owned generated homepage.
+- Original-number matching is restricted to the source lead `phonenumber` and canonical onboarding `business.phone` site data.
 - The internal feature package owns validation, normalization, runtime DOM behavior, and its admin partial. The explicit feature registry supplies generic published-runtime and GHL admin-slot composition, avoiding phone-specific shared loaders.
-- Local Phone Replacement coverage passes in PHP 8.3 and Node. Relevant existing regressions are unchanged: Forms/runtime 86/86, publish foundation/menu 67/67, Phase 1 42/42, Phase 2 51/51, Phase 3 76/76, and publishing domains 121/121; Phase 4 media-prompt (1) and Phase 5 legacy publishing expectations (6) remain the documented unrelated baseline failures.
 
 ---
 
 ## In Progress
 
-- The production runtime response for site 65 now contains its published original `970-712-1924` and configured replacement `+1 607 667-8888` with `no-store`; browser-visible text/link confirmation, preview exclusion, and blank-disable behavior remain pending.
+- Phone Replacement is locally implemented and audited on `feature/phone-replacement` (Codex lane); production overlap review, deployment, and manual production validation remain separate future work.
 
 ---
 
@@ -114,13 +113,13 @@ The broader Lead Connect communication subsystem is not implemented. LeadConnect
 
 ## Production Status
 
-Phone Replacement feature-owned files, thin controller, and canonical-only shared admin/save reconciliation were deployed on 2026-09-11. The initial hyphenated custom admin route returned 404 under Perfex; commit `45ca27c` moved saving to a thin `Pitchsnap::phone_replacement_save()` adapter that delegates to the feature service. Production hashes match the committed files, the new admin route resolves to the authentication boundary, and admin/core-runtime smoke checks contain no PHP error signatures. The runtime-only legacy read fallback remains, but production admin code no longer reads or writes `lc_phone_number`.
+Phone Replacement is implemented locally only (Codex lane). Nothing from this branch has been deployed.
 
 ---
 
 ## Next
 
-1. Complete the manual production opcheck and record the result.
+1. Review production overlap and execute the documented manual production test in a separate deployment session.
 2. Design Twilio integration architecture (provisioning, webhook validation, TwiML responses).
 3. Design DB schema for call and SMS logs.
 4. Implement callback/SMS, routing, chat, and admin as separately scoped future features.
@@ -130,10 +129,4 @@ Phone Replacement feature-owned files, thin controller, and canonical-only share
 ## History
 
 - **2026-08-23** — Lead Connect workstream defined; no code exists; component split strategy established
-- **2026-09-11** — LeadConnect Phone Replacement implemented locally as the first internal feature package. Uses `ghl.leadconnect_phone` site data, known-original DOM matching, published-only server-authorized runtime delivery, and a dedicated GHL-tab admin partial. Not deployed.
-- **2026-09-11** — Audited Phone Replacement for parallel-feature safety. Replaced phone-specific shared loading with the explicit feature registry, delayed legacy-model access until canonical data is absent, rejected collision-prone short originals, excluded form options, and established `docs/feature-rules.md`. Not deployed.
-- **2026-09-11** — Deployed only the Phone Replacement feature package and thin controller after verifying the reconciled production registry/routes/runtime. Remote hashes match local files; runtime smoke check passed. Manual opcheck pending.
-- **2026-09-11** — Opcheck exposed a duplicate legacy phone field/write in production shared files. Reconciled locally to the canonical `ghl.leadconnect_phone` feature save path, retained the runtime-only legacy fallback, and added source-contract regressions. Not deployed.
-- **2026-09-11** — Deployed the hash-verified canonical-only admin partial, production-aligned GHL tab, and shared controller reconciliation. Legacy admin field/payload/backend write are absent; External Tracking remains registered in the single runtime. Final manual opcheck pending.
-- **2026-09-11** — Fixed and deployed the Phone Replacement admin-save 404 by routing the AJAX request through `Pitchsnap::phone_replacement_save()`, a thin adapter to `PhoneReplacementService`. Remote hashes match and the route now resolves through Perfex admin authentication. Authenticated save retest pending.
-- **2026-09-11** — Production opcheck on site 65 exposed a source mismatch: its CRM lead phone differed from the phone rendered from the business's source website. Added and deployed bounded extraction of `data-clickfuzz-action="phone"` `tel:` targets from the generated homepage so the runtime can match what ClickFuzz actually published without broad number replacement. Focused PHP coverage passes 54/54, the browser runtime suite passes, the deployed service hash matches, and site 65's live no-store response now contains the correct original/replacement pair. Browser-visible opcheck pending.
+- **2026-09-11** — LeadConnect Phone Replacement implemented locally as the first internal feature package (Codex lane). Uses `ghl.leadconnect_phone` site data, known-original DOM matching, published-only server-authorized runtime delivery, and a dedicated GHL-tab admin partial. Audited for parallel-feature safety; explicit feature registry established. Not deployed.

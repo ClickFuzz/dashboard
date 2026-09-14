@@ -102,31 +102,15 @@ require_once FCPATH . 'modules/pitchsnap/features/feature_registry.php';
                             <p class="text-muted" style="font-size:11px; margin:2px 0 0;">Found in GHL → Settings → Tracking &amp; Analytics.</p>
                         </div>
 
-                        <div class="form-group" style="margin-bottom:8px;">
-                            <label style="font-size:12px; font-weight:600;">GHL Chat Widget ID</label>
-                            <input type="text"
-                                   id="ps_chat_widget_id"
-                                   class="form-control input-sm"
-                                   style="max-width:300px;"
-                                   placeholder="Widget ID from GHL Chat Widget settings"
-                                   value="<?php echo (!empty($ghl_link) && !empty($ghl_link->chat_widget_id)) ? e($ghl_link->chat_widget_id) : ''; ?>">
-                        </div>
-
-                        <div class="form-group" style="margin-bottom:10px;">
-                            <label style="font-size:12px; font-weight:600;">
-                                <input type="checkbox"
-                                       id="ps_chat_widget_enabled"
-                                       value="1"
-                                       <?php echo (!empty($ghl_link) && !empty($ghl_link->chat_widget_enabled)) ? 'checked' : ''; ?>>
-                                Enable Chat Widget on published site
-                            </label>
-                        </div>
-
                         <button class="btn btn-primary btn-sm" id="ps_ghl_save_runtime_btn"
                                 onclick="ps_ghl_save_runtime(<?php echo (int) $site->id; ?>)">
                             Save Runtime Config
                         </button>
                         <div id="ps_ghl_runtime_status" style="margin-top:8px; font-size:12px;"></div>
+
+                        <?php foreach (clickfuzz_web_feature_admin_partials('ghl') as $_feature_partial): ?>
+                        <?php include $_feature_partial; ?>
+                        <?php endforeach; ?>
 
                         <?php foreach (clickfuzz_web_feature_admin_partials('ghl') as $_feature_partial): ?>
                         <?php include $_feature_partial; ?>
@@ -179,9 +163,7 @@ function ps_ghl_save_runtime(site_id) {
         type:     'POST',
         dataType: 'json',
         data: {
-            ghl_tracking_id:     $('#ps_ghl_tracking_id').val().trim(),
-            chat_widget_id:      $('#ps_chat_widget_id').val().trim(),
-            chat_widget_enabled: $('#ps_chat_widget_enabled').is(':checked') ? '1' : '',
+            ghl_tracking_id: $('#ps_ghl_tracking_id').val().trim(),
             <?php echo $this->security->get_csrf_token_name(); ?>: '<?php echo $this->security->get_csrf_hash(); ?>'
         },
         success: function(r) {

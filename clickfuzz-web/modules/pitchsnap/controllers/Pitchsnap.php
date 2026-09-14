@@ -1441,15 +1441,11 @@ class Pitchsnap extends AdminController
         $site = $this->pitchsnap_model->get_site_by_id($site_id);
         if (!$site) { return $this->_json(['success' => false, 'message' => 'Site not found.']); }
 
-        $tracking_id         = trim((string) $this->input->post('ghl_tracking_id',   true));
-        $chat_widget_id      = trim((string) $this->input->post('chat_widget_id',    true));
-        $chat_widget_enabled = $this->input->post('chat_widget_enabled') ? 1 : 0;
+        $tracking_id = trim((string) $this->input->post('ghl_tracking_id', true));
 
         $this->load->model('pitchsnap_ghl_model');
         $this->pitchsnap_ghl_model->save_runtime_config($site_id, [
-            'ghl_tracking_id'    => $tracking_id    !== '' ? $tracking_id    : null,
-            'chat_widget_id'     => $chat_widget_id !== '' ? $chat_widget_id : null,
-            'chat_widget_enabled' => $chat_widget_enabled,
+            'ghl_tracking_id' => $tracking_id !== '' ? $tracking_id : null,
         ]);
 
         log_activity('ClickFuzz Web: GHL runtime config saved [Site ID: ' . $site_id . ']');
@@ -1474,6 +1470,94 @@ class Pitchsnap extends AdminController
             log_activity('ClickFuzz Web: LeadConnect phone configuration saved [Site ID: ' . $site_id . ']');
         }
         return $this->_json($result);
+    }
+
+    public function chat_save($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'message' => 'Invalid request.']); }
+        $site_id = (int) $id;
+        if (!$site_id) { return $this->_json(['success' => false, 'message' => 'Invalid site ID.']); }
+
+        $site = $this->pitchsnap_model->get_site_by_id($site_id);
+        if (!$site) { return $this->_json(['success' => false, 'message' => 'Site not found.']); }
+
+        $widget_id = trim((string) $this->input->post('chat_widget_id', true));
+        $enabled   = $this->input->post('chat_widget_enabled') ? 1 : 0;
+
+        $this->load->model('pitchsnap_ghl_model');
+        $this->pitchsnap_ghl_model->save_runtime_config($site_id, [
+            'chat_widget_id'      => $widget_id !== '' ? $widget_id : null,
+            'chat_widget_enabled' => $enabled,
+        ]);
+
+        log_activity('ClickFuzz Web: GHL Chat configuration saved [Site ID: ' . $site_id . ']');
+        return $this->_json(['success' => true, 'message' => 'Chat configuration saved.']);
+    }
+
+    public function schema_save($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'message' => 'Invalid request.']); }
+
+        $site_id = (int) $id;
+        if (!$site_id) { return $this->_json(['success' => false, 'message' => 'Invalid site ID.']); }
+
+        $site = $this->pitchsnap_model->get_site_by_id($site_id);
+        if (!$site) { return $this->_json(['success' => false, 'message' => 'Site not found.']); }
+
+        require_once FCPATH . 'modules/pitchsnap/features/schema/SchemaService.php';
+
+        // schema.type — validated against SchemaService whitelist
+        $schema_type = SchemaService::resolveType((string) $this->input->post('schema_type', true));
+
+        // business.hours_structured — validate JSON and each time value
+        $hours_raw = trim((string) $this->input->post('schema_hours', true));
+        $hours_validated = '';
+        if ($hours_raw !== '') {
+            $decoded = json_decode($hours_raw, true);
+            if (json_last_error() !== JSON_ERROR_NONE || !is_array($decoded)) {
+                return $this->_json(['success' => false, 'message' => 'Invalid hours format.']);
+            }
+            $valid_days = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+            $clean = [];
+            foreach ($valid_days as $day) {
+                $periods = $decoded[$day] ?? [];
+                if (!is_array($periods)) { $clean[$day] = []; continue; }
+                $clean_periods = [];
+                foreach ($periods as $period) {
+                    $opens  = trim((string) ($period['opens']  ?? ''));
+                    $closes = trim((string) ($period['closes'] ?? ''));
+                    if ($opens === '' && $closes === '') { continue; }
+                    if (!preg_match('/^\d{2}:\d{2}$/', $opens) || !preg_match('/^\d{2}:\d{2}$/', $closes)) {
+                        return $this->_json(['success' => false, 'message' => 'Invalid time format (use HH:MM).']);
+                    }
+                    $clean_periods[] = ['opens' => $opens, 'closes' => $closes];
+                }
+                $clean[$day] = $clean_periods;
+            }
+            $hours_validated = json_encode($clean, JSON_UNESCAPED_SLASHES);
+        }
+
+        // schema.image — must be a valid URL if provided
+        $image = trim((string) $this->input->post('schema_image', true));
+        if ($image !== '' && !filter_var($image, FILTER_VALIDATE_URL)) {
+            return $this->_json(['success' => false, 'message' => 'Invalid image URL.']);
+        }
+
+        // schema.price_range — max 10 chars
+        $price_range = trim((string) $this->input->post('schema_price_range', true));
+        if (strlen($price_range) > 10) {
+            return $this->_json(['success' => false, 'message' => 'Price range is too long (max 10 characters).']);
+        }
+
+        $this->pitchsnap_model->upsert_site_data($site_id, 'schema.type',               $schema_type);
+        $this->pitchsnap_model->upsert_site_data($site_id, 'business.hours_structured',  $hours_validated);
+        $this->pitchsnap_model->upsert_site_data($site_id, 'schema.image',               $image);
+        $this->pitchsnap_model->upsert_site_data($site_id, 'schema.price_range',         $price_range);
+
+        log_activity('ClickFuzz Web: Schema configuration saved [Site ID: ' . $site_id . ']');
+        return $this->_json(['success' => true, 'message' => 'Schema configuration saved.']);
     }
 
     // ─── Menu actions ─────────────────────────────────────────────────────────
@@ -2923,7 +3007,7 @@ class Pitchsnap extends AdminController
         $label      = trim($this->input->post('label'));
         $field_type = $this->input->post('field_type');
 
-        $valid_types = ['text','textarea','number','email','phone','url','select','radio','checkbox','yes_no','question_builder','file','phone_number_picker'];
+        $valid_types = ['text','textarea','number','email','phone','url','select','radio','checkbox','yes_no','question_builder','file','phone_number_picker','business_hours'];
         if (!$section_id) { $this->_json(['success' => false, 'message' => 'Invalid section']); return; }
         if ($label === '') { $this->_json(['success' => false, 'message' => 'Label is required']); return; }
         if (!in_array($field_type, $valid_types, true)) { $this->_json(['success' => false, 'message' => 'Invalid field type']); return; }

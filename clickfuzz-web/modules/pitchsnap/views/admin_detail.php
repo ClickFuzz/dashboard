@@ -75,6 +75,9 @@
                 <a href="#tab-onboarding" role="tab" data-toggle="tab">Onboarding</a>
             </li>
             <li role="presentation">
+                <a href="#tab-schema" role="tab" data-toggle="tab">Schema</a>
+            </li>
+            <li role="presentation">
                 <a href="#tab-settings" role="tab" data-toggle="tab">Settings</a>
             </li>
         </ul>
@@ -96,6 +99,8 @@
             <?php include __DIR__ . '/admin_detail/tab_data.php'; ?>
 
             <?php include __DIR__ . '/admin_detail/tab_onboarding.php'; ?>
+
+            <?php include FCPATH . 'modules/pitchsnap/features/schema/views/admin.php'; ?>
 
             <!-- Settings: Publishing / Integrations / Activity -->
             <div role="tabpanel" class="tab-pane" id="tab-settings">

@@ -134,9 +134,66 @@ $stmt2->execute();
 $stmt2->bind_result($site_domain);
 $found_site = $stmt2->fetch();
 $stmt2->close();
-$db->close();
+if (!$found_site || !$site_domain) { $db->close(); abort(404); }
 
-if (!$found_site || !$site_domain) { abort(404); }
+// ── 4b. Schema data queries (DB still open) ───────────────────────────────────
+
+$schema_sd            = [];
+$schema_lc_phone      = '';
+$schema_custom_host   = '';
+$schema_platform_host = '';
+
+$_schema_keys = [
+    'business.friendly_name', 'business.legal_name', 'business.phone',
+    'business.email', 'business.address.street', 'business.address.city',
+    'business.address.state', 'business.address.postal_code',
+    'business.address.country', 'business.service_areas', 'business.logo',
+    'website.about', 'business.hours_structured',
+    'schema.type', 'schema.image', 'schema.price_range',
+];
+$_in_q    = implode(',', array_fill(0, count($_schema_keys), '?'));
+$_stmt_sd = $db->prepare(
+    "SELECT data_key, value FROM tblpitchsnap_site_data WHERE site_id = ? AND data_key IN ($_in_q)"
+);
+if ($_stmt_sd) {
+    $_stmt_sd->bind_param('i' . str_repeat('s', count($_schema_keys)), $site_id, ...$_schema_keys);
+    $_stmt_sd->execute();
+    $_res_sd = $_stmt_sd->get_result();
+    while ($_srow = $_res_sd->fetch_assoc()) {
+        $schema_sd[$_srow['data_key']] = $_srow['value'];
+    }
+    $_stmt_sd->close();
+}
+
+$_stmt_lc = $db->prepare('SELECT lc_phone_number FROM tblpitchsnap_ghl_locations WHERE site_id = ? LIMIT 1');
+if ($_stmt_lc) {
+    $_lc_val = null;
+    $_stmt_lc->bind_param('i', $site_id);
+    $_stmt_lc->execute();
+    $_stmt_lc->bind_result($_lc_val);
+    $_stmt_lc->fetch();
+    $_stmt_lc->close();
+    $schema_lc_phone = trim((string) $_lc_val);
+}
+
+$_stmt_dom = $db->prepare(
+    "SELECT hostname, domain_type FROM tblpitchsnap_site_domains WHERE site_id = ? AND status = 'active' AND domain_type IN ('custom','platform')"
+);
+if ($_stmt_dom) {
+    $_stmt_dom->bind_param('i', $site_id);
+    $_stmt_dom->execute();
+    $_res_dom = $_stmt_dom->get_result();
+    while ($_drow = $_res_dom->fetch_assoc()) {
+        if ($_drow['domain_type'] === 'custom' && $schema_custom_host === '') {
+            $schema_custom_host = $_drow['hostname'];
+        } elseif ($_drow['domain_type'] === 'platform' && $schema_platform_host === '') {
+            $schema_platform_host = $_drow['hostname'];
+        }
+    }
+    $_stmt_dom->close();
+}
+
+$db->close();
 
 // Extract slug from "clickfuzz.com/sites/{slug}"
 // Regex validates slug character set simultaneously
@@ -261,6 +318,50 @@ if ($ext === 'html' || $ext === 'htm') {
         },
         $content
     );
+    // Schema: inject LocalBusiness JSON-LD before </head>
+    if (!empty($schema_sd['business.friendly_name'])) {
+        require_once __DIR__ . '/SchemaService.php';
+        $_s_phone = $schema_lc_phone !== '' ? $schema_lc_phone : ($schema_sd['business.phone'] ?? '');
+        $_s_url   = '';
+        if ($schema_custom_host !== '') {
+            $_s_url = 'https://' . $schema_custom_host . '/';
+        } elseif ($schema_platform_host !== '') {
+            $_s_url = 'https://' . $schema_platform_host . '/';
+        }
+        $_s_hours = [];
+        $_s_hrs   = $schema_sd['business.hours_structured'] ?? '';
+        if ($_s_hrs !== '') {
+            $_s_dec = json_decode($_s_hrs, true);
+            if (is_array($_s_dec)) { $_s_hours = $_s_dec; }
+        }
+        $_s_data  = [
+            'name'        => $schema_sd['business.friendly_name'],
+            'legal_name'  => $schema_sd['business.legal_name'] ?? '',
+            'telephone'   => $_s_phone,
+            'email'       => $schema_sd['business.email'] ?? '',
+            'url'         => $_s_url,
+            'logo'        => $schema_sd['business.logo'] ?? '',
+            'image'       => $schema_sd['schema.image'] ?? '',
+            'description' => $schema_sd['website.about'] ?? '',
+            'address'     => [
+                'street'      => $schema_sd['business.address.street'] ?? '',
+                'city'        => $schema_sd['business.address.city'] ?? '',
+                'state'       => $schema_sd['business.address.state'] ?? '',
+                'postal_code' => $schema_sd['business.address.postal_code'] ?? '',
+                'country'     => $schema_sd['business.address.country'] ?? 'US',
+            ],
+            'area_served' => $schema_sd['business.service_areas'] ?? '',
+            'hours'       => $_s_hours,
+            'schema_type' => $schema_sd['schema.type'] ?? '',
+            'price_range' => $schema_sd['schema.price_range'] ?? '',
+        ];
+        $_s_block = "<!-- cf-schema-v1 -->\n" . SchemaService::toJsonLdTag($_s_data);
+        if (stripos($content, 'cf-schema-v1') === false) {
+            $_s_new = str_ireplace('</head>', $_s_block . "\n</head>", $content);
+            if ($_s_new !== $content) { $content = $_s_new; }
+        }
+    }
+
     header('Content-Type: text/html; charset=utf-8');
     header('Content-Length: ' . strlen($content));
     echo $content;

@@ -1,6 +1,6 @@
 <?php
 // Served as application/javascript by Pitchsnap_runtime::script()
-// $chat_url, $purchase_url, $published_runtime_features, $video_embed_url injected by the controller
+// $chat_url, $purchase_url, $video_embed_url, $published_runtime_features injected by the controller
 ?>(function () {
     'use strict';
 
@@ -718,17 +718,6 @@
         return sc ? (sc.getAttribute('data-site-token') || '') : '';
     }
 
-    var _ghlInjected = false;
-
-    function _injectGhlTracking(trackingId) {
-        if (_ghlInjected || !trackingId) { return; }
-        _ghlInjected = true;
-        var s = document.createElement('script');
-        s.src = 'https://go.clickfuzz.com/js/external-tracking.js';
-        s.setAttribute('data-tracking-id', trackingId);
-        document.head.appendChild(s);
-    }
-
     function fetchForm(formId, callback) {
         var xhr = new XMLHttpRequest();
         xhr.open('GET', BASE_URL + 'form_render/' + formId + '?site_token=' + encodeURIComponent(getSiteToken()), true);
@@ -736,10 +725,7 @@
             if (xhr.readyState !== 4) { return; }
             try {
                 var data = JSON.parse(xhr.responseText);
-                if (data.success) {
-                    if (data.ghl_tracking_id) { _injectGhlTracking(data.ghl_tracking_id); }
-                    callback(data.html);
-                }
+                if (data.success) { callback(data.html); }
             } catch (e) {}
         };
         xhr.send();

@@ -10,6 +10,21 @@ defined('BASEPATH') or exit('No direct script access allowed');
 function clickfuzz_web_feature_registry()
 {
     return [
+        'chat' => [
+            'published_runtime' => [
+                'script_id' => 'cf-feature-chat',
+                'route'     => 'pitchsnap/ghl-chat',
+            ],
+            'admin_partials' => [
+                'ghl' => FCPATH . 'modules/pitchsnap/features/chat/views/admin.php',
+            ],
+        ],
+        'external_tracking' => [
+            'published_runtime' => [
+                'script_id' => 'cf-feature-external-tracking',
+                'route'     => 'pitchsnap/external-tracking',
+            ],
+        ],
         'phone_replacement' => [
             'published_runtime' => [
                 'script_id' => 'cf-feature-phone-replacement',

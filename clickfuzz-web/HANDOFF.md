@@ -1,110 +1,103 @@
 # HANDOFF
 
-## Lane and Branch
+## Goal
+Complete and ship the Local Business Schema feature. Perfex-side needs one file re-deployed (admin.php updated). CrocWeb deployment and production testing are the remaining steps before merge to main.
 
-This is the reusable Codex feature lane. It is not permanently dedicated to
-Phone Replacement. The current feature branch is `feature/phone-replacement`.
+## Current State
+Two commits on this branch, both unmerged:
 
-## Required Reading for the Next Session
+| Commit | Description |
+|---|---|
+| `e8899f3` | feat: GHL Chat via canonical feature-registry architecture |
+| `58cfbd5` | feat: Local Business Schema — server-side JSON-LD injection |
 
-From `clickfuzz-web/`, read in order:
+A follow-up commit (not yet created) contains the hours preset UX + new tests (uncommitted, working tree only).
 
-1. `CLAUDE.md`
-2. `PASSDOWN.md`
-3. `docs/architecture-rules.md`
-4. `docs/feature-rules.md`
-5. `docs/workstreams/lead-connect.md`
-6. `docs/workstreams/ghl-integration.md`
-7. `CLAUDE.local.md`, if present
+## Uncommitted Work (this session)
+- `features/schema/views/admin.php` — hours preset dropdown + JS added (needs new commit + Perfex re-deploy)
+- `tests/test_schema.php` — B11–B17 and E23–E29 added (total assertions increases from 73 to ~88)
 
-`docs/feature-rules.md` is mandatory for every feature investigation and
-implementation in this lane.
+## What Is Deployed
 
-## Where Phone Replacement Stopped
+### Perfex / clickfuzz.com — STALE (admin.php changed locally)
+- `features/schema/views/admin.php` — **must re-deploy** (preset UI added since last deploy)
+- All other Perfex files are still current — no changes needed:
+  - `features/schema/SchemaService.php`
+  - `controllers/Pitchsnap.php` (schema_save unchanged)
+  - `views/admin_detail.php`
+  - `hosted-runtime/SchemaService.php` (reference copy, unchanged)
 
-LeadConnect Phone Replacement and its canonical-only admin/save reconciliation
-are fully implemented, tested, committed, and deployed. Final manual production
-opcheck is pending.
+### CrocWeb / sites.clickfuzz.com — NOT YET DEPLOYED (manual required)
+Two files must be uploaded to `/home/xqsfhrlj/domains/sites.clickfuzz.com/public_html/` via CrocWeb DA file manager or SFTP — **unchanged since last session**:
 
-The implementation:
+| Worktree source | CrocWeb destination |
+|---|---|
+| `modules/pitchsnap/hosted-runtime/index.php` | `.../public_html/index.php` |
+| `modules/pitchsnap/hosted-runtime/SchemaService.php` | `.../public_html/SchemaService.php` |
 
-- stores site-specific configuration in `tblpitchsnap_site_data` under
-  `ghl.leadconnect_phone`
-- treats a canonical blank value as disabled and does not revive legacy data
-- reads original-number candidates from the source lead `phonenumber`,
-  `business.phone`, and semantically marked phone actions in the ClickFuzz-owned
-  generated homepage
-- runs only on published sites after server-side token and site-status checks
-- replaces only known original visible phone text and matching `tel:` links
-- preserves `data-clickfuzz-action="phone"` semantics
-- updates live behavior when configuration changes, without republishing
-- fails safely for invalid configuration, identity, state, or source data
+## Onboarding → Schema Data Flow (verified this session)
 
-## Feature Architecture Established
+Architecture confirmed correct. No duplicate storage, no broken mappings.
 
-- Feature-owned logic lives under
-  `modules/pitchsnap/features/phone_replacement/`.
-- `modules/pitchsnap/features/feature_registry.php` is the explicit,
-  declarative composition point for published runtime scripts and existing
-  admin-partial slots.
-- `runtime_js.php` and the GHL admin tab use generic registry consumers; they
-  contain no phone-specific loader.
-- The legacy combined GHL `site_script` endpoint remains limited to External
-  Tracking and Chat and no longer contains Phone Replacement behavior.
-- Do not add future features through a second runtime path. Follow
-  `docs/feature-rules.md`.
+**Auto-populated from onboarding** (when questions have matching data_keys):
+```
+business.friendly_name  → Schema name
+business.legal_name     → legalName
+business.phone          → telephone (fallback if no GHL LC phone)
+business.email          → email
+business.address.*      → PostalAddress
+business.service_areas  → areaServed
+business.logo           → logo
+website.about           → description
+```
 
-## Audit Hardening Completed
+**Phone priority:** `tblpitchsnap_ghl_locations.lc_phone_number` first, `business.phone` fallback.
+**URL priority:** custom domain first, platform domain fallback.
 
-- Enforced authoritative `published` status before runtime configuration reads.
-- Delayed the legacy GHL model lookup until the canonical site-data row is
-  confirmed absent.
-- Rejected collision-prone unprefixed original numbers shorter than 10 digits.
-- Excluded form `option` text from DOM replacement.
-- Removed the old global `MutationObserver` Phone Replacement path.
-- Added registry and shared-loader contract tests.
+**Requires Schema/admin input** (not collected by standard onboarding):
+- `schema.type` (defaults to LocalBusiness)
+- `schema.image`
+- `schema.price_range`
+- `business.hours_structured` (structured hours — now has preset UX)
 
-## Test State
+**business.hours** = free-text onboarding field, shown read-only in Schema tab, NOT in JSON-LD.
 
-Passing locally through the PHP 8.3 WASM harness and Node:
+## Hours Preset UX (implemented this session)
 
-- Phone Replacement PHP: 54/54
-- Phone Replacement browser runtime: pass
-- changed PHP load/syntax check: pass
-- Forms/runtime: 86/86
-- publish foundation/Menus: 67/67
-- Phase 1: 42/42
-- Phase 2: 51/51
-- Phase 3: 76/76
-- publishing domains/security: 121/121
-- JavaScript syntax and `git diff --check`: pass
+Preset dropdown added ABOVE the 7-day grid in `features/schema/views/admin.php`.
 
-Unrelated existing baseline failures remain unchanged:
+Presets available:
+- Mon–Fri 9–5, 8–5, 8–6
+- Mon–Sat 9–5
+- Every day 9–5
+- Open 24 hours (stores 00:00–23:59, generates valid openingHoursSpecification)
+- By appointment (all days closed → no openingHoursSpecification in Schema)
+- Custom hours
 
-- Phase 4: 96/97 — media filename prompt expectation
-- Phase 5: 195/201 — six legacy publishing expectations
+Behavior: selecting a preset populates the grid immediately. Manual edits revert selector to "Custom hours". Canonical stored value is `business.hours_structured` — the preset is pure UX convenience.
+
+SchemaService.php unchanged — buildHours already handles 00:00/23:59 and all-empty correctly.
+
+## Onboarding Structured Hours — Deferred
+
+Adding a structured hours picker to onboarding requires a new field type (`hours_picker`) in the question builder + `_ob_normalize_value` handler. Too broad to add now. Follow-up: add `hours_picker` field type to the onboarding question editor, normalize to `business.hours_structured` format.
+
+## Exact Next Steps
+1. Commit uncommitted changes (`admin.php` + `test_schema.php`) as a new focused commit
+2. Deploy updated `features/schema/views/admin.php` to Perfex production
+3. Deploy two CrocWeb files listed above
+4. Test admin Schema tab: preset selector works, populates grid, save succeeds
+5. Test hosted-runtime injection: view-source on a published site, confirm JSON-LD in `<head>`
+6. Run CLI tests: `php /domains/clickfuzz.com/public_html/dashboard/modules/pitchsnap/tests/test_schema.php` → expect ~88 passed
+7. After tests pass: merge both commits (e8899f3 and 58cfbd5) + preset commit to main
 
 ## Git State
+- Worktree: `clickfuzz-features-cld` / detached HEAD at `58cfbd5`
+- Uncommitted: `features/schema/views/admin.php`, `tests/test_schema.php`
+- NOT merged to main
 
-- `8bcbc02 feat: add LeadConnect phone replacement`
-- `9591bcf docs: record phone replacement architecture`
-- `38acd91 fix: harden feature runtime composition`
-- `2051256 docs: standardize internal feature development`
-- `470e84c fix: remove legacy phone admin path`
-- `bce8209 fix: use canonical phone value in admin`
-- `45ca27c fix: route phone save through admin controller`
-
-The branch contains the committed local feature, reconciliation, route fix, and
-generated-homepage source matching work; inspect `git log` for documentation-only
-commits. Nothing has been pushed or merged. The updated feature service is
-deployed and hash-verified on production.
-
-## Exact Next Step
-
-Hard-refresh `https://leland-mechanical.clickfuzz.com/` and confirm visible text
-and `tel:` links show `+1 607 667-8888`. The live no-store response already
-contains the correct original/replacement pair. Then verify preview exclusion
-and blank-disable.
-
-If the next task is a different feature, preserve this reusable lane, use the
-appropriate new feature branch, and apply `docs/feature-rules.md` from the start.
+## Do Not Re-investigate
+- Schema architecture — decided and implemented
+- Onboarding → site_data → Schema mapping — verified correct, no fixes needed
+- GHL Chat — complete and committed
+- SchemaService.php — no changes needed, handles all cases

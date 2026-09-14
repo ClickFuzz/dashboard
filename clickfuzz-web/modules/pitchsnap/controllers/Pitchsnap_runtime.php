@@ -25,6 +25,8 @@ class Pitchsnap_runtime extends CI_Controller
         $raw_video = get_option('pitchsnap_video_demo_url') ?: '';
         $video_embed_url = $raw_video ? $this->_normalize_video_url($raw_video) : '';
         $price_display = '$' . number_format((float)(get_option('pitchsnap_price') ?: '295.00'), 0, '.', ',');
+        require_once FCPATH . 'modules/pitchsnap/features/feature_registry.php';
+        $published_runtime_features = clickfuzz_web_published_runtime_features();
         ob_start();
         include FCPATH . 'modules/pitchsnap/views/runtime_js.php';
         $js = ob_get_clean();
@@ -745,6 +747,27 @@ class Pitchsnap_runtime extends CI_Controller
             }
             return json_encode(clickfuzz_web_normalize_quote_questions(is_array($arr) ? $arr : []));
         }
+        if ($ft === 'business_hours') {
+            $decoded = is_string($raw) ? json_decode($raw, true) : (is_array($raw) ? $raw : null);
+            if (!is_array($decoded)) { return ''; }
+            $valid_days = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+            $clean = [];
+            foreach ($valid_days as $day) {
+                $periods = $decoded[$day] ?? [];
+                if (!is_array($periods)) { $clean[$day] = []; continue; }
+                $clean_periods = [];
+                foreach ($periods as $period) {
+                    $opens  = trim((string) ($period['opens']  ?? ''));
+                    $closes = trim((string) ($period['closes'] ?? ''));
+                    if (!preg_match('/^\d{2}:\d{2}$/', $opens) || !preg_match('/^\d{2}:\d{2}$/', $closes)) {
+                        continue;
+                    }
+                    $clean_periods[] = ['opens' => $opens, 'closes' => $closes];
+                }
+                $clean[$day] = $clean_periods;
+            }
+            return json_encode($clean, JSON_UNESCAPED_SLASHES);
+        }
         return mb_substr(strip_tags((string) ($raw ?? '')), 0, 2000);
     }
 
@@ -1459,9 +1482,12 @@ class Pitchsnap_runtime extends CI_Controller
 
     // -----------------------------------------------------------------------
     // GET /pitchsnap/site_script/{site_token}
-    // Serves the legacy combined per-site runtime JS (tracking and widget).
+    // Serves per-site published runtime JS (chat widget only; tracking via feature registry)
     // -----------------------------------------------------------------------
 
+    // Serves per-site published runtime JS.
+    // Retained for backward compatibility with generated sites that embed the
+    // site_script tag; Chat Widget is now delivered via the feature registry.
     public function site_script($site_token = '')
     {
         $site_token = trim($site_token);
@@ -1477,12 +1503,13 @@ class Pitchsnap_runtime extends CI_Controller
             return;
         }
 
-        // GHL runtime config
-        $this->_load_ghl_model();
-        $ghl_config          = $this->pitchsnap_ghl_model->get_by_site((int) $site->id);
-        $tracking_id         = $ghl_config ? (string) ($ghl_config->ghl_tracking_id  ?? '') : '';
-        $chat_widget_id      = $ghl_config ? (string) ($ghl_config->chat_widget_id   ?? '') : '';
-        $chat_widget_enabled = $ghl_config && !empty($ghl_config->chat_widget_enabled);
+        if (!$this->pitchsnap_model->is_site_published($site)) {
+            $this->output
+                ->set_content_type('application/javascript')
+                ->set_header('Cache-Control: no-store')
+                ->set_output('/* not published */');
+            return;
+        }
 
         ob_start();
         include FCPATH . 'modules/pitchsnap/views/site_runtime_js.php';
@@ -1804,9 +1831,7 @@ class Pitchsnap_runtime extends CI_Controller
         $html .= '<div class="cf-msg" style="display:none"></div>';
         $html .= '</form>';
 
-        $ghl_tracking_id = (string) (get_option('pitchsnap_ghl_tracking_id_' . (int) $form->site_id) ?: '');
-
-        return $this->_json(['success' => true, 'html' => $html, 'form_id' => $form_id, 'ghl_tracking_id' => $ghl_tracking_id]);
+        return $this->_json(['success' => true, 'html' => $html, 'form_id' => $form_id]);
     }
 
     /**

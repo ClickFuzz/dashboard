@@ -16,6 +16,16 @@ $route['pitchsnap/subscription_complete/(:any)']   = 'pitchsnap_runtime/subscrip
 $route['pitchsnap/payment_complete/(:num)/(:any)'] = 'pitchsnap_runtime/payment_complete/$1/$2';
 $route['pitchsnap/track_view/(:any)']              = 'pitchsnap_runtime/track_view/$1';
 $route['pitchsnap/site_script/(:any)']             = 'pitchsnap_runtime/site_script/$1';
+$route['pitchsnap/external-tracking/(:any)']       = 'pitchsnap_external_tracking/script/$1';
+
+// GHL Chat — public runtime feature endpoint
+// Note: pitchsnap/chat (no segment) is reserved for the prospect-chat UI endpoint.
+$route['pitchsnap/ghl-chat/(:any)'] = 'pitchsnap_chat/script/$1';
+
+// Phone Replacement — public runtime and admin configuration
+$route['pitchsnap/phone-replacement/save/(:num)'] = 'pitchsnap_phone_replacement/save/$1';
+$route['pitchsnap/phone-replacement/(:any)']      = 'pitchsnap_phone_replacement/script/$1';
+
 $route['pitchsnap/menu_config/(:any)']             = 'pitchsnap_runtime/menu_config/$1';
 
 // Phone Replacement — public runtime and admin configuration
