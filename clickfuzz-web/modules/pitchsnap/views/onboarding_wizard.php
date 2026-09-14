@@ -1066,6 +1066,7 @@ function _wizHrsApplyPreset(qid, btn) {
         if (preset) { _wizHrsPopulateGrid(qid, preset); }
     }
     _wizHrsSerialize(qid);
+    _wizReportHeight();
 }
 
 function _wizHrsToggleClosed(qid, chk) {
