@@ -157,6 +157,8 @@ class SchemaService
         $state   = trim((string) ($addr['state']       ?? ''));
         $postal  = trim((string) ($addr['postal_code'] ?? ''));
         $country = trim((string) ($addr['country']     ?? '')) ?: 'US';
+        static $_country_map = ['united states' => 'US', 'united states of america' => 'US', 'canada' => 'CA', 'united kingdom' => 'GB', 'australia' => 'AU'];
+        $country = $_country_map[strtolower($country)] ?? $country;
 
         if ($street !== '' || $city !== '' || $state !== '' || $postal !== '') {
             $address_obj = ['@type' => 'PostalAddress'];
