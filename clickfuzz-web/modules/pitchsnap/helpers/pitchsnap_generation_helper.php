@@ -607,6 +607,14 @@ function clickfuzz_web_publish_site($site_id)
 
     $pub_url = 'https://' . $hostname . '/';
 
+    // Ensure legal pages exist and are published. Must run after platform hostname
+    // is established so clickfuzz_web_publish_page_html() can resolve the domain row
+    // and so {{website_url}} resolves to the actual published ClickFuzz URL.
+    if (!function_exists('clickfuzz_web_ensure_legal_pages')) {
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_legal_pages_helper.php';
+    }
+    clickfuzz_web_ensure_legal_pages($CI, $site_id);
+
     // Re-sync _cf/header.html nav with currently published pages.
     // write_site_chrome just wrote the raw AI nav — this replaces it with the
     // CF nav so a republish doesn't revert managed menu state.
@@ -1106,6 +1114,13 @@ RESPONSIVE DESIGN:
 LINKS:
 — Wrap every phone number in an <a href="tel:PHONENUMBER"> link (include country code).
 — Wrap every email address in an <a href="mailto:ADDRESS"> link.
+
+LEGAL PAGES — MANDATORY:
+— ClickFuzz automatically creates a Privacy Policy page at /privacy-policy and a Terms and Conditions page at /terms-and-conditions for every site. You MUST include links to both pages in the footer copyright/legal area.
+— These links must NOT appear inside <nav data-clickfuzz-nav="footer"> or between <!-- cf-footer-nav-start --> / <!-- cf-footer-nav-end --> markers. Place them as plain anchor tags in the copyright paragraph or a separate legal-links line, outside the managed nav block.
+— HREF FORMAT: Use root-relative paths ONLY. The href values must be exactly "/privacy-policy" and "/terms-and-conditions" — no domain, no protocol, no subdirectory. Do NOT write href="https://..." or href="http://...". Root-relative paths work on every domain automatically.
+— Example (place near bottom of footer, outside the footer nav element):
+  <p class="footer-legal"><a href="/privacy-policy">Privacy Policy</a> | <a href="/terms-and-conditions">Terms &amp; Conditions</a></p>
 REQ;
 }
 

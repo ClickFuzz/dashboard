@@ -299,6 +299,20 @@ All 30 changed files uploaded via DA MCP. DB migrated from v15 → v17:
 
 ---
 
+## Legal Pages — Implemented, Not Yet Deployed (2026-09-14)
+
+Global Privacy Policy and Terms & Conditions pages for HTML sites. Architecture:
+- Templates stored in `tbloptions`: `pitchsnap_privacy_policy_template`, `pitchsnap_terms_conditions_template`
+- New helper: `modules/pitchsnap/helpers/pitchsnap_legal_pages_helper.php`
+- Hooked into `clickfuzz_web_publish_site()` **after** platform hostname creation and `$pub_url` assignment
+- Pages published via existing `clickfuzz_web_publish_page_html()` at slugs `privacy-policy` / `terms-and-conditions`
+- Merge fields resolve from Perfex client (authoritative) with lead fallback; `{{website_url}}` = published ClickFuzz URL
+- Admin UI: Settings → Legal Pages tab
+- Generation prompt updated to require footer copyright links outside managed nav
+- Test suite: `test_legal_pages.php` (14 assertions covering defaults, merge resolution, idempotency, client/lead priority, domain priority)
+- **WordPress support deferred** — HTML MVP only
+- **Not yet committed or deployed** — awaiting other active worktree merge
+
 ## Client-site Forms — Production Baseline (2026-09-10)
 
 The client-site managed-form implementation is deployed and manually validated from `claude/pages-publish`. Production initializes one canonical Quote Form and Contact Form per site, synchronizes owned onboarding quote questions, supplies the shared AI form contract to Anthropic/Manus, renders fields inside AI-owned shells, owns quote-modal behavior, and validates form/site ownership using `data-site-token`. The presentation follow-up adds fixed full-viewport safety behavior for modal mode and gives both providers the exact runtime `.cf-*` styling contract.

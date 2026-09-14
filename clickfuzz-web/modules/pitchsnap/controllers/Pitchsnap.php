@@ -1092,8 +1092,13 @@ class Pitchsnap extends AdminController
             }
         }
 
+        if (array_key_exists('pitchsnap_legal_submitted', $_POST)) {
+            update_option('pitchsnap_privacy_policy_template',    $this->input->post('pitchsnap_privacy_policy_template'));
+            update_option('pitchsnap_terms_conditions_template',  $this->input->post('pitchsnap_terms_conditions_template'));
+        }
+
         $tab = $this->input->post('active_tab', true);
-        $tab = in_array($tab, ['general', 'logs']) ? $tab : 'general';
+        $tab = in_array($tab, ['general', 'legal', 'logs']) ? $tab : 'general';
         set_alert('success', 'ClickFuzz Web settings saved.');
         redirect(admin_url('pitchsnap/settings?tab=' . $tab));
     }

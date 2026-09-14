@@ -9,11 +9,14 @@
                         <h4 class="tw-font-semibold tw-mb-4">ClickFuzz Web Settings</h4>
 
                         <ul class="nav nav-tabs mbot20" id="settings-tabs">
-                            <li class="<?php echo $active_tab !== 'logs' && $active_tab !== 'ghl-destinations' ? 'active' : ''; ?>">
+                            <li class="<?php echo ($active_tab !== 'logs' && $active_tab !== 'ghl-destinations' && $active_tab !== 'legal') ? 'active' : ''; ?>">
                                 <a href="#tab-general" data-toggle="tab">General</a>
                             </li>
                             <li class="<?php echo $active_tab === 'ghl-destinations' ? 'active' : ''; ?>">
                                 <a href="#tab-ghl-destinations" data-toggle="tab">GHL Mappings</a>
+                            </li>
+                            <li class="<?php echo $active_tab === 'legal' ? 'active' : ''; ?>">
+                                <a href="#tab-legal" data-toggle="tab">Legal Pages</a>
                             </li>
                             <li class="<?php echo $active_tab === 'logs' ? 'active' : ''; ?>">
                                 <a href="#tab-logs" data-toggle="tab">Logs</a>
@@ -25,7 +28,7 @@
                         <!-- ══════════════════════════════════
                              TAB: General
                              ══════════════════════════════════ -->
-                        <div class="tab-pane <?php echo ($active_tab !== 'logs' && $active_tab !== 'ghl-destinations') ? 'active' : ''; ?>" id="tab-general">
+                        <div class="tab-pane <?php echo ($active_tab !== 'logs' && $active_tab !== 'ghl-destinations' && $active_tab !== 'legal') ? 'active' : ''; ?>" id="tab-general">
 
                         <?php echo form_open(admin_url('pitchsnap/settings')); ?>
                         <input type="hidden" name="pitchsnap_general_submitted" value="1">
@@ -1026,6 +1029,58 @@
                             <?php } ?>
 
                         </div><!-- #tab-logs -->
+
+                        <!-- ══════════════════════════════════
+                             TAB: Legal Pages
+                             ══════════════════════════════════ -->
+                        <div class="tab-pane <?php echo $active_tab === 'legal' ? 'active' : ''; ?>" id="tab-legal">
+
+                        <?php echo form_open(admin_url('pitchsnap/settings')); ?>
+                        <input type="hidden" name="pitchsnap_legal_submitted" value="1">
+                        <input type="hidden" name="active_tab" value="legal">
+
+                        <h5 class="tw-font-semibold mtop20 mbot10">Legal Page Templates</h5>
+                        <p class="text-muted" style="margin-bottom:16px;">
+                            These global templates are used for all customer sites. Merge fields available:
+                            <code>{{business_name}}</code>, <code>{{phone}}</code>, <code>{{email}}</code>, <code>{{website_url}}</code>.<br>
+                            Template changes take effect the next time a site is published.
+                        </p>
+
+                        <div class="form-group">
+                            <label for="pitchsnap_privacy_policy_template">Privacy Policy Template</label>
+                            <p class="text-muted" style="margin-bottom:4px;font-size:12px;">
+                                Published at <code>/privacy-policy</code> on every HTML site.
+                                Enter an HTML body fragment (no <code>&lt;html&gt;</code>, <code>&lt;head&gt;</code>, or <code>&lt;body&gt;</code> tags).
+                            </p>
+                            <textarea name="pitchsnap_privacy_policy_template" id="pitchsnap_privacy_policy_template"
+                                      class="form-control" rows="14"
+                                      style="font-family:monospace;font-size:12px;"><?php
+                                $pp_val = get_option('pitchsnap_privacy_policy_template');
+                                echo htmlspecialchars((string) $pp_val, ENT_QUOTES, 'UTF-8');
+                            ?></textarea>
+                        </div>
+
+                        <div class="form-group" style="margin-top:20px;">
+                            <label for="pitchsnap_terms_conditions_template">Terms and Conditions Template</label>
+                            <p class="text-muted" style="margin-bottom:4px;font-size:12px;">
+                                Published at <code>/terms-and-conditions</code> on every HTML site.
+                                Enter an HTML body fragment (no <code>&lt;html&gt;</code>, <code>&lt;head&gt;</code>, or <code>&lt;body&gt;</code> tags).
+                            </p>
+                            <textarea name="pitchsnap_terms_conditions_template" id="pitchsnap_terms_conditions_template"
+                                      class="form-control" rows="14"
+                                      style="font-family:monospace;font-size:12px;"><?php
+                                $tc_val = get_option('pitchsnap_terms_conditions_template');
+                                echo htmlspecialchars((string) $tc_val, ENT_QUOTES, 'UTF-8');
+                            ?></textarea>
+                        </div>
+
+                        <div class="mbot20">
+                            <button type="submit" class="btn btn-primary">Save Legal Templates</button>
+                        </div>
+
+                        <?php echo form_close(); ?>
+
+                        </div><!-- #tab-legal -->
 
                         </div><!-- .tab-content -->
 
