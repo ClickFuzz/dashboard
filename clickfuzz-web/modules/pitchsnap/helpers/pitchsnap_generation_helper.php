@@ -548,12 +548,13 @@ function clickfuzz_web_publish_site($site_id)
     // Separate chrome into partials (_cf/) and stylesheet (assets/style.css); push alongside index.html.
     clickfuzz_web_write_site_chrome($slug, $html);
 
-    // Write site-level .htaccess: enables DirectoryIndex for sub-pages and SSI for chrome partials.
+    // Write site-level .htaccess: DirectoryIndex for sub-pages, blocks script execution.
+    // <!--#include virtual="..."--> directives in HTML are processed by the hosted PHP runtime,
+    // not Apache mod_include. Apache SSI directives are intentionally omitted.
     $htaccess = implode("\n", [
         'DirectoryIndex index.html',
         'DirectorySlash Off',
-        'Options +Includes -Indexes -ExecCGI',
-        'AddOutputFilter INCLUDES .html',
+        'Options -Indexes -ExecCGI',
         'php_flag engine off',
         '',
         '<FilesMatch "\.(php[0-9s]?|phtml|phar|pl|py|rb|sh|cgi)$">',

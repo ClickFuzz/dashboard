@@ -3007,7 +3007,7 @@ class Pitchsnap extends AdminController
         $label      = trim($this->input->post('label'));
         $field_type = $this->input->post('field_type');
 
-        $valid_types = ['text','textarea','number','email','phone','url','select','radio','checkbox','yes_no','question_builder','file','phone_number_picker'];
+        $valid_types = ['text','textarea','number','email','phone','url','select','radio','checkbox','yes_no','question_builder','file','phone_number_picker','business_hours'];
         if (!$section_id) { $this->_json(['success' => false, 'message' => 'Invalid section']); return; }
         if ($label === '') { $this->_json(['success' => false, 'message' => 'Label is required']); return; }
         if (!in_array($field_type, $valid_types, true)) { $this->_json(['success' => false, 'message' => 'Invalid field type']); return; }

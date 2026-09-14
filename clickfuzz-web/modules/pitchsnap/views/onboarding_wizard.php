@@ -121,6 +121,54 @@ function _wiz_field($q, $existing_val = null) {
         $html .= '</div>';
         return $html;
     }
+    if ($ft === 'business_hours') {
+        $qid         = (int) $q['id'];
+        $_days       = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+        $_day_labels = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+        $_existing   = [];
+        if ($existing_val !== null && $existing_val !== '') {
+            $_dec = json_decode($existing_val, true);
+            if (is_array($_dec)) { $_existing = $_dec; }
+        }
+        $_has = !empty($_existing);
+        $_presets = [
+            'mf-9-5'  => 'Mon&ndash;Fri 9&ndash;5',
+            'mf-8-5'  => 'Mon&ndash;Fri 8&ndash;5',
+            'mf-8-6'  => 'Mon&ndash;Fri 8&ndash;6',
+            'ms-9-5'  => 'Mon&ndash;Sat 9&ndash;5',
+            'all-9-5' => 'All Days 9&ndash;5',
+            '24h'     => '24 Hours',
+            'appt'    => 'By Appointment',
+            'custom'  => 'Custom&hellip;',
+        ];
+        $html  = '<div class="wiz-hrs-wrap" id="wiz-hrs-' . $qid . '" data-qid="' . $qid . '">';
+        $html .= '<div class="wiz-hrs-presets">';
+        foreach ($_presets as $_pk => $_pl) {
+            $html .= '<button type="button" class="wiz-hrs-preset" data-preset="' . $_pk . '" onclick="_wizHrsApplyPreset(' . $qid . ',this)">' . $_pl . '</button>';
+        }
+        $html .= '</div>';
+        $_grid_style = $_has ? '' : ' style="display:none;"';
+        $html .= '<div class="wiz-hrs-grid" id="wiz-hrs-grid-' . $qid . '"' . $_grid_style . '>';
+        foreach ($_days as $_di => $_day) {
+            $_periods = $_existing[$_day] ?? [];
+            $_closed  = empty($_periods);
+            $_opens   = !$_closed ? ($_periods[0]['opens']  ?? '') : '';
+            $_closes  = !$_closed ? ($_periods[0]['closes'] ?? '') : '';
+            $_row_cls = $_closed ? ' wiz-hrs-row-closed' : '';
+            $html .= '<div class="wiz-hrs-row' . $_row_cls . '" data-day="' . $_day . '">';
+            $html .= '<span class="wiz-hrs-day">' . $_day_labels[$_di] . '</span>';
+            $html .= '<input type="time" class="wiz-hrs-opens" value="' . _wiz_e($_opens) . '"' . ($_closed ? ' disabled' : '') . ' onchange="_wizHrsChange(' . $qid . ')">';
+            $html .= '<span class="wiz-hrs-to">&ndash;</span>';
+            $html .= '<input type="time" class="wiz-hrs-closes" value="' . _wiz_e($_closes) . '"' . ($_closed ? ' disabled' : '') . ' onchange="_wizHrsChange(' . $qid . ')">';
+            $html .= '<label class="wiz-hrs-closed-wrap"><input type="checkbox" class="wiz-hrs-closed-chk"' . ($_closed ? ' checked' : '') . ' onchange="_wizHrsToggleClosed(' . $qid . ',this)"> Closed</label>';
+            $html .= '</div>';
+        }
+        $html .= '</div>';
+        $_val_attr = $_has ? ' value="' . htmlspecialchars($existing_val, ENT_QUOTES, 'UTF-8') . '"' : '';
+        $html .= '<input type="hidden" id="q_' . $qid . '" name="q_' . $qid . '"' . $_val_attr . $req . '>';
+        $html .= '</div>';
+        return $html;
+    }
     $type_map = ['text'=>'text','number'=>'number','email'=>'email','phone'=>'tel','url'=>'url'];
     $type = $type_map[$ft] ?? 'text';
     $val_attr = ($existing_val !== null && $existing_val !== '') ? ' value="' . _wiz_e($existing_val) . '"' : '';
@@ -284,6 +332,39 @@ function _wiz_field($q, $existing_val = null) {
         .wiz-phone-result-item:hover { background: rgba(255,255,255,.15); border-color: rgba(255,255,255,.35); }
         .wiz-phone-result-selected { background: rgba(224,57,43,.25) !important; border-color: #e0392b !important; }
         .wiz-phone-search-msg { font-size: 13px; color: rgba(255,255,255,.45); padding: 8px 0; }
+
+        /* Business Hours Widget */
+        .wiz-hrs-presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+        .wiz-hrs-preset {
+            padding: 7px 14px; border-radius: 8px; font-size: 13px; font-weight: 600;
+            background: rgba(255,255,255,.06); border: 1.5px solid rgba(255,255,255,.18);
+            color: rgba(255,255,255,.75); cursor: pointer;
+            transition: background .15s, border-color .15s, color .15s;
+        }
+        .wiz-hrs-preset:hover { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.35); color: #fff; }
+        .wiz-hrs-preset.active { background: rgba(224,57,43,.2); border-color: #e0392b; color: #fff; }
+        .wiz-hrs-grid { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+        .wiz-hrs-row {
+            display: flex; align-items: center; gap: 8px;
+            padding: 8px 12px; border-radius: 8px;
+            background: rgba(255,255,255,.05); border: 1.5px solid rgba(255,255,255,.1);
+            transition: opacity .2s;
+        }
+        .wiz-hrs-row-closed { opacity: .45; }
+        .wiz-hrs-day { font-size: 13px; font-weight: 600; color: rgba(255,255,255,.75); min-width: 34px; flex-shrink: 0; }
+        .wiz-hrs-opens, .wiz-hrs-closes {
+            flex: 1; min-width: 0; padding: 6px 8px;
+            background: rgba(255,255,255,.07); border: 1.5px solid rgba(255,255,255,.18);
+            border-radius: 6px; font-size: 13px; color: #fff; color-scheme: dark;
+        }
+        .wiz-hrs-opens:focus, .wiz-hrs-closes:focus { outline: none; border-color: #e0392b; }
+        .wiz-hrs-opens:disabled, .wiz-hrs-closes:disabled { opacity: .35; cursor: not-allowed; }
+        .wiz-hrs-to { font-size: 13px; color: rgba(255,255,255,.4); flex-shrink: 0; }
+        .wiz-hrs-closed-wrap {
+            display: flex; align-items: center; gap: 5px; flex-shrink: 0;
+            font-size: 12px; color: rgba(255,255,255,.6); cursor: pointer; white-space: nowrap;
+        }
+        .wiz-hrs-closed-wrap input { accent-color: #e0392b; width: 14px; height: 14px; }
     </style>
 </head>
 <body>
@@ -915,6 +996,124 @@ function wizSubmit() {
         });
     });
 }
+
+// ── Business Hours Widget ─────────────────────────────────────────────────────
+
+var _wizHrsDays = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+var _wizHrsPresets = {
+    'mf-9-5':  {monday:[{opens:'09:00',closes:'17:00'}],tuesday:[{opens:'09:00',closes:'17:00'}],wednesday:[{opens:'09:00',closes:'17:00'}],thursday:[{opens:'09:00',closes:'17:00'}],friday:[{opens:'09:00',closes:'17:00'}],saturday:[],sunday:[]},
+    'mf-8-5':  {monday:[{opens:'08:00',closes:'17:00'}],tuesday:[{opens:'08:00',closes:'17:00'}],wednesday:[{opens:'08:00',closes:'17:00'}],thursday:[{opens:'08:00',closes:'17:00'}],friday:[{opens:'08:00',closes:'17:00'}],saturday:[],sunday:[]},
+    'mf-8-6':  {monday:[{opens:'08:00',closes:'18:00'}],tuesday:[{opens:'08:00',closes:'18:00'}],wednesday:[{opens:'08:00',closes:'18:00'}],thursday:[{opens:'08:00',closes:'18:00'}],friday:[{opens:'08:00',closes:'18:00'}],saturday:[],sunday:[]},
+    'ms-9-5':  {monday:[{opens:'09:00',closes:'17:00'}],tuesday:[{opens:'09:00',closes:'17:00'}],wednesday:[{opens:'09:00',closes:'17:00'}],thursday:[{opens:'09:00',closes:'17:00'}],friday:[{opens:'09:00',closes:'17:00'}],saturday:[{opens:'09:00',closes:'17:00'}],sunday:[]},
+    'all-9-5': {monday:[{opens:'09:00',closes:'17:00'}],tuesday:[{opens:'09:00',closes:'17:00'}],wednesday:[{opens:'09:00',closes:'17:00'}],thursday:[{opens:'09:00',closes:'17:00'}],friday:[{opens:'09:00',closes:'17:00'}],saturday:[{opens:'09:00',closes:'17:00'}],sunday:[{opens:'09:00',closes:'17:00'}]},
+    '24h':     {monday:[{opens:'00:00',closes:'23:59'}],tuesday:[{opens:'00:00',closes:'23:59'}],wednesday:[{opens:'00:00',closes:'23:59'}],thursday:[{opens:'00:00',closes:'23:59'}],friday:[{opens:'00:00',closes:'23:59'}],saturday:[{opens:'00:00',closes:'23:59'}],sunday:[{opens:'00:00',closes:'23:59'}]},
+    'appt':    {monday:[],tuesday:[],wednesday:[],thursday:[],friday:[],saturday:[],sunday:[]}
+};
+
+function _wizHrsSerialize(qid) {
+    var wrap = document.getElementById('wiz-hrs-' + qid);
+    if (!wrap) return;
+    var data = {};
+    wrap.querySelectorAll('.wiz-hrs-row').forEach(function(row) {
+        var day    = row.dataset.day;
+        var closed = row.querySelector('.wiz-hrs-closed-chk').checked;
+        if (closed) {
+            data[day] = [];
+        } else {
+            var opens  = row.querySelector('.wiz-hrs-opens').value;
+            var closes = row.querySelector('.wiz-hrs-closes').value;
+            data[day]  = (opens && closes) ? [{opens: opens, closes: closes}] : [];
+        }
+    });
+    document.getElementById('q_' + qid).value = JSON.stringify(data);
+    _wizHrsHighlightPreset(qid, data);
+}
+
+function _wizHrsPopulateGrid(qid, data) {
+    var wrap = document.getElementById('wiz-hrs-' + qid);
+    if (!wrap) return;
+    _wizHrsDays.forEach(function(day) {
+        var row = wrap.querySelector('.wiz-hrs-row[data-day="' + day + '"]');
+        if (!row) return;
+        var periods = data[day] || [];
+        var closed  = periods.length === 0;
+        var chk = row.querySelector('.wiz-hrs-closed-chk');
+        var oIn = row.querySelector('.wiz-hrs-opens');
+        var cIn = row.querySelector('.wiz-hrs-closes');
+        chk.checked = closed;
+        if (closed) {
+            oIn.value = ''; cIn.value = '';
+            oIn.disabled = true; cIn.disabled = true;
+            row.classList.add('wiz-hrs-row-closed');
+        } else {
+            oIn.value = periods[0].opens  || '';
+            cIn.value = periods[0].closes || '';
+            oIn.disabled = false; cIn.disabled = false;
+            row.classList.remove('wiz-hrs-row-closed');
+        }
+    });
+}
+
+function _wizHrsApplyPreset(qid, btn) {
+    var key  = btn.dataset.preset;
+    var wrap = document.getElementById('wiz-hrs-' + qid);
+    var grid = document.getElementById('wiz-hrs-grid-' + qid);
+    grid.style.display = '';
+    wrap.querySelectorAll('.wiz-hrs-preset').forEach(function(b) { b.classList.remove('active'); });
+    btn.classList.add('active');
+    if (key !== 'custom') {
+        var preset = _wizHrsPresets[key];
+        if (preset) { _wizHrsPopulateGrid(qid, preset); }
+    }
+    _wizHrsSerialize(qid);
+}
+
+function _wizHrsToggleClosed(qid, chk) {
+    var row = chk.closest('.wiz-hrs-row');
+    var oIn = row.querySelector('.wiz-hrs-opens');
+    var cIn = row.querySelector('.wiz-hrs-closes');
+    if (chk.checked) {
+        oIn.value = ''; cIn.value = '';
+        oIn.disabled = true; cIn.disabled = true;
+        row.classList.add('wiz-hrs-row-closed');
+    } else {
+        oIn.disabled = false; cIn.disabled = false;
+        row.classList.remove('wiz-hrs-row-closed');
+    }
+    _wizHrsSerialize(qid);
+}
+
+function _wizHrsChange(qid) { _wizHrsSerialize(qid); }
+
+function _wizHrsHighlightPreset(qid, data) {
+    var wrap = document.getElementById('wiz-hrs-' + qid);
+    if (!wrap) return;
+    var json = JSON.stringify(data);
+    var matched = false;
+    wrap.querySelectorAll('.wiz-hrs-preset').forEach(function(btn) {
+        var key = btn.dataset.preset;
+        if (key === 'custom') { btn.classList.remove('active'); return; }
+        var pData = _wizHrsPresets[key];
+        if (!matched && pData && JSON.stringify(pData) === json) {
+            btn.classList.add('active'); matched = true;
+        } else {
+            btn.classList.remove('active');
+        }
+    });
+    if (!matched) {
+        var customBtn = wrap.querySelector('.wiz-hrs-preset[data-preset="custom"]');
+        if (customBtn) customBtn.classList.add('active');
+    }
+}
+
+// Initialize business hours widgets on page load (script is at end of body)
+document.querySelectorAll('.wiz-hrs-wrap').forEach(function(wrap) {
+    var qid    = wrap.dataset.qid;
+    var hidden = document.getElementById('q_' + qid);
+    if (hidden && hidden.value) {
+        try { _wizHrsHighlightPreset(qid, JSON.parse(hidden.value)); } catch(e) {}
+    }
+});
 </script>
 </body>
 </html>

@@ -175,7 +175,7 @@ $_preview_json = json_encode($_preview_doc, JSON_UNESCAPED_SLASHES | JSON_UNESCA
 
                                     <?php if (!empty($_sd['business.hours'])): ?>
                                     <p class="text-muted" style="font-size:11px; margin-top:4px;">
-                                        <strong>Onboarding hours (read-only):</strong>
+                                        <strong>Legacy free-text hours (pre-migration, read-only):</strong>
                                         <?php echo e($_sd['business.hours']); ?>
                                     </p>
                                     <?php endif; ?>

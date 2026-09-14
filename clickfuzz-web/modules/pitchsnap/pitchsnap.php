@@ -178,7 +178,7 @@ function clickfuzz_web_add_menu_items()
 function clickfuzz_web_db_upgrade()
 {
     // Version gate: skip all schema/settings checks once already up to date.
-    if ((int) get_option('pitchsnap_db_version') >= 47) {
+    if ((int) get_option('pitchsnap_db_version') >= 48) {
         return;
     }
 
@@ -1097,10 +1097,10 @@ function clickfuzz_web_db_upgrade()
                         ],
                         [
                             'label'      => 'What are your normal business hours?',
-                            'help_text'  => 'Include the days and hours customers can normally reach you.',
-                            'field_type' => 'textarea',
+                            'help_text'  => 'Select a preset or set custom hours for each day.',
+                            'field_type' => 'business_hours',
                             'required'   => 1,
-                            'data_key'   => 'business.hours',
+                            'data_key'   => 'business.hours_structured',
                             'purpose'    => 'data',
                             'options'    => null,
                             'tags'       => ['website', 'ghl', 'schema', 'runtime'],
@@ -1798,11 +1798,20 @@ function clickfuzz_web_db_upgrade()
         }
     }
 
+    // v48: migrate existing business hours questions to structured field type
+    $tq48 = db_prefix() . 'pitchsnap_questions';
+    if ($CI->db->table_exists($tq48)) {
+        $CI->db->query(
+            "UPDATE `{$tq48}` SET field_type = 'business_hours', data_key = 'business.hours_structured'
+             WHERE data_key = 'business.hours' AND field_type = 'textarea'"
+        );
+    }
+
     // Mark schema as current so this function is a no-op on future requests
     if (!get_option('pitchsnap_db_version')) {
-        add_option('pitchsnap_db_version', '47');
+        add_option('pitchsnap_db_version', '48');
     } else {
-        update_option('pitchsnap_db_version', '47');
+        update_option('pitchsnap_db_version', '48');
     }
 }
 

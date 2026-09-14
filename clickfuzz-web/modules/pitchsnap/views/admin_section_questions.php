@@ -49,6 +49,7 @@ $type_labels = [
     'question_builder' => 'Question Builder',
     'file'             => 'File Upload',
     'phone_number_picker' => 'Phone Number Picker',
+    'business_hours'      => 'Business Hours',
 ];
 ?>
 <?php init_head(); ?>
@@ -178,6 +179,7 @@ td.cf-handle { cursor: grab; color: #aaa; width: 24px; text-align: center; }
                         <option value="question_builder">Question Builder</option>
                         <option value="file">File Upload</option>
                         <option value="phone_number_picker">Phone Number Picker</option>
+                        <option value="business_hours">Business Hours</option>
                     </select>
                 </div>
                 <div class="form-group">

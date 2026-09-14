@@ -11,6 +11,7 @@
  *   D. SchemaService — toJsonLdTag()
  *   E. Admin partial + save method
  *   F. Hosted-runtime injection
+ *   G. Onboarding — business_hours canonical format
  */
 
 error_reporting(E_ALL);
@@ -295,6 +296,73 @@ ok('F15 DB closed after schema queries',
 // Schema content correctness — compare SchemaService in features/ vs hosted-runtime/
 ok('F16 SchemaService identical in both locations',
     md5_file($schema_service_path) === md5_file($runtime_schema));
+
+// ── G. Onboarding — business_hours canonical format ──────────────────────────
+
+echo "\nG. Onboarding — business_hours canonical format\n";
+
+$runtime_ctrl = file_get_contents($base . '/controllers/Pitchsnap_runtime.php');
+$main_ctrl    = file_get_contents($base . '/controllers/Pitchsnap.php');
+$ps_php       = file_get_contents($base . '/pitchsnap.php');
+
+ok('G1 business_hours case present in _ob_normalize_value',
+    strpos($runtime_ctrl, "'business_hours'") !== false);
+ok('G2 business_hours in question_save valid_types',
+    strpos($main_ctrl, "'business_hours'") !== false);
+ok('G3 v48 migration SQL updates field_type to business_hours',
+    strpos($ps_php, "field_type = 'business_hours'") !== false);
+ok('G4 v48 migration targets rows where data_key = business.hours',
+    strpos($ps_php, "data_key = 'business.hours'") !== false);
+ok('G5 seed question uses business_hours field_type',
+    strpos($ps_php, "'field_type' => 'business_hours'") !== false);
+ok('G6 seed question uses business.hours_structured data_key',
+    strpos($ps_php, "'data_key'   => 'business.hours_structured'") !== false);
+ok('G7 version gate bumped to 48',
+    strpos($ps_php, '>= 48') !== false && strpos($ps_php, '>= 47') === false);
+
+// Functional tests — inline the normalizer logic to test it standalone
+function _test_normalize_business_hours($raw) {
+    $decoded = is_string($raw) ? json_decode($raw, true) : (is_array($raw) ? $raw : null);
+    if (!is_array($decoded)) { return ''; }
+    $valid_days = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+    $clean = [];
+    foreach ($valid_days as $day) {
+        $periods = $decoded[$day] ?? [];
+        if (!is_array($periods)) { $clean[$day] = []; continue; }
+        $clean_periods = [];
+        foreach ($periods as $period) {
+            $opens  = trim((string) ($period['opens']  ?? ''));
+            $closes = trim((string) ($period['closes'] ?? ''));
+            if (!preg_match('/^\d{2}:\d{2}$/', $opens) || !preg_match('/^\d{2}:\d{2}$/', $closes)) {
+                continue;
+            }
+            $clean_periods[] = ['opens' => $opens, 'closes' => $closes];
+        }
+        $clean[$day] = $clean_periods;
+    }
+    return json_encode($clean, JSON_UNESCAPED_SLASHES);
+}
+
+$_g_mf95 = '{"monday":[{"opens":"09:00","closes":"17:00"}],"tuesday":[{"opens":"09:00","closes":"17:00"}],"wednesday":[{"opens":"09:00","closes":"17:00"}],"thursday":[{"opens":"09:00","closes":"17:00"}],"friday":[{"opens":"09:00","closes":"17:00"}],"saturday":[],"sunday":[]}';
+$_g_appt = '{"monday":[],"tuesday":[],"wednesday":[],"thursday":[],"friday":[],"saturday":[],"sunday":[]}';
+
+ok_eq('G8 valid structured JSON round-trips cleanly', $_g_mf95, _test_normalize_business_hours($_g_mf95));
+ok_eq('G9 by-appointment (all empty arrays) round-trips cleanly', $_g_appt, _test_normalize_business_hours($_g_appt));
+ok_eq('G10 invalid JSON returns empty string', '', _test_normalize_business_hours('not-json'));
+ok_eq('G11 null returns empty string', '', _test_normalize_business_hours(null));
+ok_eq('G12 invalid time format (e.g. "9am") is stripped — day becomes closed',
+    $_g_appt,
+    _test_normalize_business_hours('{"monday":[{"opens":"9am","closes":"5pm"}],"tuesday":[],"wednesday":[],"thursday":[],"friday":[],"saturday":[],"sunday":[]}')
+);
+ok_eq('G13 unknown extra days in input are silently dropped',
+    '{"monday":[{"opens":"09:00","closes":"17:00"}],"tuesday":[],"wednesday":[],"thursday":[],"friday":[],"saturday":[],"sunday":[]}',
+    _test_normalize_business_hours('{"monday":[{"opens":"09:00","closes":"17:00"}],"tuesday":[],"wednesday":[],"thursday":[],"friday":[],"saturday":[],"sunday":[],"holiday":[{"opens":"10:00","closes":"14:00"}]}')
+);
+
+// Confirm that by-appointment → no openingHoursSpecification in Schema
+$_g_appt_arr = json_decode($_g_appt, true);
+ok_eq('G14 by-appointment hours produce no openingHoursSpecification entries',
+    [], SchemaService::buildHours($_g_appt_arr));
 
 // ── Summary ───────────────────────────────────────────────────────────────────
 

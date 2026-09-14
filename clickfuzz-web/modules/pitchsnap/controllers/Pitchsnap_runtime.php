@@ -745,6 +745,27 @@ class Pitchsnap_runtime extends CI_Controller
             }
             return json_encode(clickfuzz_web_normalize_quote_questions(is_array($arr) ? $arr : []));
         }
+        if ($ft === 'business_hours') {
+            $decoded = is_string($raw) ? json_decode($raw, true) : (is_array($raw) ? $raw : null);
+            if (!is_array($decoded)) { return ''; }
+            $valid_days = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+            $clean = [];
+            foreach ($valid_days as $day) {
+                $periods = $decoded[$day] ?? [];
+                if (!is_array($periods)) { $clean[$day] = []; continue; }
+                $clean_periods = [];
+                foreach ($periods as $period) {
+                    $opens  = trim((string) ($period['opens']  ?? ''));
+                    $closes = trim((string) ($period['closes'] ?? ''));
+                    if (!preg_match('/^\d{2}:\d{2}$/', $opens) || !preg_match('/^\d{2}:\d{2}$/', $closes)) {
+                        continue;
+                    }
+                    $clean_periods[] = ['opens' => $opens, 'closes' => $closes];
+                }
+                $clean[$day] = $clean_periods;
+            }
+            return json_encode($clean, JSON_UNESCAPED_SLASHES);
+        }
         return mb_substr(strip_tags((string) ($raw ?? '')), 0, 2000);
     }
 
