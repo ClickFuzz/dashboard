@@ -787,6 +787,26 @@ class Pitchsnap extends AdminController
             } else {
                 set_alert('success', 'Custom domain <strong>' . e($hostname) . '</strong> saved. DNS and Cloudflare setup pending.');
             }
+
+            // Notify the client that their live URL is ready
+            $client_email = null;
+            if (!empty($site->client_id)) {
+                if (!function_exists('clickfuzz_web_get_client_email')) {
+                    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_cron_helper.php';
+                }
+                $client_email = clickfuzz_web_get_client_email((int) $site->client_id);
+            }
+            if ($client_email) {
+                $client_row = $this->db->select('company')->where('userid', (int) $site->client_id)->get(db_prefix() . 'clients')->row();
+                $company    = $client_row ? $client_row->company : '';
+                if (!function_exists('clickfuzz_web_send_mail')) {
+                    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_cron_helper.php';
+                }
+                clickfuzz_web_send_mail('pitchsnap-website-published', $client_email, [
+                    '{company}'                => $company,
+                    '{production_website_url}' => 'https://' . $hostname,
+                ]);
+            }
         } else {
             set_alert('danger', 'Failed to save custom domain. Please try again.');
         }
