@@ -178,7 +178,7 @@ function clickfuzz_web_add_menu_items()
 function clickfuzz_web_db_upgrade()
 {
     // Version gate: skip all schema/settings checks once already up to date.
-    if ((int) get_option('pitchsnap_db_version') >= 47) {
+    if ((int) get_option('pitchsnap_db_version') >= 48) {
         return;
     }
 
@@ -1798,11 +1798,21 @@ function clickfuzz_web_db_upgrade()
         }
     }
 
+    // v48: Update admin notification email template subject/body
+    $email_t48 = db_prefix() . 'emailtemplates';
+    $CI->db->where('slug', 'pitchsnap-website-needs-approval')
+           ->where('subject', 'ClickFuzz Web — Website Needs Approval')
+           ->update($email_t48, [
+               'name'    => 'New Website Generated — Please Review',
+               'subject' => 'New Website Generated — Please Review',
+               'message' => 'A new website has been generated and is ready for your review.<br><br><strong>Company:</strong> {company}<br><br><a href="{admin_review_link}">Review Website in Admin</a><br><br>Once you\'ve reviewed and approved the design, you can send the preview link to the prospect.',
+           ]);
+
     // Mark schema as current so this function is a no-op on future requests
     if (!get_option('pitchsnap_db_version')) {
-        add_option('pitchsnap_db_version', '47');
+        add_option('pitchsnap_db_version', '48');
     } else {
-        update_option('pitchsnap_db_version', '47');
+        update_option('pitchsnap_db_version', '48');
     }
 }
 
