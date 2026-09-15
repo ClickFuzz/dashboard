@@ -831,6 +831,9 @@ class Pitchsnap_runtime extends CI_Controller
                 'sub_id' => $site->subscription_id,
                 'url'    => $url,
             ]);
+            if (!$url) {
+                return $this->_json(['success' => false, 'error' => 'Agreement accepted but Stripe checkout could not be created. Please check your Stripe configuration or contact support.'], 500);
+            }
             return $this->_json(['success' => true, 'redirect' => $url]);
         } else {
             $this->load->model('invoices_model');
@@ -880,10 +883,13 @@ class Pitchsnap_runtime extends CI_Controller
                 'invoice_id' => $site->invoice_id,
                 'url'        => $url,
             ]);
+            if (!$url) {
+                return $this->_json(['success' => false, 'error' => 'Agreement accepted but Stripe checkout could not be created. Please check your Stripe configuration or contact support.'], 500);
+            }
             return $this->_json(['success' => true, 'redirect' => $url]);
         }
         } catch (\Throwable $e) {
-            return $this->_json(['success' => false, 'error' => 'accept_agreement: ' . $e->getMessage()], 500);
+            return $this->_json(['success' => false, 'error' => $e->getMessage()], 500);
         }
     }
 
@@ -1200,29 +1206,25 @@ class Pitchsnap_runtime extends CI_Controller
             ->get(db_prefix() . 'invoices')
             ->row();
         if (!$invoice || !$invoice->hash) {
-            $this->_log('stripe_checkout', 'Invoice not found for checkout', ['invoice_id' => $invoice_id]);
-            return null;
+            throw new \RuntimeException('Invoice #' . $invoice_id . ' not found.');
         }
         $cur = $this->db->select('name')->where('id', (int) $invoice->currency)->get(db_prefix() . 'currencies')->row();
         $currency_name = $cur ? $cur->name : 'USD';
         if (!class_exists('\Stripe\Stripe')) {
             $autoload = APPPATH . 'vendor/autoload.php';
             if (!file_exists($autoload)) {
-                $this->_log('stripe_checkout', 'vendor/autoload.php not found');
-                return null;
+                throw new \RuntimeException('Stripe SDK not found on server.');
             }
             require_once $autoload;
         }
         $this->load->library('encryption');
         $encrypted_key = get_option('paymentmethod_stripe_api_secret_key');
         if (!$encrypted_key) {
-            $this->_log('stripe_checkout', 'Stripe API key not configured');
-            return null;
+            throw new \RuntimeException('Stripe API key is not configured. Please add your Stripe secret key under Payments → Stripe in ClickFuzz settings.');
         }
         $secret_key = trim($this->encryption->decrypt($encrypted_key));
         if (!$secret_key) {
-            $this->_log('stripe_checkout', 'Stripe API key decryption failed');
-            return null;
+            throw new \RuntimeException('Stripe API key could not be decrypted. Please re-save your Stripe key in settings.');
         }
         \Stripe\Stripe::setApiKey($secret_key);
         $reference = app_generate_hash();
@@ -1241,11 +1243,14 @@ class Pitchsnap_runtime extends CI_Controller
             : intval(round((float) $invoice->total * 100));
         $session_data = [
             'payment_method_types' => ['card'],
+            'mode'                 => 'payment',
             'line_items'           => [
                 [
-                    'name'     => $description,
-                    'amount'   => $amount_cents,
-                    'currency' => strtolower($currency_name),
+                    'price_data' => [
+                        'currency'     => strtolower($currency_name),
+                        'unit_amount'  => $amount_cents,
+                        'product_data' => ['name' => $description],
+                    ],
                     'quantity' => 1,
                 ],
             ],
@@ -1259,28 +1264,17 @@ class Pitchsnap_runtime extends CI_Controller
                     'InvoiceHash' => $invoice->hash,
                     'payment_attempt_reference' => $reference,
                 ],
-                'setup_future_usage' => 'off_session',
-            ],
-            'payment_method_options' => [
-                'card' => ['setup_future_usage' => 'off_session'],
             ],
         ];
         if ($stripe_customer_id) {
             $session_data['customer'] = $stripe_customer_id;
         }
-        try {
-            $session = \Stripe\Checkout\Session::create($session_data);
-            $this->_log('stripe_checkout', 'Session created for invoice #' . $invoice->id, [
-                'session_id' => $session->id,
-                'url'        => $session->url,
-            ]);
-            return $session->url;
-        } catch (\Throwable $e) {
-            $this->_log('stripe_checkout', 'Session creation failed: ' . $e->getMessage(), [
-                'invoice_id' => $invoice->id,
-            ]);
-            return null;
-        }
+        $session = \Stripe\Checkout\Session::create($session_data);
+        $this->_log('stripe_checkout', 'Session created for invoice #' . $invoice->id, [
+            'session_id' => $session->id,
+            'url'        => $session->url,
+        ]);
+        return $session->url;
     }
 
     private function _create_pitchsnap_subscription($client_id, $version)
@@ -1332,8 +1326,7 @@ class Pitchsnap_runtime extends CI_Controller
     {
         $stripe_plan_id = get_option('pitchsnap_stripe_plan_id');
         if (!$stripe_plan_id) {
-            $this->_log('stripe_sub', 'No Stripe plan ID configured');
-            return null;
+            throw new \RuntimeException('Stripe plan ID is not configured. Please add your Stripe Price ID under ClickFuzz Settings → Payment.');
         }
         $quantity = max(1, (int)(get_option('pitchsnap_sub_quantity') ?: 1));
         $tax1     = get_option('pitchsnap_sub_tax1') ?: null;
@@ -1341,21 +1334,18 @@ class Pitchsnap_runtime extends CI_Controller
         if (!class_exists('\Stripe\Stripe')) {
             $autoload = APPPATH . 'vendor/autoload.php';
             if (!file_exists($autoload)) {
-                $this->_log('stripe_sub', 'vendor/autoload.php not found');
-                return null;
+                throw new \RuntimeException('Stripe SDK not found on server.');
             }
             require_once $autoload;
         }
         $this->load->library('encryption');
         $encrypted_key = get_option('paymentmethod_stripe_api_secret_key');
         if (!$encrypted_key) {
-            $this->_log('stripe_sub', 'Stripe API key not configured');
-            return null;
+            throw new \RuntimeException('Stripe API key is not configured. Please add your Stripe secret key under Payments → Stripe in ClickFuzz settings.');
         }
         $secret_key = trim($this->encryption->decrypt($encrypted_key));
         if (!$secret_key) {
-            $this->_log('stripe_sub', 'Stripe API key decryption failed');
-            return null;
+            throw new \RuntimeException('Stripe API key could not be decrypted. Please re-save your Stripe key in settings.');
         }
         \Stripe\Stripe::setApiKey($secret_key);
         $sub_row = $this->db->select('clientid')->where('id', (int) $sub_id)->get(db_prefix() . 'subscriptions')->row();
@@ -1386,19 +1376,12 @@ class Pitchsnap_runtime extends CI_Controller
         if ($stripe_customer_id) {
             $session_data['customer'] = $stripe_customer_id;
         }
-        try {
-            $session = \Stripe\Checkout\Session::create($session_data);
-            $this->_log('stripe_sub', 'Subscription session created for sub #' . $sub_id, [
-                'session_id' => $session->id,
-                'url'        => $session->url,
-            ]);
-            return $session->url;
-        } catch (\Throwable $e) {
-            $this->_log('stripe_sub', 'Subscription session failed: ' . $e->getMessage(), [
-                'sub_id' => $sub_id,
-            ]);
-            return null;
-        }
+        $session = \Stripe\Checkout\Session::create($session_data);
+        $this->_log('stripe_sub', 'Subscription session created for sub #' . $sub_id, [
+            'session_id' => $session->id,
+            'url'        => $session->url,
+        ]);
+        return $session->url;
     }
 
     private function _normalize_video_url($url)
