@@ -108,6 +108,9 @@ require_once FCPATH . 'modules/pitchsnap/features/feature_registry.php';
                         </button>
                         <div id="ps_ghl_runtime_status" style="margin-top:8px; font-size:12px;"></div>
 
+                        <?php foreach (clickfuzz_web_feature_admin_partials('ghl') as $_feature_partial): ?>
+                        <?php include $_feature_partial; ?>
+                        <?php endforeach; ?>
 
                         <?php foreach (clickfuzz_web_feature_admin_partials('ghl') as $_feature_partial): ?>
                         <?php include $_feature_partial; ?>
