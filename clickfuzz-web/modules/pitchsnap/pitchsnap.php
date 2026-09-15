@@ -1807,6 +1807,7 @@ function clickfuzz_web_db_upgrade()
         );
     }
 
+
     // v49: Update admin notification email template subject/body
     $email_t49 = db_prefix() . 'emailtemplates';
     $CI->db->where('slug', 'pitchsnap-website-needs-approval')

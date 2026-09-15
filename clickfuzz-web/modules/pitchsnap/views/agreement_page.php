@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
-    <title>PitchSnap Service Agreement</title>
+    <title>ClickFuzz Service Agreement</title>
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
         body {
@@ -147,7 +147,7 @@
             </svg>
         </div>
         <div class="ps-header-text">
-            <h1>PitchSnap Service Agreement</h1>
+            <h1>ClickFuzz Service Agreement</h1>
             <p>Review and accept the terms before completing your purchase</p>
         </div>
     </div>
@@ -155,7 +155,7 @@
     <div class="ps-card">
         <span class="ps-version-tag">Version <?php echo htmlspecialchars($version, ENT_QUOTES, 'UTF-8'); ?></span>
 
-        <div class="ps-agreement-box" id="ps-agreement-text"><?php echo htmlspecialchars($text, ENT_QUOTES, 'UTF-8'); ?></div>
+        <div class="ps-agreement-box" id="ps-agreement-text"><?php echo $text; ?></div>
 
         <hr class="ps-divider">
 
