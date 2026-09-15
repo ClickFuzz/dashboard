@@ -368,7 +368,7 @@
                                       rows="18"
                                       style="font-family: monospace; font-size: 12px;"><?php echo e(get_option('pitchsnap_agreement_text')); ?></textarea>
                             <p class="text-muted" style="margin-top:6px;font-size:12px;">
-                                Plain text displayed on the prospect agreement page. Leave blank to use the built-in default placeholder.
+                                HTML displayed on the prospect agreement page. Leave blank to use the built-in default placeholder.
                                 <strong>Have this reviewed by an attorney before use in production.</strong>
                             </p>
                         </div>
