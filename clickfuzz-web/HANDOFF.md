@@ -1,103 +1,50 @@
 # HANDOFF
 
 ## Goal
-Complete and ship the Local Business Schema feature. Perfex-side needs one file re-deployed (admin.php updated). CrocWeb deployment and production testing are the remaining steps before merge to main.
+Fix post-publish version management: after a site is published, editing/regenerating HTML should not create orphaned site records or lose the domain/pages/menus config.
 
 ## Current State
-Two commits on this branch, both unmerged:
+All 6 changes implemented and **deployed to production**. Not yet committed.
 
-| Commit | Description |
-|---|---|
-| `e8899f3` | feat: GHL Chat via canonical feature-registry architecture |
-| `58cfbd5` | feat: Local Business Schema — server-side JSON-LD injection |
+## What Was Done
 
-A follow-up commit (not yet created) contains the hours preset UX + new tests (uncommitted, working tree only).
+### Model changes (`modules/pitchsnap/models/Pitchsnap_model.php`)
+1. `create_version_from` — removed `create_site()` call; new versions no longer get their own site record
+2. `get_site_by_website_id` — new resolution logic: fast-path if direct match is published; otherwise check lead's published site; fallback to direct/lead (handles orphans automatically)
+3. `get_site_by_lead_id` — now prefers published site (ASC order) over most-recent
 
-## Uncommitted Work (this session)
-- `features/schema/views/admin.php` — hours preset dropdown + JS added (needs new commit + Perfex re-deploy)
-- `tests/test_schema.php` — B11–B17 and E23–E29 added (total assertions increases from 73 to ~88)
+### Controller change (`modules/pitchsnap/controllers/Pitchsnap.php`)
+4. `publish_site` — removed redundant fallback (now handled by model); relaxed status gate to also allow `review_required`, `approved`, `sent`, `viewed` when the site is already published (enables redeploy without re-approval)
 
-## What Is Deployed
+### View changes
+5. `views/admin_detail/tab_pages.php` — added `elseif ($s === 'published')` branch showing Regenerate / Edit HTML / AI Modify with explanatory text
+6. `views/admin_detail/tab_publishing.php` — "Republish" → "Redeploy Site" (label + confirm dialog)
 
-### Perfex / clickfuzz.com — STALE (admin.php changed locally)
-- `features/schema/views/admin.php` — **must re-deploy** (preset UI added since last deploy)
-- All other Perfex files are still current — no changes needed:
-  - `features/schema/SchemaService.php`
-  - `controllers/Pitchsnap.php` (schema_save unchanged)
-  - `views/admin_detail.php`
-  - `hosted-runtime/SchemaService.php` (reference copy, unchanged)
+## Proven Facts
+- All 4 production files confirmed identical to local (SHA match)
+- `delete_profile` correctly removes CF hostname + apex DNS for all site records before DB deletion (single-domain-per-site assumption is correct and intentional)
+- Eddm orphan site #4 self-heals: resolution returns published site #3 without DB cleanup
 
-### CrocWeb / sites.clickfuzz.com — NOT YET DEPLOYED (manual required)
-Two files must be uploaded to `/home/xqsfhrlj/domains/sites.clickfuzz.com/public_html/` via CrocWeb DA file manager or SFTP — **unchanged since last session**:
+## Exact Next Step
+**Commit the changes**, then test on Eddm lead:
+1. Confirm Website tab shows Regenerate / Edit HTML / AI Modify buttons
+2. Edit HTML → confirm new version created, domain/pages/menus still point to published site
+3. Redeploy Site → confirm no "domain already assigned" error
 
-| Worktree source | CrocWeb destination |
-|---|---|
-| `modules/pitchsnap/hosted-runtime/index.php` | `.../public_html/index.php` |
-| `modules/pitchsnap/hosted-runtime/SchemaService.php` | `.../public_html/SchemaService.php` |
+## Do Not Repeat
+- Full production-vs-local divergence audit (done, all identical)
+- `delete_lead_profile` audit (done, safe)
+- Analysis of `ensure_site` / `regenerate` / `create()` path (all confirmed safe)
 
-## Onboarding → Schema Data Flow (verified this session)
-
-Architecture confirmed correct. No duplicate storage, no broken mappings.
-
-**Auto-populated from onboarding** (when questions have matching data_keys):
-```
-business.friendly_name  → Schema name
-business.legal_name     → legalName
-business.phone          → telephone (fallback if no GHL LC phone)
-business.email          → email
-business.address.*      → PostalAddress
-business.service_areas  → areaServed
-business.logo           → logo
-website.about           → description
-```
-
-**Phone priority:** `tblpitchsnap_ghl_locations.lc_phone_number` first, `business.phone` fallback.
-**URL priority:** custom domain first, platform domain fallback.
-
-**Requires Schema/admin input** (not collected by standard onboarding):
-- `schema.type` (defaults to LocalBusiness)
-- `schema.image`
-- `schema.price_range`
-- `business.hours_structured` (structured hours — now has preset UX)
-
-**business.hours** = free-text onboarding field, shown read-only in Schema tab, NOT in JSON-LD.
-
-## Hours Preset UX (implemented this session)
-
-Preset dropdown added ABOVE the 7-day grid in `features/schema/views/admin.php`.
-
-Presets available:
-- Mon–Fri 9–5, 8–5, 8–6
-- Mon–Sat 9–5
-- Every day 9–5
-- Open 24 hours (stores 00:00–23:59, generates valid openingHoursSpecification)
-- By appointment (all days closed → no openingHoursSpecification in Schema)
-- Custom hours
-
-Behavior: selecting a preset populates the grid immediately. Manual edits revert selector to "Custom hours". Canonical stored value is `business.hours_structured` — the preset is pure UX convenience.
-
-SchemaService.php unchanged — buildHours already handles 00:00/23:59 and all-empty correctly.
-
-## Onboarding Structured Hours — Deferred
-
-Adding a structured hours picker to onboarding requires a new field type (`hours_picker`) in the question builder + `_ob_normalize_value` handler. Too broad to add now. Follow-up: add `hours_picker` field type to the onboarding question editor, normalize to `business.hours_structured` format.
-
-## Exact Next Steps
-1. Commit uncommitted changes (`admin.php` + `test_schema.php`) as a new focused commit
-2. Deploy updated `features/schema/views/admin.php` to Perfex production
-3. Deploy two CrocWeb files listed above
-4. Test admin Schema tab: preset selector works, populates grid, save succeeds
-5. Test hosted-runtime injection: view-source on a published site, confirm JSON-LD in `<head>`
-6. Run CLI tests: `php /domains/clickfuzz.com/public_html/dashboard/modules/pitchsnap/tests/test_schema.php` → expect ~88 passed
-7. After tests pass: merge both commits (e8899f3 and 58cfbd5) + preset commit to main
+## Relevant Files
+- `modules/pitchsnap/models/Pitchsnap_model.php` — lines 136, 614, 655
+- `modules/pitchsnap/controllers/Pitchsnap.php` — line 287 (`publish_site`)
+- `modules/pitchsnap/views/admin_detail/tab_pages.php` — line 120 (published branch)
+- `modules/pitchsnap/views/admin_detail/tab_publishing.php` — line 106 (button label)
 
 ## Git State
-- Worktree: `clickfuzz-features-cld` / detached HEAD at `58cfbd5`
-- Uncommitted: `features/schema/views/admin.php`, `tests/test_schema.php`
-- NOT merged to main
+Branch: `claude/pages-publish`
+Uncommitted: all 5 modified files above (HANDOFF.md + 4 source files)
+Not yet merged to main.
 
-## Do Not Re-investigate
-- Schema architecture — decided and implemented
-- Onboarding → site_data → Schema mapping — verified correct, no fixes needed
-- GHL Chat — complete and committed
-- SchemaService.php — no changes needed, handles all cases
+MERGE STATUS: INCOMPLETE — changes deployed to production; commit + test + merge to main required.
