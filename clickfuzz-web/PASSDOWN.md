@@ -299,7 +299,7 @@ All 30 changed files uploaded via DA MCP. DB migrated from v15 → v17:
 
 ---
 
-## Legal Pages — Implemented, Not Yet Deployed (2026-09-14)
+## Legal Pages — Deployed (2026-09-15)
 
 Global Privacy Policy and Terms & Conditions pages for HTML sites. Architecture:
 - Templates stored in `tbloptions`: `pitchsnap_privacy_policy_template`, `pitchsnap_terms_conditions_template`
@@ -307,11 +307,11 @@ Global Privacy Policy and Terms & Conditions pages for HTML sites. Architecture:
 - Hooked into `clickfuzz_web_publish_site()` **after** platform hostname creation and `$pub_url` assignment
 - Pages published via existing `clickfuzz_web_publish_page_html()` at slugs `privacy-policy` / `terms-and-conditions`
 - Merge fields resolve from Perfex client (authoritative) with lead fallback; `{{website_url}}` = published ClickFuzz URL
-- Admin UI: Settings → Legal Pages tab
+- Admin UI: Settings → Legal Pages tab (confirmed visible in admin)
 - Generation prompt updated to require footer copyright links outside managed nav
 - Test suite: `test_legal_pages.php` (14 assertions covering defaults, merge resolution, idempotency, client/lead priority, domain priority)
 - **WordPress support deferred** — HTML MVP only
-- **Not yet committed or deployed** — awaiting other active worktree merge
+- **Committed** (`6b60a95`), **merged to main** (`58206c5`), **deployed to production** (confirmed 2026-09-15)
 
 ## Client-site Forms — Production Baseline (2026-09-10)
 

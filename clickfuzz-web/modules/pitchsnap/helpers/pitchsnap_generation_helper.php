@@ -403,7 +403,7 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
     $errors = [];
 
     if ($css) {
-        $r = clickfuzz_web_site_put($slug, 'assets/style.css', $css);
+        $r = clickfuzz_web_site_put($slug, 'style.css', $css);
         if (!$r['success']) { $errors[] = $r['error']; }
     }
 
@@ -419,6 +419,12 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
         }
     }
 
+    // Append stylesheet link to shared head so every inner page that includes
+    // _cf/head.html automatically loads assets/style.css.
+    if ($css && !empty($chrome['head_inner'])) {
+        $chrome['head_inner'] .= "\n" . '<link rel="stylesheet" href="/style.css">';
+    }
+
     $partials = [
         'header'     => '_cf/header.html',
         'footer'     => '_cf/footer.html',
@@ -431,9 +437,10 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
         }
     }
 
-    // Replace the header and footer in index.html with SSI includes so the
-    // homepage uses _cf/header.html as the single source of truth, the same
-    // as every inner page. Both partials must have been successfully extracted.
+    // Rewrite index.html: replace header/footer with SSI includes and move inline
+    // styles to assets/style.css so the homepage renders via the same shared
+    // stylesheet as every inner page.
+    $rewrite = $html;
     if (!empty($chrome['header']) && !empty($chrome['footer'])) {
         log_message('error', 'CF CHROME REWRITE ' . json_encode([
             'header_found' => strpos($html, $chrome['header']) !== false,
@@ -449,9 +456,21 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
             'html_changed'   => $ssi_html !== $html,
         ]));
         if ($ssi_html !== $html) {
-            $r = clickfuzz_web_site_put($slug, 'index.html', $ssi_html);
-            if (!$r['success']) { $errors[] = 'index.html SSI rewrite: ' . $r['error']; }
+            $rewrite = $ssi_html;
         }
+    }
+    // Replace <head>...</head> with SSI include so index.html uses the shared
+    // head partial (fonts, meta, stylesheet link already appended above).
+    if (!empty($chrome['head_inner'])) {
+        $rewrite = preg_replace('/<head[^>]*>[\s\S]*?<\/head>/i', '<head><!--#include virtual="_cf/head.html"--></head>', $rewrite);
+    } elseif ($css) {
+        // Fallback when head extraction failed: strip inline styles and inject link.
+        $rewrite = preg_replace('/<style[^>]*>[\s\S]*?<\/style>/i', '', $rewrite);
+        $rewrite = preg_replace('/(<\/head>)/i', '<link rel="stylesheet" href="/style.css">' . "\n$1", $rewrite);
+    }
+    if ($rewrite !== $html) {
+        $r = clickfuzz_web_site_put($slug, 'index.html', $rewrite);
+        if (!$r['success']) { $errors[] = 'index.html rewrite: ' . $r['error']; }
     }
 
     return ['success' => empty($errors), 'errors' => $errors];
