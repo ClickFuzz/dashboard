@@ -70,11 +70,42 @@
             padding: 20px 24px;
             max-height: 420px;
             overflow-y: auto;
-            font-size: 13px;
-            line-height: 1.75;
+            font-size: 14px;
+            line-height: 1.6;
             color: #2a3050;
-            white-space: pre-wrap;
             margin-bottom: 24px;
+        }
+        .clickfuzz-service-agreement h1 {
+            font-size: 15px;
+            font-weight: 700;
+            margin: 0 0 14px;
+            line-height: 1.25;
+        }
+        .clickfuzz-service-agreement h2 {
+            font-size: 13px;
+            font-weight: 700;
+            margin: 20px 0 6px;
+            line-height: 1.3;
+            text-transform: uppercase;
+            letter-spacing: .3px;
+            color: #1a1f3c;
+        }
+        .clickfuzz-service-agreement p {
+            margin: 0 0 10px;
+        }
+        .clickfuzz-service-agreement h2 + p {
+            margin-top: 0;
+        }
+        .clickfuzz-service-agreement p:last-child {
+            margin-bottom: 0;
+        }
+        .clickfuzz-service-agreement ul,
+        .clickfuzz-service-agreement ol {
+            margin: 8px 0 12px;
+            padding-left: 24px;
+        }
+        .clickfuzz-service-agreement li {
+            margin-bottom: 4px;
         }
         .ps-agreement-box::-webkit-scrollbar { width: 6px; }
         .ps-agreement-box::-webkit-scrollbar-track { background: #eee; border-radius: 3px; }
@@ -155,7 +186,7 @@
     <div class="ps-card">
         <span class="ps-version-tag">Version <?php echo htmlspecialchars($version, ENT_QUOTES, 'UTF-8'); ?></span>
 
-        <div class="ps-agreement-box" id="ps-agreement-text"><?php echo $text; ?></div>
+        <div class="ps-agreement-box clickfuzz-service-agreement" id="ps-agreement-text"><?php echo $text; ?></div>
 
         <hr class="ps-divider">
 
