@@ -744,19 +744,6 @@ function clickfuzz_web_publish_site($site_id)
         }
     }
 
-    $pub_site = $CI->pitchsnap_model->get_site_by_id($site_id);
-    if ($pub_site && !empty($pub_site->client_id)) {
-        $client_email = clickfuzz_web_get_client_email((int) $pub_site->client_id);
-        if ($client_email) {
-            $client_row = $CI->db->select('company')->where('userid', (int) $pub_site->client_id)->get(db_prefix() . 'clients')->row();
-            $company = $client_row ? $client_row->company : '';
-            clickfuzz_web_send_mail('pitchsnap-website-published', $client_email, [
-                '{company}'               => $company,
-                '{production_website_url}' => $pub_url,
-            ]);
-        }
-    }
-
     return ['success' => true, 'url' => $pub_url, 'error' => null];
 }
 
