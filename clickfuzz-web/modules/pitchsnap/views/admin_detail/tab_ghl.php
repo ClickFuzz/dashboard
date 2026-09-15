@@ -112,10 +112,6 @@ require_once FCPATH . 'modules/pitchsnap/features/feature_registry.php';
                         <?php include $_feature_partial; ?>
                         <?php endforeach; ?>
 
-                        <?php foreach (clickfuzz_web_feature_admin_partials('ghl') as $_feature_partial): ?>
-                        <?php include $_feature_partial; ?>
-                        <?php endforeach; ?>
-
                         <?php else: ?>
                         <p class="text-muted" style="font-size:13px;">
                             <i class="fa fa-info-circle"></i>
