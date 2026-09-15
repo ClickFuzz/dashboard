@@ -144,6 +144,26 @@ if (!function_exists('ps_badge')) {
                             <i class="fa fa-magic"></i> AI Modify
                         </button>
                         <?php } ?>
+                        <?php } elseif ($s === 'published') { ?>
+                        <p class="text-success" style="margin-bottom:8px;">
+                            <i class="fa fa-check-circle"></i> <strong>Published.</strong>
+                            Regenerate or edit the HTML to create a new version, then
+                            <a href="#tab-publishing">Redeploy</a> when ready. The live site
+                            is not affected until you redeploy.
+                        </p>
+                        <a href="<?php echo admin_url('pitchsnap/regenerate/' . (int) $redesign->id); ?>"
+                           class="btn btn-default mright5"
+                           onclick="return confirm('Create a new version from this one?');">
+                            <i class="fa fa-refresh"></i> Regenerate
+                        </a>
+                        <?php if (!empty($redesign->generation_result)) { ?>
+                        <a href="<?php echo admin_url('pitchsnap/edit_html/' . (int) $redesign->id); ?>" class="btn btn-default mright5">
+                            <i class="fa fa-code"></i> Edit HTML
+                        </a>
+                        <button class="btn btn-default" onclick="$('#ps_modify_panel').toggle();">
+                            <i class="fa fa-magic"></i> AI Modify
+                        </button>
+                        <?php } ?>
                         <?php } ?>
 
                         <!-- AI Modify panel -->

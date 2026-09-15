@@ -127,6 +127,11 @@ class Pitchsnap_model extends App_Model
      * Clone a redesign row into a new N+1 version. Copies lead/intake/provider
      * fields from the source; generation result, task IDs, and preview are blank.
      * The new row starts as non-primary with status 'new'.
+     *
+     * No site record is created for the new version. Site resolution via
+     * get_site_by_website_id() returns the lead's existing published site,
+     * keeping all site-owned configuration (domain, pages, menus, etc.) stable
+     * across versions.
      */
     public function create_version_from($source_id)
     {
@@ -153,27 +158,6 @@ class Pitchsnap_model extends App_Model
         $new_id = $this->db->insert_id();
 
         if ($new_id) {
-            // Clone the parent site record so all publishing functions work on the new version row
-            $parent_site = $this->get_site_by_website_id((int) $source_id);
-            if (!$parent_site && $source->lead_id) {
-                $parent_site = $this->get_site_by_lead_id($source->lead_id);
-            }
-            if ($parent_site) {
-                $this->create_site([
-                    'client_id'        => $parent_site->client_id       ?? null,
-                    'source_website_id'=> $new_id,
-                    'source_lead_id'   => $source->lead_id              ?? null,
-                    'site_token'       => $this->generate_token(),
-                    'status'           => 'preview',
-                    'invoice_id'       => $parent_site->invoice_id      ?? null,
-                    'subscription_id'  => $parent_site->subscription_id ?? null,
-                    'publish_type'     => $parent_site->publish_type    ?? 'html',
-                    'wp_site_url'      => $parent_site->wp_site_url     ?? null,
-                    'wp_username'      => $parent_site->wp_username     ?? null,
-                    'wp_app_password'  => $parent_site->wp_app_password ?? null,
-                    'wp_page_id'       => $parent_site->wp_page_id      ?? null,
-                ]);
-            }
             log_activity('ClickFuzz Web: Version created from Website ID ' . (int) $source_id . ' → new Website ID ' . $new_id);
             return $new_id;
         }
@@ -628,26 +612,59 @@ class Pitchsnap_model extends App_Model
 
     public function get_site_by_website_id($website_id)
     {
-        $site = $this->db
+        $direct = $this->db
             ->where('source_website_id', (int) $website_id)
             ->limit(1)
             ->get($this->site_table)
             ->row();
 
-        if (!$site) {
-            // Fallback for N+1 version rows whose site record points to the parent.
-            // Covers existing versions created before site-record cloning was introduced.
-            $entry = $this->db->where('id', (int) $website_id)->get($this->table)->row();
-            if ($entry && $entry->lead_id) {
-                $site = $this->get_site_by_lead_id($entry->lead_id);
+        // Fast path: direct match is already the published canonical site.
+        if ($direct && $direct->status === 'published') {
+            return $direct;
+        }
+
+        // Look up the redesign to get its lead, then check whether the lead already
+        // has a published site. Prefer it over any non-published direct match (handles
+        // versions without their own site record, and orphaned preview records created
+        // by older code before this resolution strategy was introduced).
+        $entry = $this->db->where('id', (int) $website_id)->get($this->table)->row();
+        if ($entry && $entry->lead_id) {
+            $published = $this->db
+                ->where('source_lead_id', (int) $entry->lead_id)
+                ->where('status', 'published')
+                ->order_by('id', 'ASC')
+                ->limit(1)
+                ->get($this->site_table)
+                ->row();
+            if ($published) {
+                return $published;
             }
         }
 
-        return $site;
+        // No published site for this lead yet: return direct match when available,
+        // or fall back to the most-recent site by lead (pre-publish workflow).
+        if ($direct) {
+            return $direct;
+        }
+        if ($entry && $entry->lead_id) {
+            return $this->get_site_by_lead_id($entry->lead_id);
+        }
+        return null;
     }
 
     public function get_site_by_lead_id($lead_id)
     {
+        // Prefer published site; fall back to most-recent.
+        $published = $this->db
+            ->where('source_lead_id', (int) $lead_id)
+            ->where('status', 'published')
+            ->order_by('id', 'ASC')
+            ->limit(1)
+            ->get($this->site_table)
+            ->row();
+        if ($published) {
+            return $published;
+        }
         return $this->db
             ->where('source_lead_id', (int) $lead_id)
             ->order_by('id', 'DESC')
@@ -926,11 +943,26 @@ class Pitchsnap_model extends App_Model
 
     public function delete_redesign($id)
     {
+        $id      = (int) $id;
         $website = $this->get($id);
         if (!$website || !empty($website->is_primary)) {
             return false;
         }
-        return $this->db->delete($this->table, ['id' => (int) $id]);
+
+        $site = $this->db->where('source_website_id', $id)->get($this->site_table)->row();
+        if ($site) {
+            $site_id = (int) $site->id;
+            if ($this->db->table_exists($this->domain_table)) {
+                $domain = $this->db->where('site_id', $site_id)->get($this->domain_table)->row();
+                if ($domain) {
+                    $this->_cleanup_domain_external($domain);
+                }
+                $this->db->where('site_id', $site_id)->delete($this->domain_table);
+            }
+            $this->db->where('id', $site_id)->delete($this->site_table);
+        }
+
+        return $this->db->delete($this->table, ['id' => $id]);
     }
 
     // -----------------------------------------------------------------------
@@ -1079,8 +1111,12 @@ class Pitchsnap_model extends App_Model
             $this->db->where_in('site_id', $site_ids)->delete($this->agreement_table);
         }
 
-        // Delete site domain records
+        // Clean up external services (CF, apex DNS) then delete domain records
         if (!empty($site_ids) && $this->db->table_exists($this->domain_table)) {
+            $domains = $this->db->where_in('site_id', $site_ids)->get($this->domain_table)->result();
+            foreach ($domains as $d) {
+                $this->_cleanup_domain_external($d);
+            }
             $this->db->where_in('site_id', $site_ids)->delete($this->domain_table);
         }
 
@@ -1094,6 +1130,27 @@ class Pitchsnap_model extends App_Model
 
         log_activity('PitchSnap: Website profile deleted [Lead ID: ' . $lead_id . ', Versions: ' . count($redesign_ids) . ']');
         return true;
+    }
+
+    private function _cleanup_domain_external($domain)
+    {
+        if (!empty($domain->cf_hostname_id)) {
+            if (!function_exists('clickfuzz_web_cf_delete_hostname')) {
+                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_cloudflare_helper.php';
+            }
+            clickfuzz_web_cf_delete_hostname($domain->cf_hostname_id);
+        }
+        if (!empty($domain->hostname)) {
+            if (!function_exists('clickfuzz_web_hostname_is_apex')) {
+                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_dns_helper.php';
+            }
+            if (clickfuzz_web_hostname_is_apex($domain->hostname)) {
+                if (!function_exists('clickfuzz_web_apex_remove')) {
+                    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_apex_helper.php';
+                }
+                clickfuzz_web_apex_remove($domain->hostname);
+            }
+        }
     }
 
     public function get_sites_for_lead($lead_id)

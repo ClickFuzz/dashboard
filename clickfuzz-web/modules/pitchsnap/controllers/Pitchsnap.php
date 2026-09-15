@@ -294,19 +294,19 @@ class Pitchsnap extends AdminController
             redirect(admin_url('pitchsnap/websites'));
         }
         $detail_url = admin_url('pitchsnap/detail/' . $id) . '#tab-publishing';
-        $site = $this->pitchsnap_model->get_site_by_website_id($id);
-        if (!$site) {
-            $entry = $this->pitchsnap_model->get($id);
-            if ($entry && $entry->lead_id) {
-                $site = $this->pitchsnap_model->get_site_by_lead_id($entry->lead_id);
-            }
-        }
+        $site    = $this->pitchsnap_model->get_site_by_website_id($id);
+        $website = $this->pitchsnap_model->get($id);
         if (!$site) {
             set_alert('danger', 'No site record found. Trigger a generation first so ClickFuzz Web can create the site record.');
             redirect($detail_url);
         }
-        $website = $this->pitchsnap_model->get($id);
-        if (!$website || !in_array($website->status, ['ready_to_publish', 'published'])) {
+        $allowed_statuses = ['ready_to_publish', 'published'];
+        if ($this->pitchsnap_model->is_site_published($site)) {
+            // Already-published site: allow redeploy from any non-generating status
+            // without requiring a separate client-approval step.
+            $allowed_statuses = array_merge($allowed_statuses, ['review_required', 'approved', 'sent', 'viewed']);
+        }
+        if (!$website || !in_array($website->status, $allowed_statuses)) {
             set_alert('warning', 'Approve the design before publishing.');
             redirect($detail_url);
         }
@@ -838,6 +838,59 @@ class Pitchsnap extends AdminController
             set_alert('warning', 'No custom domain was set.');
         }
         redirect($detail_url);
+    }
+
+    public function cleanup_domain_by_hostname($hostname = '')
+    {
+        if (!is_admin()) { access_denied('ClickFuzz Web'); }
+        $hostname = strtolower(trim($hostname));
+        if (!$hostname) {
+            show_error('No hostname provided.');
+        }
+
+        if (!function_exists('clickfuzz_web_cf_delete_hostname')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_cloudflare_helper.php';
+        }
+        if (!function_exists('clickfuzz_web_hostname_is_apex')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_dns_helper.php';
+        }
+        if (!function_exists('clickfuzz_web_apex_remove')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_apex_helper.php';
+        }
+
+        $domain = $this->db->where('hostname', $hostname)
+                            ->get(db_prefix() . 'pitchsnap_site_domains')
+                            ->row();
+
+        if (!$domain) {
+            show_error('No domain record found for: ' . e($hostname));
+        }
+
+        $log = ['hostname' => $hostname, 'domain_id' => $domain->id];
+
+        if (!empty($domain->cf_hostname_id)) {
+            $cf_result = clickfuzz_web_cf_delete_hostname($domain->cf_hostname_id);
+            $log['cf_delete'] = $cf_result;
+        } else {
+            $log['cf_delete'] = 'skipped (no cf_hostname_id)';
+        }
+
+        if (clickfuzz_web_hostname_is_apex($hostname)) {
+            $apex_result = clickfuzz_web_apex_remove($hostname);
+            $log['apex_remove'] = $apex_result;
+        } else {
+            $log['apex_remove'] = 'skipped (not apex)';
+        }
+
+        $this->db->where('id', (int) $domain->id)
+                  ->delete(db_prefix() . 'pitchsnap_site_domains');
+        $log['db_deleted'] = $this->db->affected_rows() > 0;
+
+        log_activity('ClickFuzz Web: Orphaned domain cleanup [Hostname: ' . $hostname . ']');
+
+        header('Content-Type: application/json');
+        echo json_encode(['success' => true, 'log' => $log]);
+        exit;
     }
 
     public function refresh_domain_status($id = '')
