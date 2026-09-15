@@ -724,7 +724,10 @@ function clickfuzz_web_publish_page_html($page, $site, $gen)
         $canonical_header   = ''; // SSI handles header at serve time
         $canonical_footer   = ''; // SSI handles footer at serve time
         $use_ssi = true;
-        $css_url = rtrim($site_base_url, '/') . '/assets/style.css';
+        // Use css_url only for sites published before head.html included the link.
+        $css_url = (strpos($canonical_head_ext, 'style.css') !== false)
+            ? ''
+            : rtrim($site_base_url, '/') . '/style.css';
     } elseif ($site->status === 'published' && get_option('pitchsnap_publish_ftp_host')) {
         // Site is published via FTP — _cf/ partials exist on the remote server
         // (written by clickfuzz_web_write_site_chrome during homepage publish).
@@ -733,7 +736,7 @@ function clickfuzz_web_publish_page_html($page, $site, $gen)
         $canonical_header   = ''; // SSI handles header at serve time
         $canonical_footer   = ''; // SSI handles footer at serve time
         $use_ssi = true;
-        $css_url = rtrim($site_base_url, '/') . '/assets/style.css';
+        $css_url = rtrim($site_base_url, '/') . '/style.css';
     } else {
         // Fall back: parse index.html for chrome, render with baked-in header/footer.
         $homepage_html = '';
@@ -1193,7 +1196,7 @@ function clickfuzz_web_write_page_preview_file($page, $site, $gen)
 
     $cf_hdr = $site_dir . '/_cf/header.html';
     $cf_ftr = $site_dir . '/_cf/footer.html';
-    $cf_css = $site_dir . '/assets/style.css';
+    $cf_css = $site_dir . '/style.css';
 
     if (file_exists($cf_hdr)) {
         $canonical_header = (string) (@file_get_contents($cf_hdr) ?: '');
