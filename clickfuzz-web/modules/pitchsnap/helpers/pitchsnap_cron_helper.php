@@ -228,6 +228,65 @@ function clickfuzz_web_cron_run()
     }
 
     // -----------------------------------------------------------------------
+    // Phase 1.5: Process queued Anthropic HTML modifications
+    //            pending_modification → generating → review_required
+    // -----------------------------------------------------------------------
+
+    $pending_mods = $CI->pitchsnap_model->get_pending_modification(5);
+
+    foreach ($pending_mods as $website) {
+        if (!$CI->pitchsnap_model->claim_for_anthropic_modify($website->id)) {
+            continue;
+        }
+        try {
+            if (!class_exists('Pitchsnap_anthropic')) {
+                require_once $lib_dir . 'Pitchsnap_anthropic.php';
+            }
+            $anthropic = new Pitchsnap_anthropic();
+            $mod_result = $anthropic->generate($website->generation_prompt);
+
+            if (!$mod_result['success']) {
+                $CI->pitchsnap_model->mark_generation_failed($website->id, 'Anthropic modify: ' . $mod_result['error']);
+                log_activity('ClickFuzz Web: AI modification failed [Website ID: ' . $website->id . '] ' . $mod_result['error']);
+                continue;
+            }
+
+            $mod_html = $mod_result['result'];
+            if (preg_match('/^```(?:html)?\s*([\s\S]+?)\s*```$/i', trim($mod_html), $m)) { $mod_html = $m[1]; }
+
+            // Extract primary color stored in generation_prompt prefix by modify_html
+            $_mod_color = '';
+            if (!empty($website->generation_prompt) &&
+                preg_match('/^Primary:\s*(#[0-9A-Fa-f]{3,6})\s*$/im', $website->generation_prompt, $_mc)) {
+                $_mod_color = trim($_mc[1]);
+            }
+
+            // Strip external scripts; finalize re-injects the canonical runtime tag
+            $mod_html = preg_replace('/<script[^>]+\bsrc=[^>]*>\s*<\/script>/i', '', $mod_html);
+
+            $finalized = clickfuzz_web_finalize_generated_html($mod_html, $website, $_mod_color);
+            if (!$finalized['success']) {
+                $CI->pitchsnap_model->mark_generation_failed($website->id, 'Modification finalize failed: ' . $finalized['error']);
+                log_activity('ClickFuzz Web: AI modification finalize failed [Website ID: ' . $website->id . '] ' . $finalized['error']);
+                continue;
+            }
+
+            $CI->pitchsnap_model->mark_generation_success(
+                $website->id,
+                ['result' => $finalized['html'], 'model' => null],
+                'anthropic',
+                $finalized['url'],
+                'anthropic_modify'
+            );
+            log_activity('ClickFuzz Web: AI modification applied [Website ID: ' . $website->id . ']');
+
+        } catch (Exception $e) {
+            $CI->pitchsnap_model->mark_generation_failed($website->id, $e->getMessage());
+            log_activity('ClickFuzz Web: AI modification exception [Website ID: ' . $website->id . '] ' . $e->getMessage());
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // Phase 2: Poll Manus tasks that are actively generating
     //          stopped → publish; error → fail; running/waiting → leave
     // -----------------------------------------------------------------------

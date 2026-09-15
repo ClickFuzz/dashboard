@@ -1362,10 +1362,19 @@ class Pitchsnap extends AdminController
         if (empty($modification_request)) { return $this->_json(['success' => false, 'message' => 'Please describe the changes you want to make.']); }
         if (!$this->pitchsnap_model->lock_for_modification($id)) { return $this->_json(['success' => false, 'message' => 'A modification is already in progress for this website. Please wait.']); }
 
-        set_time_limit(350);
+        // Create N+1 immediately; N stays primary until cron completes the modification
+        $new_id = $this->pitchsnap_model->create_version_from($id);
+        if (!$new_id) {
+            $this->pitchsnap_model->unlock_modification($id);
+            return $this->_json(['success' => false, 'message' => 'Could not create new version row.']);
+        }
 
-        if (!class_exists('Pitchsnap_anthropic')) { require_once FCPATH . 'modules/pitchsnap/libraries/Pitchsnap_anthropic.php'; }
-        $anthropic = new Pitchsnap_anthropic();
+        // Extract primary color from the existing runtime tag so the cron can re-inject it
+        $_ps_color = '';
+        if (preg_match('/<script[^>]+pitchsnap\/runtime\.js[^>]*\bdata-primary-color=["\']([ -~]{1,20})["\'"][^>]*>/i', $website->generation_result, $_m)) {
+            $_c = trim($_m[1]);
+            if (preg_match('/^#[0-9A-Fa-f]{3}$|^#[0-9A-Fa-f]{6}$/', $_c)) { $_ps_color = $_c; }
+        }
 
         $prompt = "You are modifying an existing website, not redesigning it from scratch.\n\n"
                 . "Preserve all existing layout, styling, content, sections, images, functionality, "
@@ -1383,64 +1392,18 @@ class Pitchsnap extends AdminController
                 . "REQUESTED CHANGES:\n" . $modification_request . "\n\n"
                 . "CURRENT HTML:\n" . $website->generation_result;
 
-        $result = $anthropic->generate($prompt);
+        // Primary color prefix follows Manus convention so cron uses the same extraction regex
+        $prompt_prefix = $_ps_color ? "Primary: {$_ps_color}\n" : '';
 
-        if (!$result['success']) {
-            $this->pitchsnap_model->unlock_modification($id);
-            log_activity('ClickFuzz Web: Modification failed [Website ID: ' . $id . '] ' . $result['error']);
-            return $this->_json(['success' => false, 'message' => 'AI modification failed: ' . $result['error']]);
-        }
-
-        $html = $result['result'];
-        if (preg_match('/^```(?:html)?\s*([\s\S]+?)\s*```$/i', trim($html), $m)) { $html = $m[1]; }
-
-        // Create N+1 version; N remains primary while we work
-        $new_id = $this->pitchsnap_model->create_version_from($id);
-        if (!$new_id) {
-            $this->pitchsnap_model->unlock_modification($id);
-            return $this->_json(['success' => false, 'message' => 'Could not create new version row.']);
-        }
-        $new_website = $this->pitchsnap_model->get($new_id);
-
-        // Strip all external scripts, re-inject canonical ClickFuzz Web widget with N+1 token
-        $_ps_color = '';
-        if (preg_match('/<script[^>]+pitchsnap\/runtime\.js[^>]*\bdata-primary-color=["\']([ -~]{1,20})["\'"][^>]*>/i', $html, $_m)) {
-            $_c = trim($_m[1]);
-            if (preg_match('/^#[0-9A-Fa-f]{3}$|^#[0-9A-Fa-f]{6}$/', $_c)) { $_ps_color = $_c; }
-        }
-        $html = preg_replace('/<script[^>]+src=["\'][^"\']*["\'][^>]*>\s*<\/script>/i', '', $html);
-        if (!function_exists('clickfuzz_web_runtime_script_tag')) { require_once FCPATH . 'modules/pitchsnap/pitchsnap.php'; }
-        $site   = $this->pitchsnap_model->get_site_by_website_id($id);
-        $widget = clickfuzz_web_runtime_script_tag($new_website->preview_token, $site ? $site->site_token : '', $_ps_color);
-        if (stripos($html, '</body>') !== false) { $html = str_ireplace('</body>', $widget . "\n</body>", $html); }
-        else { $html .= "\n" . $widget; }
-
-        if (stripos($html, 'noindex') === false) {
-            $meta = '<meta name="robots" content="noindex, nofollow, noarchive, nosnippet">';
-            if (stripos($html, '</head>') !== false) { $html = str_ireplace('</head>', $meta . "\n</head>", $html); }
-        }
-
-        if (empty(trim($html)) || stripos($html, '<html') === false || stripos($html, '</html>') === false || strlen($html) < 500 || stripos($html, 'pitchsnap/runtime.js') === false) {
-            $this->pitchsnap_model->unlock_modification($id);
-            return $this->_json(['success' => false, 'message' => 'AI returned an incomplete or invalid HTML document.']);
-        }
-
-        $this->pitchsnap_model->save_html($new_id, $html, 'anthropic_modify');
-        $this->pitchsnap_model->update($new_id, ['status' => 'review_required']);
-        $this->pitchsnap_model->set_primary_version($new_id, $website->lead_id);
-
-        if (!function_exists('clickfuzz_web_deploy_preview')) { require_once FCPATH . 'modules/pitchsnap/pitchsnap.php'; }
-        $deploy = clickfuzz_web_deploy_preview($new_website->preview_token, $html);
-        if ($deploy['success']) { $this->pitchsnap_model->set_preview_url($new_id, $deploy['url']); }
+        $this->pitchsnap_model->update($new_id, [
+            'status'            => 'pending_modification',
+            'provider'          => 'anthropic',
+            'generation_prompt' => $prompt_prefix . $prompt,
+        ]);
         $this->pitchsnap_model->unlock_modification($id);
 
-        if (!$deploy['success']) {
-            log_activity('ClickFuzz Web: Modification saved but deploy failed [Website ID: ' . $new_id . '] ' . $deploy['error']);
-            return $this->_json(['success' => true, 'message' => 'Changes saved but preview could not be redeployed: ' . $deploy['error']]);
-        }
-
-        log_activity('ClickFuzz Web: HTML modification applied — new version [Website ID: ' . $new_id . ', from: ' . $id . ']');
-        return $this->_json(['success' => true, 'message' => 'Changes applied and preview updated.']);
+        log_activity('ClickFuzz Web: AI modification queued [Website ID: ' . $new_id . ', from: ' . $id . '] ' . substr($modification_request, 0, 120));
+        return $this->_json(['success' => true, 'message' => 'Modification queued. The preview will be updated within a few minutes.']);
     }
 
     public function ghl_link_location($id = '')

@@ -1091,7 +1091,9 @@ SEMANTIC LAYOUT — use these exact elements with no exceptions:
   Wrong:   <header><nav><div class="logo">…</div>…</nav></header>
 — ClickFuzz menu markers must be placed INSIDE the <ul>, wrapping only the <li> items: place <!-- cf-nav-start --> immediately after the <ul> opening tag (before the first <li>) and <!-- cf-nav-end --> immediately before the </ul> closing tag (after the last <li>). Do NOT place markers outside <nav> or outside <ul>.
   Example: <nav data-clickfuzz-nav="primary" class="..."><ul class="..."><!-- cf-nav-start --><li>…</li><!-- cf-nav-end --></ul></nav>
-— Every nav link must have a real href value (absolute URL or root-relative path like /about). Do not use "#" or "javascript:void(0)" as the final href. Do not use <button> elements as nav links.
+— Every nav link must have a real href value. Do not use a bare "#" (i.e., href="#") or "javascript:void(0)" as a dummy placeholder href. Do not use <button> elements as nav links.
+— ONE-PAGE SITE: If all content lives on a single page (sections like Services, About, Contact, Gallery, etc.), nav links MUST use anchor hrefs targeting section IDs (e.g., href="#services", href="#contact", href="#gallery"). Each target section must have a matching id attribute (e.g., <section id="contact">). Do NOT use root-relative paths like /contact or /gallery for sections that exist on the same page.
+— MULTI-PAGE SITE: If the site has separate pages, use root-relative paths (e.g., href="/about"). Legal page links (/privacy-policy, /terms-and-conditions) are always root-relative regardless of site type.
 — Mobile hamburger toggle is allowed using CSS or minimal JS, but the underlying <a> links must be present in the DOM with real hrefs. The complete mobile panel/drawer and all mobile navigation UI MUST be descendants of the same single <header> — never close </header> before the mobile panel.
 — The mobile menu is a rendering of the SAME navigation destinations as the desktop primary menu. Use the same labels, hrefs, and order. Do not invent or maintain an independent mobile menu.
 — The mobile navigation MUST use <nav data-clickfuzz-nav="mobile" ...> with exactly one <ul> containing its editable <li><a> items. The AI still owns all mobile drawer wrappers, classes, layout, styling, and controls.
@@ -1382,7 +1384,8 @@ These rules are required for downstream menu management. Do not deviate.
 — Primary navigation: must be a <nav> element directly inside <header>. Every nav link must be an <a> element inside a <li> inside the primary <ul>. No onclick-only links, no JavaScript-driven navigation.
 — NAV STRUCTURE RULE (hard requirement, no exceptions): The primary <nav> must contain exactly one <ul> as its direct child, and that <ul> must contain <li><a> items. No wrapper divs between <nav> and <ul>. You may freely choose any class names on <nav> and <ul> for styling. Required structure: <nav class="..."><ul class="..."><li><a href="...">Label</a></li>...</ul></nav>
 — Footer navigation: must be a single <nav> or <ul> element inside <footer>. One footer nav block only — do not repeat or duplicate the nav structure within the footer.
-— Every nav link must have a real, meaningful href — not "#" or "javascript:void(0)" as the final value.
+— Every nav link must have a real, meaningful href — not a bare "#" (i.e., href="#") or "javascript:void(0)" as a dummy placeholder.
+— This is a ONE-PAGE SITE: all section navigation MUST use anchor hrefs (e.g., href="#services", href="#contact", href="#gallery"). Give each target section a matching id attribute (e.g., <section id="services">). Do NOT generate root-relative paths like /contact or /gallery for sections that exist on the same page.
 — Do not use <button> elements as navigation links.
 — Mobile nav toggle (hamburger) is allowed using CSS or minimal JS, but the underlying <a> links must still be present in the DOM with real hrefs.
 — ClickFuzz menu markers must be placed INSIDE the <ul>, around only the <li> items: place <!-- cf-nav-start --> immediately after the <ul> opening tag and <!-- cf-nav-end --> immediately before </ul>. Do NOT place markers outside <nav> or outside <ul>.
@@ -1463,7 +1466,8 @@ These rules are required for downstream menu management. Do not deviate.
 - Primary navigation: must be a <nav> element directly inside <header>. Every nav link must be an <a> element inside a <li> inside the primary <ul>. No onclick-only links, no JavaScript-driven navigation.
 - NAV STRUCTURE RULE (hard requirement, no exceptions): The primary <nav> must contain exactly one <ul> as its direct child, and that <ul> must contain <li><a> items. No wrapper divs between <nav> and <ul>. You may freely choose any class names on <nav> and <ul> for styling. Required structure: <nav class="..."><ul class="..."><li><a href="...">Label</a></li>...</ul></nav>
 - Footer navigation: must be a single <nav> or <ul> element inside <footer>. One footer nav block only — do not repeat or duplicate the nav structure within the footer.
-- Every nav link must have a real, meaningful href — not "#" or "javascript:void(0)" as the final value.
+- Every nav link must have a real, meaningful href — not a bare "#" (i.e., href="#") or "javascript:void(0)" as a dummy placeholder.
+- This is a ONE-PAGE SITE: all section navigation MUST use anchor hrefs (e.g., href="#services", href="#contact", href="#gallery"). Give each target section a matching id attribute (e.g., <section id="services">). Do NOT generate root-relative paths like /contact or /gallery for sections that exist on the same page.
 - Do not use <button> elements as navigation links.
 - Mobile nav toggle (hamburger) is allowed using CSS or minimal JS, but the underlying <a> links must still be present in the DOM with real hrefs.
 - ClickFuzz menu markers must be placed INSIDE the <ul>, around only the <li> items: place <!-- cf-nav-start --> immediately after the <ul> opening tag and <!-- cf-nav-end --> immediately before </ul>. Do NOT place markers outside <nav> or outside <ul>.

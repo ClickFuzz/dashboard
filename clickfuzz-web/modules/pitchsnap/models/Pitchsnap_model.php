@@ -179,6 +179,27 @@ class Pitchsnap_model extends App_Model
             ->result();
     }
 
+    public function get_pending_modification($limit = 5)
+    {
+        return $this->db
+            ->where('status', 'pending_modification')
+            ->order_by('id', 'ASC')
+            ->limit((int) $limit)
+            ->get($this->table)
+            ->result();
+    }
+
+    public function claim_for_anthropic_modify($id)
+    {
+        $this->db
+            ->set('dateupdated', 'NOW()', false)
+            ->where('id', (int) $id)
+            ->where('status', 'pending_modification')
+            ->update($this->table, ['status' => 'generating']);
+
+        return $this->db->affected_rows() > 0;
+    }
+
     public function claim_for_generation($id)
     {
         $this->db
@@ -511,6 +532,16 @@ class Pitchsnap_model extends App_Model
 
     public function rescue_stuck()
     {
+        // Rescue pending_modification rows not picked up by cron within 60 minutes
+        $this->db
+            ->where('status', 'pending_modification')
+            ->where('dateupdated < DATE_SUB(NOW(), INTERVAL 60 MINUTE)', null, false)
+            ->set('dateupdated', 'NOW()', false)
+            ->update($this->table, [
+                'status'           => 'failed',
+                'generation_error' => 'Modification queued but never processed (60-minute timeout).',
+            ]);
+
         $this->db
             ->where('status', 'generating')
             ->where('provider_project_id IS NULL', null, false)

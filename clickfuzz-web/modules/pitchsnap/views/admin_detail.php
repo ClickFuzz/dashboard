@@ -298,6 +298,7 @@ function ps_badge($status) {
         'pending_generation' => ['label-info',    'Generating'],
         'generating'         => ['label-info',    'Generating'],
         'publishing'         => ['label-info',    'Publishing'],
+        'pending_modification' => ['label-info',  'Modify Queued'],
         'modifying'          => ['label-info',    'AI Modifying'],
         'review_required'    => ['label-primary', 'Review Required'],
         'approved'           => ['label-warning', 'Awaiting Client Approval'],

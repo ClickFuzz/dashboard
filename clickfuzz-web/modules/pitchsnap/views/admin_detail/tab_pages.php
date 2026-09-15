@@ -60,14 +60,15 @@ if (!function_exists('ps_badge')) {
                             <i class="fa fa-bolt"></i> Generate Website
                         </button>
 
-                        <?php } elseif (in_array($s, ['pending_generation', 'generating', 'publishing', 'modifying'])) { ?>
+                        <?php } elseif (in_array($s, ['pending_generation', 'generating', 'publishing', 'modifying', 'pending_modification'])) { ?>
                         <p class="text-muted" style="margin-bottom:0;">
                             <i class="fa fa-spinner fa-spin"></i>
                             <?php
-                                echo $s === 'generating'  ? 'Generation in progress…'
-                                   : ($s === 'publishing'  ? 'Publishing in progress…'
-                                   : ($s === 'modifying'   ? 'AI modification in progress…'
-                                   : 'Queued — awaiting next cron run.'));
+                                echo $s === 'generating'          ? 'Generation in progress…'
+                                   : ($s === 'publishing'         ? 'Publishing in progress…'
+                                   : ($s === 'modifying'          ? 'AI modification in progress…'
+                                   : ($s === 'pending_modification' ? 'AI modification queued…'
+                                   : 'Queued — awaiting next cron run.')));
                             ?>
                         </p>
 
