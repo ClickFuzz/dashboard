@@ -20,8 +20,6 @@ class Pitchsnap_runtime extends CI_Controller
     {
         $chat_url     = rtrim(base_url('pitchsnap/chat'), '/');
         $purchase_url = rtrim(base_url('pitchsnap/purchase'), '/');
-        require_once FCPATH . 'modules/pitchsnap/features/feature_registry.php';
-        $published_runtime_features = clickfuzz_web_published_runtime_features();
         $raw_video = get_option('pitchsnap_video_demo_url') ?: '';
         $video_embed_url = $raw_video ? $this->_normalize_video_url($raw_video) : '';
         $price_display = '$' . number_format((float)(get_option('pitchsnap_price') ?: '295.00'), 0, '.', ',');
