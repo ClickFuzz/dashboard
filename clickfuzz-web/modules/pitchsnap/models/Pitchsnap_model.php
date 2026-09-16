@@ -1578,6 +1578,110 @@ class Pitchsnap_model extends App_Model
         return $to_delete;
     }
 
+    /**
+     * Keeps the $max most recent generation records for a page, always
+     * preserving $keep_gen_id. Older records beyond the cap are deleted.
+     * Returns the number of deleted records.
+     */
+    public function prune_page_generations($page_id, $keep_gen_id, $max = 10)
+    {
+        $page_id     = (int) $page_id;
+        $keep_gen_id = (int) $keep_gen_id;
+        $max         = max(1, (int) $max);
+
+        $all = $this->db
+            ->where('page_id', $page_id)
+            ->order_by('dateadded', 'DESC')
+            ->get($this->page_generations_table)
+            ->result();
+
+        $keep_ids = [$keep_gen_id];
+        $count    = 0;
+        foreach ($all as $g) {
+            if ((int) $g->id === $keep_gen_id) { continue; }
+            if ($count < $max - 1) {
+                $keep_ids[] = (int) $g->id;
+                $count++;
+            }
+        }
+
+        $delete_ids = [];
+        foreach ($all as $g) {
+            if (!in_array((int) $g->id, $keep_ids, true)) {
+                $delete_ids[] = (int) $g->id;
+            }
+        }
+
+        if (!empty($delete_ids)) {
+            $this->db->where_in('id', $delete_ids)->delete($this->page_generations_table);
+        }
+
+        return count($delete_ids);
+    }
+
+    // -----------------------------------------------------------------------
+    // Page AI modification lifecycle (Phase 4.6)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Returns page generation rows queued for AI modification.
+     */
+    public function get_pending_page_modifications($limit = 5)
+    {
+        return $this->db
+            ->where('status', 'pending_modification')
+            ->order_by('dateadded', 'ASC')
+            ->limit((int) $limit)
+            ->get($this->page_generations_table)->result();
+    }
+
+    /**
+     * Atomically claims a page generation for modification processing.
+     * Returns true if the claim succeeded.
+     */
+    public function claim_page_gen_for_modification($gen_id)
+    {
+        $this->db
+            ->where('id', (int) $gen_id)
+            ->where('status', 'pending_modification')
+            ->update($this->page_generations_table, ['status' => 'generating']);
+        return $this->db->affected_rows() > 0;
+    }
+
+    /**
+     * Stores the AI-modified HTML, sets this generation as current, and
+     * marks the page as generated.
+     */
+    public function complete_page_gen_modification($gen_id, $page_id, $html)
+    {
+        $gen_id  = (int) $gen_id;
+        $page_id = (int) $page_id;
+        $now     = date('Y-m-d H:i:s');
+
+        $this->db->where('id', $gen_id)->update($this->page_generations_table, [
+            'html_content' => $html,
+            'status'       => 'generated',
+            'dateupdated'  => $now,
+        ]);
+
+        $this->set_current_page_generation($page_id, $gen_id);
+        $this->update_page($page_id, ['generation_status' => 'generated']);
+    }
+
+    /**
+     * Marks a page generation modification as failed and resets the page status.
+     */
+    public function fail_page_gen_modification($gen_id, $page_id, $error = '')
+    {
+        $now = date('Y-m-d H:i:s');
+        $this->db->where('id', (int) $gen_id)->update($this->page_generations_table, [
+            'status'      => 'failed',
+            'dateupdated' => $now,
+        ]);
+        $this->update_page((int) $page_id, ['generation_status' => 'failed']);
+        $this->create_log('page_ai_modify', 'Page AI modification failed [Page #' . (int) $page_id . ']', ['error' => substr((string) $error, 0, 1000)]);
+    }
+
     // -----------------------------------------------------------------------
     // Page generation lifecycle (Phase 4)
     // -----------------------------------------------------------------------

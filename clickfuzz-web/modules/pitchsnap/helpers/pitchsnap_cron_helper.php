@@ -411,6 +411,53 @@ function clickfuzz_web_cron_run()
     clickfuzz_web_poll_manus_page_publishing();
 
     // -----------------------------------------------------------------------
+    // Phase 4.6: Process queued page AI modifications
+    //            pending_modification → generating → (complete | failed)
+    // -----------------------------------------------------------------------
+
+    $pending_page_mods = $CI->pitchsnap_model->get_pending_page_modifications(5);
+
+    foreach ($pending_page_mods as $pmod) {
+        if (!$CI->pitchsnap_model->claim_page_gen_for_modification($pmod->id)) {
+            continue;
+        }
+        try {
+            $anthropic  = new Pitchsnap_anthropic();
+            $mod_result = $anthropic->generate($pmod->prompt_snapshot);
+
+            if (!$mod_result['success']) {
+                $CI->pitchsnap_model->fail_page_gen_modification($pmod->id, $pmod->page_id, $mod_result['error']);
+                log_activity('ClickFuzz Web: Page AI modification failed [Page #' . $pmod->page_id . ', Gen #' . $pmod->id . '] ' . $mod_result['error']);
+                continue;
+            }
+
+            $mod_html = $mod_result['result'];
+            if (preg_match('/^```(?:html)?\s*([\s\S]+?)\s*```$/i', trim($mod_html), $m)) {
+                $mod_html = $m[1];
+            }
+
+            if (!function_exists('clickfuzz_web_normalize_page_body_html')) {
+                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_generation_helper.php';
+            }
+            $mod_html = clickfuzz_web_normalize_page_body_html($mod_html);
+            $mod_html = clickfuzz_web_strip_page_chrome($mod_html);
+
+            if (empty(trim($mod_html))) {
+                $CI->pitchsnap_model->fail_page_gen_modification($pmod->id, $pmod->page_id, 'Modified HTML was empty after normalization.');
+                log_activity('ClickFuzz Web: Page AI modification empty result [Page #' . $pmod->page_id . ', Gen #' . $pmod->id . ']');
+                continue;
+            }
+
+            $CI->pitchsnap_model->complete_page_gen_modification($pmod->id, $pmod->page_id, $mod_html);
+            log_activity('ClickFuzz Web: Page AI modification applied [Page #' . $pmod->page_id . ', Gen #' . $pmod->id . ']');
+
+        } catch (Exception $e) {
+            $CI->pitchsnap_model->fail_page_gen_modification($pmod->id, $pmod->page_id, $e->getMessage());
+            log_activity('ClickFuzz Web: Page AI modification exception [Page #' . $pmod->page_id . '] ' . $e->getMessage());
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // Phase 5: Poll pending Cloudflare Custom Hostname statuses
     //          connected → mark Connected and stop polling
     //          failed    → mark Failed and stop polling
