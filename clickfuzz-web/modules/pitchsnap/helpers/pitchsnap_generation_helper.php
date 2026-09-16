@@ -422,7 +422,7 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
     // Append stylesheet link to shared head so every inner page that includes
     // _cf/head.html automatically loads assets/style.css.
     if ($css && !empty($chrome['head_inner'])) {
-        $chrome['head_inner'] .= "\n" . '<link rel="stylesheet" href="/style.css">';
+        $chrome['head_inner'] .= "\n" . '<link rel="stylesheet" href="/style.css?v=' . time() . '">';
     }
 
     $partials = [
@@ -741,6 +741,25 @@ function clickfuzz_web_publish_site($site_id)
             } else {
                 log_message('error', 'ClickFuzz footer menu publish sync skipped: ' . $_footer_sync['error']);
             }
+        }
+    }
+
+    // Upgrade all published inner pages to the SSI head/header/footer format.
+    // Rewrites <head> to <!--#include virtual="_cf/head.html"--> so fonts, styles,
+    // and site chrome update site-wide on every homepage publish. Idempotent.
+    if (!function_exists('clickfuzz_web_upgrade_page_ssi_format')) {
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
+    }
+    $_upgrade_pages = $CI->pitchsnap_model->get_published_pages_for_site($site_id);
+    foreach ($_upgrade_pages as $_up) {
+        if (empty($_up->published_path) || $_up->page_type === 'homepage') { continue; }
+        $_up_file = $_sync_dir . '/' . $_up->published_path . '/index.html';
+        if (!file_exists($_up_file)) { continue; }
+        $_up_html = @file_get_contents($_up_file);
+        if (!$_up_html) { continue; }
+        $_up_new = clickfuzz_web_upgrade_page_ssi_format($_up_html);
+        if ($_up_new !== null) {
+            clickfuzz_web_site_put($slug, $_up->published_path . '/index.html', $_up_new);
         }
     }
 

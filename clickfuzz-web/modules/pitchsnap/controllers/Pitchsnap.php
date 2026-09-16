@@ -2493,6 +2493,30 @@ class Pitchsnap extends AdminController
             ];
         }
 
+        // Legal pages bypass the normal publish flow: always regenerate from the
+        // current global template and write CSS to style.css. This means Settings
+        // changes propagate immediately without requiring a full site republish.
+        $legal_slugs = ['privacy-policy', 'terms-and-conditions'];
+        if (in_array($page->slug ?? '', $legal_slugs, true)) {
+            if (!function_exists('clickfuzz_web_ensure_legal_pages')) {
+                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_legal_pages_helper.php';
+            }
+            clickfuzz_web_ensure_legal_pages($this, (int) $site->id);
+
+            $fresh      = $this->pitchsnap_model->get_page($page_id);
+            $live_url   = '';
+            if ($fresh && !empty($fresh->published_path)) {
+                $domain_row = $this->pitchsnap_model->get_custom_domain_for_site($site->id)
+                    ?: $this->pitchsnap_model->get_platform_domain_for_site($site->id);
+                if ($domain_row) {
+                    $live_url = 'https://' . $domain_row->hostname . '/' . $fresh->published_path . '/';
+                }
+            }
+            $link = $live_url ? ' <a href="' . htmlspecialchars($live_url, ENT_QUOTES, 'UTF-8') . '" target="_blank">View Live</a>' : '';
+            set_alert('success', 'Legal page published successfully.' . $link);
+            redirect($edit_url);
+        }
+
         // Eligibility
         require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
         $eligibility_error = clickfuzz_web_page_publish_eligible($page, $site, $gen);

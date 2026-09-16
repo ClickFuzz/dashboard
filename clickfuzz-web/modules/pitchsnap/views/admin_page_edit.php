@@ -347,7 +347,7 @@ $_is_trashed = $page->status === 'trash';
                             <?php if (!$_is_trashed) { ?>
                             <button type="button" class="btn btn-primary btn-block mbot5"
                                     data-url="<?php echo e(admin_url('pitchsnap/page_publish/' . (int)$page->id)); ?>"
-                                    data-confirm="Re-publish this page to WordPress?"
+                                    data-confirm="<?php echo (($site->publish_type ?? 'html') === 'wordpress') ? 'Re-publish this page to WordPress?' : 'Re-publish this page to HTML?'; ?>"
                                     onclick="psSubmitPublish(this);">
                                 <i class="fa fa-upload"></i> Re-publish
                             </button>

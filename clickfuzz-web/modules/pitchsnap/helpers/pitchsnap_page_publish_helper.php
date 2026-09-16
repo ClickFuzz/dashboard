@@ -526,44 +526,61 @@ function clickfuzz_web_render_full_page_html($page, $site, $gen, $canonical_url,
         $body_content = clickfuzz_web_normalize_copyright_year($body_content);
     }
 
-    // Build <head>: page-specific meta first, then shared assets, then page CSS
-    $head_parts = [
-        '<meta charset="UTF-8">',
-        '<meta name="viewport" content="width=device-width, initial-scale=1">',
-        '<title>' . htmlspecialchars($meta_title, ENT_QUOTES, 'UTF-8') . '</title>',
-    ];
-    if ($noindex) {
-        $head_parts[] = '<meta name="robots" content="noindex, nofollow">';
-    }
-    if ($meta_desc) {
-        $head_parts[] = '<meta name="description" content="' . htmlspecialchars($meta_desc, ENT_QUOTES, 'UTF-8') . '">';
-    }
-    if ($canonical_url) {
-        $head_parts[] = '<link rel="canonical" href="' . htmlspecialchars($canonical_url, ENT_QUOTES, 'UTF-8') . '">';
-    }
-    if ($shared_head) {
-        $head_parts[] = $shared_head;
-    }
-    if ($css_link)  { $head_parts[] = $css_link; }
-    if ($css_block) { $head_parts[] = $css_block; }
+    // Build <head> and <body> depending on SSI vs legacy mode.
+    if ($use_ssi) {
+        // SSI mode: page-specific meta comes first so search engines see it, then
+        // the shared site head (fonts, style.css) is injected via SSI at serve time.
+        // This mirrors the homepage format produced by clickfuzz_web_write_site_chrome.
+        $head_parts = [
+            '<meta charset="UTF-8">',
+            '<meta name="viewport" content="width=device-width, initial-scale=1">',
+            '<title>' . htmlspecialchars($meta_title, ENT_QUOTES, 'UTF-8') . '</title>',
+        ];
+        if ($noindex) {
+            $head_parts[] = '<meta name="robots" content="noindex, nofollow">';
+        }
+        if ($meta_desc) {
+            $head_parts[] = '<meta name="description" content="' . htmlspecialchars($meta_desc, ENT_QUOTES, 'UTF-8') . '">';
+        }
+        if ($canonical_url) {
+            $head_parts[] = '<link rel="canonical" href="' . htmlspecialchars($canonical_url, ENT_QUOTES, 'UTF-8') . '">';
+        }
+        $head_parts[] = '<!--#include virtual="_cf/head.html"-->';
+        if ($css_block) { $head_parts[] = $css_block; }
 
-    // Build <body>: header + page content wrapper + footer.
-    // In SSI mode, header/footer are loaded at serve time from _cf/ partials.
-    $body_parts = [];
-    if ($use_ssi) {
-        $body_parts[] = '<!--#include virtual="/_cf/header.html"-->';
-    } elseif ($header_html) {
-        $body_parts[] = $header_html;
-    }
-    $body_parts[] = '<main class="cf-page-content">';
-    $body_parts[] = '<div class="cf-pg">';
-    $body_parts[] = $body_content;
-    $body_parts[] = '</div>';
-    $body_parts[] = '</main>';
-    if ($use_ssi) {
-        $body_parts[] = '<!--#include virtual="/_cf/footer.html"-->';
-    } elseif ($footer_html) {
-        $body_parts[] = $footer_html;
+        $body_parts = [
+            '<!--#include virtual="_cf/header.html"-->',
+            '<main>',
+            $body_content,
+            '</main>',
+            '<!--#include virtual="_cf/footer.html"-->',
+        ];
+    } else {
+        // Legacy mode: bake header/footer and shared head inline (no _cf/ partials).
+        $head_parts = [
+            '<meta charset="UTF-8">',
+            '<meta name="viewport" content="width=device-width, initial-scale=1">',
+            '<title>' . htmlspecialchars($meta_title, ENT_QUOTES, 'UTF-8') . '</title>',
+        ];
+        if ($noindex) {
+            $head_parts[] = '<meta name="robots" content="noindex, nofollow">';
+        }
+        if ($meta_desc) {
+            $head_parts[] = '<meta name="description" content="' . htmlspecialchars($meta_desc, ENT_QUOTES, 'UTF-8') . '">';
+        }
+        if ($canonical_url) {
+            $head_parts[] = '<link rel="canonical" href="' . htmlspecialchars($canonical_url, ENT_QUOTES, 'UTF-8') . '">';
+        }
+        if ($shared_head)  { $head_parts[] = $shared_head; }
+        if ($css_link)     { $head_parts[] = $css_link; }
+        if ($css_block)    { $head_parts[] = $css_block; }
+
+        $body_parts = [];
+        if ($header_html) { $body_parts[] = $header_html; }
+        $body_parts[] = '<main>';
+        $body_parts[] = $body_content;
+        $body_parts[] = '</main>';
+        if ($footer_html) { $body_parts[] = $footer_html; }
     }
 
     return "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
@@ -572,6 +589,75 @@ function clickfuzz_web_render_full_page_html($page, $site, $gen, $canonical_url,
         . implode("\n", $body_parts)
         . ($js_block ? "\n" . $js_block : '')
         . "\n</body>\n</html>";
+}
+
+// ---------------------------------------------------------------------------
+// SSI format upgrade
+// ---------------------------------------------------------------------------
+
+/**
+ * Upgrades a published inner page HTML file to the canonical SSI format:
+ *   <head><!--#include virtual="_cf/head.html"-->[page CSS]</head>
+ *   <body><!--#include virtual="_cf/header.html"-->
+ *   <main>...</main>
+ *   <!--#include virtual="_cf/footer.html"-->
+ *
+ * - Replaces the full <head> block with an SSI include, preserving any
+ *   page-specific <style> blocks (gen css_content) after the include.
+ * - Normalises /_cf/ include paths to _cf/ (no leading slash) to match
+ *   the format produced by clickfuzz_web_write_site_chrome.
+ * - Removes the legacy cf-page-content class from <main>.
+ *
+ * Returns the upgraded HTML string, or null if no changes were needed
+ * (safe to call unconditionally — idempotent on already-upgraded pages).
+ */
+function clickfuzz_web_upgrade_page_ssi_format($html)
+{
+    if (empty($html)) { return null; }
+
+    $changed  = false;
+    $upgraded = $html;
+
+    // 1. Replace <head>: keep page-specific <style> blocks; inject SSI include.
+    $upgraded = preg_replace_callback(
+        '/<head[^>]*>([\s\S]*?)<\/head>/i',
+        function ($m) use (&$changed) {
+            $inner = $m[1];
+            // Already the correct format — nothing to do.
+            if (preg_match('/^\s*<!--#include virtual="_cf\/head\.html"-->/i', $inner)) {
+                return $m[0];
+            }
+            // Collect page-specific <style> blocks (only content that was NOT
+            // part of the shared head — the shared head never contains <style>).
+            preg_match_all('/<style[^>]*>[\s\S]*?<\/style>/i', $inner, $sm);
+            $styles = $sm[0] ? implode("\n", $sm[0]) : '';
+            $new_head = "<head>\n<!--#include virtual=\"_cf/head.html\"-->";
+            if ($styles !== '') { $new_head .= "\n" . $styles; }
+            $new_head .= '</head>';
+            $changed = true;
+            return $new_head;
+        },
+        $upgraded,
+        1
+    );
+
+    // 2. Normalise /_cf/ include paths → _cf/ (old renderer emitted leading slash).
+    $without_slash = str_replace(
+        '<!--#include virtual="/_cf/',
+        '<!--#include virtual="_cf/',
+        $upgraded
+    );
+    if ($without_slash !== $upgraded) { $upgraded = $without_slash; $changed = true; }
+
+    // 3. Strip legacy cf-page-content class from <main> so markup is clean.
+    $clean_main = preg_replace(
+        '/<main\b[^>]*\bcf-page-content\b[^>]*>/i',
+        '<main>',
+        $upgraded
+    );
+    if ($clean_main !== $upgraded) { $upgraded = $clean_main; $changed = true; }
+
+    return $changed ? $upgraded : null;
 }
 
 // ---------------------------------------------------------------------------
