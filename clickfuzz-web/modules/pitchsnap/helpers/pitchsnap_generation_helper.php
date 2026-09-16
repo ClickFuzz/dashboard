@@ -765,38 +765,6 @@ function clickfuzz_web_publish_site($site_id)
         }
     }
 
-    // Upgrade all published inner pages to the SSI head/header/footer format.
-    // Rewrites <head> to <!--#include virtual="_cf/head.html"--> so fonts, styles,
-    // and site chrome update site-wide on every homepage publish. Idempotent.
-    if (!function_exists('clickfuzz_web_upgrade_page_ssi_format')) {
-        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
-    }
-    $_upgrade_pages = $CI->pitchsnap_model->get_published_pages_for_site($site_id);
-    foreach ($_upgrade_pages as $_up) {
-        if (empty($_up->published_path) || $_up->page_type === 'homepage') { continue; }
-        $_up_file = $_sync_dir . '/' . $_up->published_path . '/index.html';
-        if (!file_exists($_up_file)) { continue; }
-        $_up_html = @file_get_contents($_up_file);
-        if (!$_up_html) { continue; }
-        $_up_new = clickfuzz_web_upgrade_page_ssi_format($_up_html);
-        if ($_up_new !== null) {
-            clickfuzz_web_site_put($slug, $_up->published_path . '/index.html', $_up_new);
-        }
-    }
-
-    $pub_site = $CI->pitchsnap_model->get_site_by_id($site_id);
-    if ($pub_site && !empty($pub_site->client_id)) {
-        $client_email = clickfuzz_web_get_client_email((int) $pub_site->client_id);
-        if ($client_email) {
-            $client_row = $CI->db->select('company')->where('userid', (int) $pub_site->client_id)->get(db_prefix() . 'clients')->row();
-            $company = $client_row ? $client_row->company : '';
-            clickfuzz_web_send_mail('pitchsnap-website-published', $client_email, [
-                '{company}'               => $company,
-                '{production_website_url}' => $pub_url,
-            ]);
-        }
-    }
-
     return ['success' => true, 'url' => $pub_url, 'error' => null];
 }
 

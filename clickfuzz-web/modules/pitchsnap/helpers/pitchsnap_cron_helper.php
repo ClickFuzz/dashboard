@@ -177,6 +177,7 @@ function clickfuzz_web_cron_run()
                                 $fb_result['result'] = $finalized['html'];
                                 $CI->pitchsnap_model->mark_generation_success($website->id, $fb_result, 'anthropic', $finalized['url'], 'anthropic');
                                 log_activity('ClickFuzz Web: Anthropic fallback succeeded [Website ID: ' . $website->id . ']');
+                                clickfuzz_web_notify_pending_admin_approvals($CI);
                             }
                         } else {
                             $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus quota; Anthropic fallback failed: ' . $fb_result['error']);
@@ -215,6 +216,7 @@ function clickfuzz_web_cron_run()
                         $result['result'] = $finalized['html'];
                         $CI->pitchsnap_model->mark_generation_success($website->id, $result, 'anthropic', $finalized['url'], 'anthropic');
                         log_activity('ClickFuzz Web: Anthropic succeeded [Website ID: ' . $website->id . ', URL: ' . $finalized['url'] . ']');
+                        clickfuzz_web_notify_pending_admin_approvals($CI);
                     }
                 } else {
                     $CI->pitchsnap_model->mark_generation_failed($website->id, $result['error']);
@@ -364,6 +366,7 @@ function clickfuzz_web_cron_run()
                             $manus_result = ['result' => $finalized['html'], 'model' => null];
                             $CI->pitchsnap_model->mark_generation_success($website->id, $manus_result, 'manus', $finalized['url'], 'manus:' . $website->provider_project_id);
                             log_activity('ClickFuzz Web: Manus generation succeeded [Website ID: ' . $website->id . ', URL: ' . $finalized['url'] . ']');
+                            clickfuzz_web_notify_pending_admin_approvals($CI);
                         }
                     }
                 }
@@ -508,8 +511,8 @@ function clickfuzz_web_register_email_templates()
     $templates = [
         [
             'pitchsnap-website-needs-approval',
-            'ClickFuzz Web — Website Needs Approval',
-            'A new website is ready for your design review.<br><br><strong>Company:</strong> {company}<br><br><a href="{admin_review_link}">Review Website</a>',
+            'New Website Generated — Please Review',
+            'A new website has been generated and is ready for your review.<br><br><strong>Company:</strong> {company}<br><br><a href="{admin_review_link}">Review Website in Admin</a><br><br>Once you\'ve reviewed and approved the design, you can send the preview link to the prospect.',
         ],
         [
             'pitchsnap-website-ready',

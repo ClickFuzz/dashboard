@@ -147,21 +147,37 @@ class Pitchsnap extends AdminController
         $this->pitchsnap_model->mark_approved($id, $staff_id);
 
         if (empty($website->prospect_notified_at)) {
-            $site = $this->pitchsnap_model->get_site_by_website_id($id);
-            $client_email = null;
-            if ($site && !empty($site->client_id)) {
-                if (!function_exists('clickfuzz_web_get_client_email')) {
-                    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_cron_helper.php';
-                }
-                $client_email = clickfuzz_web_get_client_email((int) $site->client_id);
+            if (!function_exists('clickfuzz_web_send_mail')) {
+                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_cron_helper.php';
             }
-            if ($client_email) {
-                $client_row = $this->db->select('company')->where('userid', (int) $site->client_id)->get(db_prefix() . 'clients')->row();
-                $company = $client_row ? $client_row->company : '';
-                if (!function_exists('clickfuzz_web_send_mail')) {
-                    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_cron_helper.php';
+
+            $email_to = null;
+            $company  = '';
+
+            // Primary path: site record already exists (post-purchase re-approve edge case)
+            $site = $this->pitchsnap_model->get_site_by_website_id($id);
+            if ($site && !empty($site->client_id)) {
+                $email_to = clickfuzz_web_get_client_email((int) $site->client_id);
+                if ($email_to) {
+                    $client_row = $this->db->select('company')->where('userid', (int) $site->client_id)->get(db_prefix() . 'clients')->row();
+                    $company    = $client_row ? $client_row->company : '';
                 }
-                clickfuzz_web_send_mail('pitchsnap-website-ready', $client_email, [
+            }
+
+            // Fallback: use the lead record directly (typical pre-purchase state — no site record yet)
+            if (!$email_to && !empty($website->lead_id)) {
+                $lead = $this->db->select('email, name, company')
+                    ->where('id', (int) $website->lead_id)
+                    ->get(db_prefix() . 'leads')
+                    ->row();
+                if ($lead && !empty($lead->email)) {
+                    $email_to = $lead->email;
+                    $company  = !empty($lead->company) ? $lead->company : ($lead->name ?: '');
+                }
+            }
+
+            if ($email_to) {
+                clickfuzz_web_send_mail('pitchsnap-website-ready', $email_to, [
                     '{company}'            => $company,
                     '{website_review_url}' => base_url('pitchsnap/track_view/' . $website->preview_token),
                 ]);
