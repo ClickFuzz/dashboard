@@ -112,6 +112,58 @@ function clickfuzz_web_build_nav_from_menus(array $menu_items, array $pages_inde
  *
  * Returns ['html' => string, 'id_map' => [cf_item_id => html_element_id], 'error' => null|string]
  */
+/**
+ * Extract top-level <li> items from an HTML fragment, correctly handling nested
+ * <li> elements (e.g. dropdown children). The lazy regex /<li[\s\S]*?<\/li>/
+ * stops at the first inner </li>, truncating parent items that have children.
+ * This function tracks open/close depth so each returned string is a complete
+ * top-level <li>...</li> including any nested markup.
+ */
+function _cf_extract_top_level_lis($html)
+{
+    $result = [];
+    $pos    = 0;
+    $len    = strlen($html);
+    while ($pos < $len) {
+        $li_pos = stripos($html, '<li', $pos);
+        if ($li_pos === false) { break; }
+        $nc = isset($html[$li_pos + 3]) ? $html[$li_pos + 3] : '';
+        if ($nc !== '>' && $nc !== ' ' && $nc !== "\t" && $nc !== "\n" && $nc !== "\r") {
+            $pos = $li_pos + 1;
+            continue;
+        }
+        $depth      = 1;
+        $search_pos = $li_pos + 4;
+        $found      = false;
+        while ($depth > 0 && $search_pos < $len) {
+            $next_open  = stripos($html, '<li', $search_pos);
+            $next_close = stripos($html, '</li>', $search_pos);
+            if ($next_close === false) { break; }
+            if ($next_open !== false && $next_open < $next_close) {
+                $nc2 = isset($html[$next_open + 3]) ? $html[$next_open + 3] : '';
+                if ($nc2 === '>' || $nc2 === ' ' || $nc2 === "\t" || $nc2 === "\n" || $nc2 === "\r") {
+                    $depth++;
+                    $search_pos = $next_open + 4;
+                } else {
+                    $search_pos = $next_open + 1;
+                }
+            } else {
+                $depth--;
+                $end_pos = $next_close + 5;
+                if ($depth === 0) {
+                    $result[] = substr($html, $li_pos, $end_pos - $li_pos);
+                    $pos   = $end_pos;
+                    $found = true;
+                    break;
+                }
+                $search_pos = $end_pos;
+            }
+        }
+        if (!$found) { $pos = $li_pos + 1; }
+    }
+    return $result;
+}
+
 function clickfuzz_web_sync_primary_menu_html($html, array $menu_items, $base_url)
 {
     if (!function_exists('clickfuzz_web_page_url_path')) {
@@ -256,10 +308,10 @@ function clickfuzz_web_sync_primary_menu_html($html, array $menu_items, $base_ur
         $_has_markers = strpos($_um[2], CF_NAV_START) !== false;
         // Strip CF markers before extracting <li> items
         $_li_content  = preg_replace('/' . preg_quote(CF_NAV_START, '/') . '|' . preg_quote(CF_NAV_END, '/') . '/', '', $_um[2]);
-        preg_match_all('/(<li\b[\s\S]*?<\/li>)/i', $_li_content, $_li_m);
+        $_li_list   = _cf_extract_top_level_lis($_li_content);
         $_managed   = [];
         $_unmanaged = [];
-        foreach ($_li_m[1] as $_li) {
+        foreach ($_li_list as $_li) {
             if (preg_match('/\bdata-clickfuzz-menu-id="([^"]+)"/', $_li, $_em)) {
                 $_managed[$_em[1]] = $_li;
             } else {
@@ -550,10 +602,9 @@ function _cf_menu_normalize_href($href, $base_url = '')
 
 function _cf_menu_reorder_footer_lis($html, array $items, array $id_map)
 {
-    preg_match_all('/(<li\b[\s\S]*?<\/li>)/i', $html, $matches);
     $managed = [];
     $unmanaged = [];
-    foreach ($matches[1] as $li) {
+    foreach (_cf_extract_top_level_lis($html) as $li) {
         if (preg_match('/\bdata-clickfuzz-menu-id="([^"]+)"/i', $li, $id_match)) {
             $managed[$id_match[1]] = $li;
         } else {
@@ -1093,11 +1144,26 @@ function clickfuzz_web_sync_site_html_menus($site, array $menu_items, $base_url)
     if ($has_header) {
         $header_html = @file_get_contents($cf_header);
         if ($header_html !== false) {
+            // Fully rebuild the desktop nav marker region from DB so structural
+            // changes (parent/child promotions/demotions) are always reflected.
+            if (!function_exists('clickfuzz_web_render_nav_with_menu_ids')) {
+                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
+            }
+            $CI            = &get_instance();
+            $all_pages     = $CI->pitchsnap_model->get_pages_for_site($site->id, true);
+            $pages_indexed = [];
+            foreach ($all_pages as $_p) { $pages_indexed[(int)$_p->id] = $_p; }
+            $nav_data      = clickfuzz_web_build_nav_from_menus($menu_items, $pages_indexed, $base_url);
+            $_render       = clickfuzz_web_render_nav_with_menu_ids($nav_data['primary'], rtrim($base_url, '/') . '/');
+            $id_updates    = array_merge($id_updates, $_render['id_map']);
+            $header_html   = clickfuzz_web_update_html_nav($header_html, $_render['html']);
+            // Sync mobile nav and persist any newly assigned element IDs
             $result = clickfuzz_web_sync_primary_menu_html($header_html, $menu_items, $base_url);
+            $final_html = $result['error'] ? $header_html : $result['html'];
             if (!$result['error']) {
-                clickfuzz_web_site_put($site_slug, '_cf/header.html', $result['html']);
                 $id_updates = array_merge($id_updates, $result['id_map']);
             }
+            clickfuzz_web_site_put($site_slug, '_cf/header.html', $final_html);
         }
     }
 
@@ -1124,7 +1190,17 @@ function clickfuzz_web_sync_site_html_menus($site, array $menu_items, $base_url)
         if (file_exists($index_file)) {
             $index_html = @file_get_contents($index_file);
             if ($index_html !== false) {
-                $updated = $index_html;
+                if (!function_exists('clickfuzz_web_render_nav_with_menu_ids')) {
+                    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
+                }
+                $CI            = &get_instance();
+                $all_pages     = $CI->pitchsnap_model->get_pages_for_site($site->id, true);
+                $pages_indexed = [];
+                foreach ($all_pages as $_p) { $pages_indexed[(int)$_p->id] = $_p; }
+                $nav_data      = clickfuzz_web_build_nav_from_menus($menu_items, $pages_indexed, $base_url);
+                $_render       = clickfuzz_web_render_nav_with_menu_ids($nav_data['primary'], rtrim($base_url, '/') . '/');
+                $id_updates    = array_merge($id_updates, $_render['id_map']);
+                $updated = clickfuzz_web_update_html_nav($index_html, $_render['html']);
                 $r1 = clickfuzz_web_sync_primary_menu_html($updated, $menu_items, $base_url);
                 if (!$r1['error']) {
                     $updated = $r1['html'];

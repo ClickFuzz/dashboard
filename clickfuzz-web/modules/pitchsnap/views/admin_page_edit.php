@@ -669,7 +669,7 @@ function psAiModifyPage() {
     }
     status.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Queuing modification&hellip;';
     var body = PS_CSRF_NAME + '=' + encodeURIComponent(PS_CSRF_HASH)
-             + '&request=' + encodeURIComponent(req.value.trim());
+             + '&modification_request=' + encodeURIComponent(req.value.trim());
     fetch(PS_AI_MODIFY_URL, {
         method: 'POST',
         headers: {'Content-Type': 'application/x-www-form-urlencoded'},

@@ -2839,10 +2839,11 @@ class Pitchsnap extends AdminController
                                 require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
                             }
                             $nav_data = clickfuzz_web_build_nav_from_menus($menu_items, $pages_indexed, $site_base_url);
+                            $nav_html = clickfuzz_web_render_nav_with_menu_ids($nav_data['primary'], $site_base_url . '/')['html'];
                         } else {
                             $nav_data = clickfuzz_web_build_nav_items($pages_indexed, $site_base_url);
+                            $nav_html = clickfuzz_web_render_primary_nav_html($nav_data['primary'], $site_base_url . '/');
                         }
-                        $nav_html = clickfuzz_web_render_primary_nav_html($nav_data['primary'], $site_base_url . '/');
                         $canonical_header = clickfuzz_web_update_html_nav($canonical_header, $nav_html);
                     }
 
@@ -2873,10 +2874,11 @@ class Pitchsnap extends AdminController
                             require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
                         }
                         $nav_data = clickfuzz_web_build_nav_from_menus($menu_items, $pages_indexed, $site_base_url);
+                        $nav_html = clickfuzz_web_render_nav_with_menu_ids($nav_data['primary'], $site_base_url . '/')['html'];
                     } else {
                         $nav_data = clickfuzz_web_build_nav_items($pages_indexed, $site_base_url);
+                        $nav_html = clickfuzz_web_render_primary_nav_html($nav_data['primary'], $site_base_url . '/');
                     }
-                    $nav_html = clickfuzz_web_render_primary_nav_html($nav_data['primary'], $site_base_url . '/');
                     $canonical_header = clickfuzz_web_update_html_nav($canonical_header, $nav_html);
                     $chrome_loaded = true;
                 }
@@ -2930,10 +2932,11 @@ class Pitchsnap extends AdminController
                                 require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
                             }
                             $nav_data = clickfuzz_web_build_nav_from_menus($menu_items, $pages_indexed, $site_base_url);
+                            $nav_html = clickfuzz_web_render_nav_with_menu_ids($nav_data['primary'], $site_base_url . '/')['html'];
                         } else {
                             $nav_data = clickfuzz_web_build_nav_items($pages_indexed, $site_base_url);
+                            $nav_html = clickfuzz_web_render_primary_nav_html($nav_data['primary'], $site_base_url . '/');
                         }
-                        $nav_html = clickfuzz_web_render_primary_nav_html($nav_data['primary'], $site_base_url . '/');
                         $canonical_header = clickfuzz_web_update_html_nav($chrome['header'], $nav_html);
                     } else {
                         $canonical_header = $chrome['header'] ?? '';
