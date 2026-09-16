@@ -780,6 +780,14 @@ function clickfuzz_web_publish_page_html($page, $site, $gen)
             require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_menu_helper.php';
         }
         $nav_data = clickfuzz_web_build_nav_from_menus($menu_items, $pages_indexed, $site_base_url);
+        $_render  = clickfuzz_web_render_nav_with_menu_ids($nav_data['primary'], $site_base_url . '/');
+        $nav_html = $_render['html'];
+        foreach ($_render['id_map'] as $_cf_id => $_eid) {
+            $_mi_row = $CI->pitchsnap_model->get_menu_item_by_cf_id($_cf_id);
+            if ($_mi_row && empty($_mi_row->html_element_id)) {
+                $CI->pitchsnap_model->update_menu_item((int)$_mi_row->id, ['html_element_id' => $_eid]);
+            }
+        }
     } else {
         // Legacy: build from per-page flags
         $nav_pages_indexed = $pages_indexed;
@@ -790,8 +798,8 @@ function clickfuzz_web_publish_page_html($page, $site, $gen)
             $nav_pages_indexed[(int)$temp_page->id] = $temp_page;
         }
         $nav_data = clickfuzz_web_build_nav_items($nav_pages_indexed, $site_base_url);
+        $nav_html = clickfuzz_web_render_primary_nav_html($nav_data['primary'], $site_base_url . '/');
     }
-    $nav_html = clickfuzz_web_render_primary_nav_html($nav_data['primary'], $site_base_url . '/');
 
     // Canonical URL
     $canonical_url = rtrim($site_base_url, '/') . '/' . $url_path . '/';
