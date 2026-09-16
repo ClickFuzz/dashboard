@@ -234,6 +234,29 @@ $_is_trashed = $page->status === 'trash';
                     </div>
                     <?php } ?>
 
+                    <!-- Panel: AI Modify -->
+                    <?php if ($current_gen && !empty($current_gen->html_content) && !$_is_trashed) { ?>
+                    <div class="panel_s" id="ps-ai-modify-panel">
+                        <div class="panel-body">
+                            <h5 class="tw-font-semibold mbot10">AI Modify</h5>
+                            <p class="text-muted" style="font-size:12px; margin-bottom:10px;">
+                                Describe the changes you want. AI will modify the current page content and create a new version.
+                            </p>
+                            <div class="form-group" style="margin-bottom:8px;">
+                                <textarea id="ps-ai-modify-request" class="form-control" rows="4"
+                                          placeholder="e.g. Add a FAQ section about financing. Update the headline to mention 24/7 service."
+                                          style="resize:vertical;"></textarea>
+                            </div>
+                            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                                <button type="button" class="btn btn-primary btn-sm" onclick="psAiModifyPage();">
+                                    <i class="fa fa-magic"></i> Modify with AI
+                                </button>
+                                <span id="ps-ai-modify-status" style="font-size:12px;"></span>
+                            </div>
+                        </div>
+                    </div>
+                    <?php } ?>
+
                     <!-- Panel: Page Media -->
                     <div class="panel_s">
                         <div class="panel-body">
@@ -315,10 +338,17 @@ $_is_trashed = $page->status === 'trash';
                             // Determine composite state for UI
                             $_is_published   = ($page->status === 'published');
                             $_is_generating  = ($page->generation_status === 'generating');
-                            $_is_generated   = ($page->generation_status === 'generated' && $current_gen);
+                            $_is_modifying   = ($page->generation_status === 'pending_modification');
+                            $_is_generated   = (in_array($page->generation_status, ['generated', 'pending_modification']) && $current_gen);
                             $_is_failed      = ($page->generation_status === 'failed');
                             // "has_newer_gen" = published but current gen was created after last publish
                             ?>
+
+                            <?php if ($_is_modifying) { ?>
+                            <div class="alert alert-info" style="font-size:12px; padding:8px 12px; margin-bottom:8px;">
+                                <i class="fa fa-spinner fa-spin"></i> AI modification in progress — new version will appear when ready.
+                            </div>
+                            <?php } ?>
 
                             <?php if ($_is_generating) { ?>
                             <!-- ── Generating in progress ─────────────────── -->
@@ -472,7 +502,7 @@ $_is_trashed = $page->status === 'trash';
                                     $_ver_num = count($generations) - $_gi;
                                     $_is_pub  = ($_pub_gen_id > 0 && $_pub_gen_id === (int)$_gen->id);
                                     $_src = $_gen->source ?? 'ai_generated';
-                                    $_src_label = $_src === 'manual_edit' ? 'Edited' : ($_src === 'homepage_seed' ? 'Seeded' : 'AI');
+                                    $_src_label = $_src === 'manual_edit' ? 'Edited' : ($_src === 'homepage_seed' ? 'Seeded' : ($_src === 'ai_modify' ? 'AI Edit' : 'AI'));
                                 ?>
                                 <tr class="<?php echo $_gen->is_current ? 'success' : ''; ?>">
                                     <td>
@@ -548,6 +578,7 @@ var PS_CSRF_HASH        = <?php echo json_encode($this->security->get_csrf_hash(
 var PS_ATTACH_URL       = '<?php echo admin_url("pitchsnap/page_media_attach/" . (int)$page->id); ?>';
 var PS_DETACH_URL       = '<?php echo admin_url("pitchsnap/page_media_detach/" . (int)$page->id); ?>';
 var PS_CONTENT_SAVE_URL = '<?php echo admin_url("pitchsnap/page_content_save/" . (int)$page->id); ?>';
+var PS_AI_MODIFY_URL    = '<?php echo admin_url("pitchsnap/page_ai_modify/" . (int)$page->id); ?>';
 var psOriginalHtml      = <?php echo json_encode($current_gen ? ($current_gen->html_content ?? '') : ''); ?>;
 
 function psSavePageContent() {
@@ -627,6 +658,35 @@ function ps_toggle_media(media_id, is_attached) {
                 }
             }
         });
+}
+
+function psAiModifyPage() {
+    var req    = document.getElementById('ps-ai-modify-request');
+    var status = document.getElementById('ps-ai-modify-status');
+    if (!req || !req.value.trim()) {
+        if (status) { status.innerHTML = '<span class="text-danger">Please describe the changes first.</span>'; }
+        return;
+    }
+    status.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Queuing modification&hellip;';
+    var body = PS_CSRF_NAME + '=' + encodeURIComponent(PS_CSRF_HASH)
+             + '&request=' + encodeURIComponent(req.value.trim());
+    fetch(PS_AI_MODIFY_URL, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: body
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(j) {
+        if (j.success) {
+            status.innerHTML = '<span class="text-success"><i class="fa fa-check"></i> ' + (j.message || 'Modification queued.') + ' Reloading&hellip;</span>';
+            setTimeout(function() { window.location.reload(); }, 1400);
+        } else {
+            status.innerHTML = '<span class="text-danger"><i class="fa fa-times"></i> ' + (j.error || 'Request failed.') + '</span>';
+        }
+    })
+    .catch(function() {
+        status.innerHTML = '<span class="text-danger"><i class="fa fa-times"></i> Request failed.</span>';
+    });
 }
 
 function ps_detach_media(media_id) {

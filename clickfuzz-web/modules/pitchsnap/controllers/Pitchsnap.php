@@ -2571,9 +2571,9 @@ class Pitchsnap extends AdminController
             $gen_id_published
         );
 
-        // Purge obsolete generation history — keep only the current generation (skip for synthetic homepage gen)
+        // Trim generation history to last 10 versions, always preserving the published one.
         if ((int) $gen->id > 0) {
-            $this->pitchsnap_model->cleanup_page_generations($page_id, (int) $gen->id);
+            $this->pitchsnap_model->prune_page_generations($page_id, (int) $gen->id, 10);
         }
 
         $live_url = $result['url'] ?? '';
@@ -2617,6 +2617,63 @@ class Pitchsnap extends AdminController
         log_activity('ClickFuzz Web: Page HTML saved as new version [Page #' . $page_id . ']');
 
         echo json_encode(['success' => true, 'message' => 'New version saved.', 'gen_id' => $gen_id]);
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase 4.6 — Internal page AI modification
+    // -----------------------------------------------------------------------
+
+    // POST pitchsnap/page_ai_modify/{page_id} — AJAX
+    // Queues an AI modification for an existing page generation.
+    public function page_ai_modify($page_id = '')
+    {
+        header('Content-Type: application/json');
+        if (!is_admin()) { echo json_encode(['success' => false, 'error' => 'Forbidden']); return; }
+        if ($this->input->method() !== 'post') { echo json_encode(['success' => false, 'error' => 'POST required']); return; }
+
+        $page_id = (int) $page_id;
+        $page    = $this->pitchsnap_model->get_page($page_id);
+        if (!$page) { echo json_encode(['success' => false, 'error' => 'Page not found']); return; }
+
+        $request = trim((string) $this->input->post('modification_request'));
+        if ($request === '') {
+            echo json_encode(['success' => false, 'error' => 'Modification request cannot be empty']);
+            return;
+        }
+
+        $gen = $this->pitchsnap_model->get_current_page_generation($page_id);
+        if (!$gen || empty(trim((string) ($gen->html_content ?? '')))) {
+            echo json_encode(['success' => false, 'error' => 'No generated content to modify. Generate the page first.']);
+            return;
+        }
+
+        $prompt = "You are modifying an existing web page's body content.\n\n"
+            . "Preserve all existing layout, styling, content, and structure except where directly required by the requested changes. "
+            . "Make only the requested changes and minimal supporting adjustments.\n\n"
+            . "Do not add page chrome (no <!DOCTYPE>, no <html>, <head>, or <body> tags). "
+            . "Return only the HTML body content fragment.\n\n"
+            . "REQUESTED CHANGES:\n" . $request . "\n\n"
+            . "CURRENT PAGE HTML:\n" . $gen->html_content;
+
+        $gen_id = $this->pitchsnap_model->create_page_generation($page_id, $page->site_id, [
+            'html_content'   => '',
+            'css_content'    => $gen->css_content  ?? '',
+            'js_content'     => $gen->js_content   ?? '',
+            'prompt_snapshot' => $prompt,
+            'source'         => 'ai_modify',
+            'status'         => 'pending_modification',
+            'is_current'     => 0,
+        ]);
+
+        if (!$gen_id) {
+            echo json_encode(['success' => false, 'error' => 'Failed to queue modification']);
+            return;
+        }
+
+        $this->pitchsnap_model->update_page($page_id, ['generation_status' => 'pending_modification']);
+        log_activity('ClickFuzz Web: Page AI modification queued [Page #' . $page_id . ']');
+
+        echo json_encode(['success' => true, 'message' => 'Modification queued. The page will update within a few minutes.']);
     }
 
     // -----------------------------------------------------------------------
