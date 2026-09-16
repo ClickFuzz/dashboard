@@ -1725,6 +1725,7 @@ class Pitchsnap_runtime extends CI_Controller
             return $this->_json(['success' => false, 'error' => $owned['error']], $owned['status']);
         }
         $form = $owned['form'];
+        $site = $owned['site'];
 
         $fields   = json_decode($form->fields ?? '[]', true) ?: [];
         $settings = json_decode($form->settings ?? '{}', true) ?: [];
@@ -1744,9 +1745,11 @@ class Pitchsnap_runtime extends CI_Controller
         $html .= '<input type="text" name="cf_trap" style="display:none!important" tabindex="-1" autocomplete="off">';
 
         $allowed_types = ['text','email','phone','textarea','number','select','multi_select','date','checkbox'];
+        $has_phone     = false;
         foreach ($fields as $idx => $field) {
             $label     = htmlspecialchars($field['label'] ?? '', ENT_QUOTES, 'UTF-8');
             $type      = in_array($field['type'] ?? '', $allowed_types, true) ? $field['type'] : 'text';
+            if ($type === 'phone') { $has_phone = true; }
             $required  = !empty($field['required']);
             $req_attr  = $required ? ' required' : '';
             $req_mark  = $required ? ' <span class="cf-required">*</span>' : '';
@@ -1808,6 +1811,23 @@ class Pitchsnap_runtime extends CI_Controller
 
         // Hidden textarea populated by the document capture listener before GHL reads the form
         $html .= '<textarea name="quote_content" style="display:none!important" aria-hidden="true" tabindex="-1"></textarea>';
+
+        // SMS consent block: injected when site has sms_consent_enabled AND form has a phone field
+        if ($has_phone) {
+            $this->_load_ghl_model();
+            $ghl_loc = $this->pitchsnap_ghl_model->get_by_site((int) $site->id);
+            if ($ghl_loc && !empty($ghl_loc->sms_consent_enabled)) {
+                $html .= '<div class="cf-sms-consent" style="margin-bottom:10px;">';
+                $html .= '<p class="cf-sms-intro">Texting may be quicker and easier for both of us</p>';
+                $html .= '<div style="display:flex;align-items:flex-start;gap:6px;">';
+                $html .= '<input type="checkbox" name="sms_consent" id="cf_sms_cb_' . $form_id . '" value="yes" checked style="flex-shrink:0;margin-top:3px;">';
+                $html .= '<label for="cf_sms_cb_' . $form_id . '" style="font-weight:normal;margin:0;cursor:pointer;">Sure! You can text me about my request.</label>';
+                $html .= '</div>';
+                $html .= '<p style="font-size:11px;line-height:1.3;font-style:italic;margin:4px 0 0 0;">Msg &amp; data rates may apply. Reply STOP to opt out. <a href="/privacy-policy">Privacy Policy</a> &middot; <a href="/terms-and-conditions">Terms</a></p>';
+                $html .= '</div>';
+            }
+        }
+
         $html .= '<div class="cf-field"><button type="submit" class="cf-submit">' . $submit_label . '</button></div>';
         $html .= '<div class="cf-msg" style="display:none"></div>';
         $html .= '</form>';
