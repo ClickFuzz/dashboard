@@ -23,7 +23,7 @@
  */
 function clickfuzz_web_default_privacy_policy_template()
 {
-    return '<article class="cf-legal-content" style="max-width:800px;margin:2rem auto;padding:0 1rem;">'
+    return '<article class="cf-legal-content">'
         . '<h1>Privacy Policy</h1>'
         . '<p><strong>Business:</strong> {{business_name}}</p>'
         . '<p><strong>Contact:</strong> {{email}} | {{phone}}</p>'
@@ -40,7 +40,7 @@ function clickfuzz_web_default_privacy_policy_template()
  */
 function clickfuzz_web_default_terms_template()
 {
-    return '<article class="cf-legal-content" style="max-width:800px;margin:2rem auto;padding:0 1rem;">'
+    return '<article class="cf-legal-content">'
         . '<h1>Terms and Conditions</h1>'
         . '<p><strong>Business:</strong> {{business_name}}</p>'
         . '<p><strong>Contact:</strong> {{email}} | {{phone}}</p>'
@@ -48,6 +48,25 @@ function clickfuzz_web_default_terms_template()
         . '<p>This Terms and Conditions page is a placeholder. Configure the final content in'
         . ' <strong>ClickFuzz Web &rarr; Settings &rarr; Legal Pages</strong>.</p>'
         . '</article>';
+}
+
+/**
+ * CSS appended to the site's style.css for legal pages.
+ * Scoped entirely to .cf-legal-content so it never affects other pages.
+ * Guarded by the cf-legal-v1 sentinel to prevent duplicate appends.
+ */
+function _clickfuzz_web_legal_page_css()
+{
+    return '/* cf-legal-v1 */'
+        . '.cf-legal-content{max-width:800px;margin:3rem auto 2rem;padding:1.5rem 1.25rem;line-height:1.7;color:inherit}'
+        . '.cf-legal-content h1{font-size:2rem;font-weight:700;margin:0 0 1.25rem}'
+        . '.cf-legal-content h2{font-size:1.4rem;font-weight:600;margin:2rem 0 0.75rem}'
+        . '.cf-legal-content h3{font-size:1.15rem;font-weight:600;margin:1.5rem 0 0.5rem}'
+        . '.cf-legal-content p{margin:0 0 1rem}'
+        . '.cf-legal-content ul,.cf-legal-content ol{margin:0 0 1rem;padding-left:1.5rem}'
+        . '.cf-legal-content li{margin-bottom:0.4rem}'
+        . '.cf-legal-content hr{border:none;border-top:1px solid rgba(0,0,0,0.12);margin:1.75rem 0}'
+        . '@media(min-width:640px){.cf-legal-content{margin-top:6.5rem;padding:2rem 2.5rem}}';
 }
 
 /**
@@ -163,11 +182,13 @@ function _clickfuzz_web_upsert_legal_generation($CI, $page_id, $site_id, $html_c
             db_prefix() . 'pitchsnap_page_generations',
             [
                 'html_content' => $html_content,
+                'css_content'  => null,
                 'status'       => 'published',
                 'dateupdated'  => date('Y-m-d H:i:s'),
             ]
         );
         $existing->html_content = $html_content;
+        $existing->css_content  = null;
         $existing->status       = 'published';
         return $existing;
     }
@@ -308,6 +329,62 @@ function clickfuzz_web_ensure_legal_pages($CI, $site_id)
     $pp_html = clickfuzz_web_render_prompt($pp_template, $merge_data);
     $tc_html = clickfuzz_web_render_prompt($tc_template, $merge_data);
 
+    // Ensure content is wrapped in .cf-legal-content for CSS scoping.
+    // DB templates may not include the wrapper; guard against double-wrapping.
+    if (strpos($pp_html, 'cf-legal-content') === false) {
+        $pp_html = '<article class="cf-legal-content">' . $pp_html . '</article>';
+    }
+    if (strpos($tc_html, 'cf-legal-content') === false) {
+        $tc_html = '<article class="cf-legal-content">' . $tc_html . '</article>';
+    }
+
     _clickfuzz_web_ensure_legal_page($CI, $site, 'Privacy Policy',      'privacy-policy',      $pp_html);
     _clickfuzz_web_ensure_legal_page($CI, $site, 'Terms and Conditions', 'terms-and-conditions', $tc_html);
+
+    // Append legal CSS to the site's style.css so the layout works without any
+    // inline <style> block. The sentinel prevents duplicate appends on republish.
+    _clickfuzz_web_append_legal_css_to_site($site);
+}
+
+/**
+ * Writes _clickfuzz_web_legal_page_css() into the site's style.css.
+ * Replaces the existing cf-legal-v1 block if present, appends if not.
+ * Always writes so CSS changes propagate on every legal page publish.
+ */
+function _clickfuzz_web_append_legal_css_to_site($site)
+{
+    $domain    = $site->domain ?? '';
+    $_ds       = strstr($domain, '/sites/');
+    $site_slug = ($_ds !== false) ? substr($_ds, strlen('/sites/')) : '';
+    if (!$site_slug || !preg_match('/^[a-z0-9\-]+$/', $site_slug)) { return; }
+
+    if (!function_exists('clickfuzz_web_site_put')) {
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
+    }
+
+    $style_path   = dirname(FCPATH) . '/sites/' . $site_slug . '/style.css';
+    $existing_css = (string) (@file_get_contents($style_path) ?: '');
+    $legal_css    = _clickfuzz_web_legal_page_css();
+
+    if (strpos($existing_css, '/* cf-legal-v1 */') !== false) {
+        // Replace existing block so CSS changes propagate.
+        $base_css = (string) preg_replace('/\n?\/\* cf-legal-v1 \*\/.*/s', '', $existing_css);
+        clickfuzz_web_site_put($site_slug, 'style.css', rtrim($base_css) . "\n" . $legal_css);
+    } else {
+        clickfuzz_web_site_put($site_slug, 'style.css', $existing_css . "\n" . $legal_css);
+    }
+
+    // Bump the cache-bust version in _cf/head.html so browsers fetch the updated style.css.
+    $head_path = dirname(FCPATH) . '/sites/' . $site_slug . '/_cf/head.html';
+    $head_html = (string) (@file_get_contents($head_path) ?: '');
+    if ($head_html) {
+        $v        = time();
+        $new_head = preg_replace('|/style\.css\?v=\d+|', '/style.css?v=' . $v, $head_html);
+        if ($new_head === $head_html) {
+            $new_head = str_replace('href="/style.css"', 'href="/style.css?v=' . $v . '"', $head_html);
+        }
+        if ($new_head !== $head_html) {
+            clickfuzz_web_site_put($site_slug, '_cf/head.html', $new_head);
+        }
+    }
 }
