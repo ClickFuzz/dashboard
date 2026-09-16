@@ -2801,7 +2801,10 @@ class Pitchsnap extends AdminController
                 $_p0_file = dirname(FCPATH) . '/sites/' . $site_slug . '/' . $page->slug . '/index.html';
                 if (file_exists($_p0_file)) {
                     $_p0_html = @file_get_contents($_p0_file);
-                    if ($_p0_html && strlen($_p0_html) > 100) {
+                    // Skip SSI-format files — the dashboard doesn't process SSI directives;
+                    // fall through to Priority 1 which re-assembles chrome inline.
+                    if ($_p0_html && strlen($_p0_html) > 100
+                        && strpos($_p0_html, '<!--#include virtual=') === false) {
                         // Force noindex so preview never influences search indexing
                         $_p0_html = preg_replace('/<head>/i', '<head><meta name="robots" content="noindex, nofollow">', $_p0_html, 1);
                         $this->output->set_content_type('text/html')->set_output($_p0_html);
@@ -2817,7 +2820,7 @@ class Pitchsnap extends AdminController
                 $site_dir_local = dirname(FCPATH) . '/sites/' . $site_slug;
                 $cf_hdr_file    = $site_dir_local . '/_cf/header.html';
                 $cf_ftr_file    = $site_dir_local . '/_cf/footer.html';
-                $cf_css_file    = $site_dir_local . '/assets/style.css';
+                $cf_css_file    = $site_dir_local . '/style.css';
 
                 if (file_exists($cf_hdr_file)) {
                     $canonical_header = (string) (@file_get_contents($cf_hdr_file) ?: '');

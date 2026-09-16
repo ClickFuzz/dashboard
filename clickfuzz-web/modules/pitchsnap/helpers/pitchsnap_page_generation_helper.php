@@ -623,6 +623,30 @@ SEO meta description (150-160 characters, include primary keyword and a call to 
 </meta_description>
 PROMPT;
 
+    // --- ClickFuzz runtime contracts ----------------------------------------
+    // Forms, action hooks, and integrity rules are appended after the
+    // page-specific instructions so the AI sees them with high recency.
+    if (!function_exists('clickfuzz_web_forms_instruction')) {
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
+    }
+
+    $available_forms = '';
+    if ($site) {
+        $CI =& get_instance();
+        $site_forms = $CI->pitchsnap_model->get_forms_for_site((int) $site->id);
+        $form_lines = [];
+        foreach ($site_forms as $sf) {
+            if (!in_array($sf->form_type, ['quote', 'contact'], true)) { continue; }
+            $form_lines[] = 'Form type ' . $sf->form_type . ' — Form ID ' . $sf->id . ' — ' . $sf->name;
+        }
+        $available_forms = implode("\n", $form_lines);
+    }
+    $forms_block = str_replace('{{available_forms}}', $available_forms, clickfuzz_web_forms_instruction());
+
+    $prompt .= "\n\n" . clickfuzz_web_page_action_hooks_rules();
+    $prompt .= "\n\n" . $forms_block;
+    $prompt .= "\n\n" . clickfuzz_web_core_generation_rules();
+
     return $prompt;
 }
 
@@ -744,6 +768,29 @@ The page must:
 PROMPT;
 
     return $prompt;
+}
+
+/**
+ * Action hook rules for internal page body content.
+ * Informs the AI which data-clickfuzz-action attributes are required on links/buttons.
+ */
+function clickfuzz_web_page_action_hooks_rules()
+{
+    return <<<'HOOKS'
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CLICKFUZZ ACTION HOOKS — MANDATORY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Every prominent action link or button in the page body MUST carry the correct data-clickfuzz-action attribute. The ClickFuzz runtime uses these to bind behaviour — missing attributes break interactions.
+
+— data-clickfuzz-action="quote-form" on any button or link that opens or scrolls to the ClickFuzz Quote Form (e.g. Get a Quote, Free Estimate, Request a Quote, Schedule an Estimate). Its href must target the quote form shell by ID (e.g. href="#clickfuzz-quote-form").
+— data-clickfuzz-action="primary-cta" on the page's main non-form conversion action when applicable (e.g. Request Service, Book Now, Schedule Service).
+— data-clickfuzz-action="phone" on EVERY telephone link. Always wrap phone numbers in <a href="tel:+1XXXXXXXXXX" data-clickfuzz-action="phone">.
+— data-clickfuzz-action="email" on EVERY email link. Always wrap email addresses in <a href="mailto:address" data-clickfuzz-action="email">.
+
+Assign exactly one action type per element based on its actual purpose, not its visible label.
+Never add data-clickfuzz-menu-id to these action links — they are not menu items.
+Do not classify social-media links as primary-cta, phone, or email actions.
+HOOKS;
 }
 
 // ---------------------------------------------------------------------------

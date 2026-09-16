@@ -425,6 +425,14 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
         $chrome['head_inner'] .= "\n" . '<link rel="stylesheet" href="/style.css?v=' . time() . '">';
     }
 
+    // Extract the runtime widget script so it can be appended to the footer
+    // partial. Every inner page SSI-includes _cf/footer.html, which makes the
+    // ClickFuzz runtime available site-wide without per-page injection.
+    $widget_script = '';
+    if (preg_match('/<script[^>]+pitchsnap\/runtime\.js[^>]*>\s*<\/script>/i', $html, $wm)) {
+        $widget_script = $wm[0];
+    }
+
     $partials = [
         'header'     => '_cf/header.html',
         'footer'     => '_cf/footer.html',
@@ -432,7 +440,13 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
     ];
     foreach ($partials as $key => $path) {
         if (!empty($chrome[$key])) {
-            $r = clickfuzz_web_site_put($slug, $path, $chrome[$key]);
+            $content = $chrome[$key];
+            // Append the runtime widget to the footer partial so every inner
+            // page served via SSI automatically loads the ClickFuzz runtime.
+            if ($key === 'footer' && $widget_script) {
+                $content .= "\n" . $widget_script;
+            }
+            $r = clickfuzz_web_site_put($slug, $path, $content);
             if (!$r['success']) { $errors[] = $r['error']; }
         }
     }
@@ -468,6 +482,13 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
         $rewrite = preg_replace('/<style[^>]*>[\s\S]*?<\/style>/i', '', $rewrite);
         $rewrite = preg_replace('/(<\/head>)/i', '<link rel="stylesheet" href="/style.css">' . "\n$1", $rewrite);
     }
+    // Strip the inline widget from index.html — it is now served through
+    // _cf/footer.html so the homepage does not load the runtime twice.
+    if ($widget_script) {
+        $stripped = str_replace($widget_script, '', $rewrite);
+        if ($stripped !== $rewrite) { $rewrite = $stripped; }
+    }
+
     if ($rewrite !== $html) {
         $r = clickfuzz_web_site_put($slug, 'index.html', $rewrite);
         if (!$r['success']) { $errors[] = 'index.html rewrite: ' . $r['error']; }
@@ -743,39 +764,6 @@ function clickfuzz_web_publish_site($site_id)
             }
         }
     }
-
-    // Upgrade all published inner pages to the SSI head/header/footer format.
-    // Rewrites <head> to <!--#include virtual="_cf/head.html"--> so fonts, styles,
-    // and site chrome update site-wide on every homepage publish. Idempotent.
-    if (!function_exists('clickfuzz_web_upgrade_page_ssi_format')) {
-        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
-    }
-    $_upgrade_pages = $CI->pitchsnap_model->get_published_pages_for_site($site_id);
-    foreach ($_upgrade_pages as $_up) {
-        if (empty($_up->published_path) || $_up->page_type === 'homepage') { continue; }
-        $_up_file = $_sync_dir . '/' . $_up->published_path . '/index.html';
-        if (!file_exists($_up_file)) { continue; }
-        $_up_html = @file_get_contents($_up_file);
-        if (!$_up_html) { continue; }
-        $_up_new = clickfuzz_web_upgrade_page_ssi_format($_up_html);
-        if ($_up_new !== null) {
-            clickfuzz_web_site_put($slug, $_up->published_path . '/index.html', $_up_new);
-        }
-    }
-
-    $pub_site = $CI->pitchsnap_model->get_site_by_id($site_id);
-    if ($pub_site && !empty($pub_site->client_id)) {
-        $client_email = clickfuzz_web_get_client_email((int) $pub_site->client_id);
-        if ($client_email) {
-            $client_row = $CI->db->select('company')->where('userid', (int) $pub_site->client_id)->get(db_prefix() . 'clients')->row();
-            $company = $client_row ? $client_row->company : '';
-            clickfuzz_web_send_mail('pitchsnap-website-published', $client_email, [
-                '{company}'               => $company,
-                '{production_website_url}' => $pub_url,
-            ]);
-        }
-    }
-
 
     return ['success' => true, 'url' => $pub_url, 'error' => null];
 }
