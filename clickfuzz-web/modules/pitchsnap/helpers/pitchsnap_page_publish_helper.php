@@ -551,7 +551,9 @@ function clickfuzz_web_render_full_page_html($page, $site, $gen, $canonical_url,
         $body_parts = [
             '<!--#include virtual="_cf/header.html"-->',
             '<main>',
+            '<div class="cf-pg">',
             $body_content,
+            '</div>',
             '</main>',
             '<!--#include virtual="_cf/footer.html"-->',
         ];
@@ -578,7 +580,9 @@ function clickfuzz_web_render_full_page_html($page, $site, $gen, $canonical_url,
         $body_parts = [];
         if ($header_html) { $body_parts[] = $header_html; }
         $body_parts[] = '<main>';
+        $body_parts[] = '<div class="cf-pg">';
         $body_parts[] = $body_content;
+        $body_parts[] = '</div>';
         $body_parts[] = '</main>';
         if ($footer_html) { $body_parts[] = $footer_html; }
     }

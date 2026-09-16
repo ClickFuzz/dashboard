@@ -425,6 +425,14 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
         $chrome['head_inner'] .= "\n" . '<link rel="stylesheet" href="/style.css?v=' . time() . '">';
     }
 
+    // Extract the runtime widget script so it can be appended to the footer
+    // partial. Every inner page SSI-includes _cf/footer.html, which makes the
+    // ClickFuzz runtime available site-wide without per-page injection.
+    $widget_script = '';
+    if (preg_match('/<script[^>]+pitchsnap\/runtime\.js[^>]*>\s*<\/script>/i', $html, $wm)) {
+        $widget_script = $wm[0];
+    }
+
     $partials = [
         'header'     => '_cf/header.html',
         'footer'     => '_cf/footer.html',
@@ -432,7 +440,13 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
     ];
     foreach ($partials as $key => $path) {
         if (!empty($chrome[$key])) {
-            $r = clickfuzz_web_site_put($slug, $path, $chrome[$key]);
+            $content = $chrome[$key];
+            // Append the runtime widget to the footer partial so every inner
+            // page served via SSI automatically loads the ClickFuzz runtime.
+            if ($key === 'footer' && $widget_script) {
+                $content .= "\n" . $widget_script;
+            }
+            $r = clickfuzz_web_site_put($slug, $path, $content);
             if (!$r['success']) { $errors[] = $r['error']; }
         }
     }
@@ -468,6 +482,13 @@ function clickfuzz_web_write_site_chrome(string $slug, string $html): array
         $rewrite = preg_replace('/<style[^>]*>[\s\S]*?<\/style>/i', '', $rewrite);
         $rewrite = preg_replace('/(<\/head>)/i', '<link rel="stylesheet" href="/style.css">' . "\n$1", $rewrite);
     }
+    // Strip the inline widget from index.html — it is now served through
+    // _cf/footer.html so the homepage does not load the runtime twice.
+    if ($widget_script) {
+        $stripped = str_replace($widget_script, '', $rewrite);
+        if ($stripped !== $rewrite) { $rewrite = $stripped; }
+    }
+
     if ($rewrite !== $html) {
         $r = clickfuzz_web_site_put($slug, 'index.html', $rewrite);
         if (!$r['success']) { $errors[] = 'index.html rewrite: ' . $r['error']; }
