@@ -34,6 +34,11 @@ function clickfuzz_web_feature_registry()
                 'ghl' => FCPATH . 'modules/pitchsnap/features/phone_replacement/views/admin.php',
             ],
         ],
+        'sms_consent' => [
+            'admin_partials' => [
+                'ghl' => FCPATH . 'modules/pitchsnap/features/sms_consent/views/admin.php',
+            ],
+        ],
     ];
 }
 

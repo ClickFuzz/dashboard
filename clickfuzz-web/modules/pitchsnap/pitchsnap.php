@@ -1818,11 +1818,19 @@ function clickfuzz_web_db_upgrade()
                'message' => 'A new website has been generated and is ready for your review.<br><br><strong>Company:</strong> {company}<br><br><a href="{admin_review_link}">Review Website in Admin</a><br><br>Once you\'ve reviewed and approved the design, you can send the preview link to the prospect.',
            ]);
 
+    // v50: sms_consent_enabled on GHL locations table
+    $tg50 = db_prefix() . 'pitchsnap_ghl_locations';
+    if ($CI->db->table_exists($tg50)) {
+        if (!$CI->db->field_exists('sms_consent_enabled', $tg50)) {
+            $CI->db->query("ALTER TABLE `{$tg50}` ADD COLUMN `sms_consent_enabled` TINYINT(1) NOT NULL DEFAULT 0 AFTER `chat_widget_enabled`");
+        }
+    }
+
     // Mark schema as current so this function is a no-op on future requests
     if (!get_option('pitchsnap_db_version')) {
-        add_option('pitchsnap_db_version', '49');
+        add_option('pitchsnap_db_version', '50');
     } else {
-        update_option('pitchsnap_db_version', '49');
+        update_option('pitchsnap_db_version', '50');
     }
 }
 

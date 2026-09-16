@@ -1552,6 +1552,27 @@ class Pitchsnap extends AdminController
         return $this->_json(['success' => true, 'message' => 'Chat configuration saved.']);
     }
 
+    public function sms_consent_save($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'message' => 'Invalid request.']); }
+        $site_id = (int) $id;
+        if (!$site_id) { return $this->_json(['success' => false, 'message' => 'Invalid site ID.']); }
+
+        $site = $this->pitchsnap_model->get_site_by_id($site_id);
+        if (!$site) { return $this->_json(['success' => false, 'message' => 'Site not found.']); }
+
+        $enabled = $this->input->post('sms_consent_enabled') ? 1 : 0;
+
+        $this->load->model('pitchsnap_ghl_model');
+        $this->pitchsnap_ghl_model->save_runtime_config($site_id, [
+            'sms_consent_enabled' => $enabled,
+        ]);
+
+        log_activity('ClickFuzz Web: SMS consent configuration saved [Site ID: ' . $site_id . ']');
+        return $this->_json(['success' => true, 'message' => 'SMS consent configuration saved.']);
+    }
+
     public function schema_save($id = '')
     {
         if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
