@@ -744,6 +744,9 @@ function clickfuzz_web_build_source_package($logo_discovery, array $images, $tex
         $output .= "  Permitted: header branding, navigation logo, footer branding\n";
         if ($logo_url) {
             $output .= "  URL: $logo_url  [source: $logo_source]\n";
+            if (!empty($logo_discovery['client_provided'])) {
+                $output .= "  NOTE: Provided directly by the business owner — use this logo. Do not substitute it with any logo found on the live website.\n";
+            }
             foreach ($logo_conflicts as $c) {
                 $cf = basename(parse_url($c['url'], PHP_URL_PATH) ?: $c['url']);
                 $output .= "  # QA conflict: kept $logo_source, discarded {$c['source']} ($cf)\n";
@@ -1072,7 +1075,7 @@ function clickfuzz_web_build_source_package($logo_discovery, array $images, $tex
  * and return a normalized provider-independent source package.
  * No external API calls — all heuristic and deterministic.
  */
-function clickfuzz_web_fetch_source($url, array $guardrails = [])
+function clickfuzz_web_fetch_source($url, array $guardrails = [], array $intake_overrides = [])
 {
     if (!$url || !filter_var($url, FILTER_VALIDATE_URL)) {
         return '';
@@ -1099,6 +1102,16 @@ function clickfuzz_web_fetch_source($url, array $guardrails = [])
             . $logo_discovery['source'] . ' over ' . $clog);
     }
 
+    // Override with client-provided logo from intake if supplied (takes precedence over scraped)
+    if (!empty($intake_overrides['logo_url'])) {
+        $logo_discovery = [
+            'url'             => $intake_overrides['logo_url'],
+            'source'          => 'client-provided',
+            'client_provided' => true,
+            'conflicts'       => [],
+        ];
+    }
+
     // Collect images site-wide, deduplicating by URL across all pages
     $global_seen_urls = [];
     $all_images       = [];
@@ -1119,6 +1132,22 @@ function clickfuzz_web_fetch_source($url, array $guardrails = [])
         $all_images = array_values(array_filter($all_images, function($img) use ($logo_base) {
             return strtolower(rawurldecode(basename(parse_url($img['url'], PHP_URL_PATH) ?: ''))) !== $logo_base;
         }));
+    }
+
+    // Inject client-provided images from intake after logo dedup
+    if (!empty($intake_overrides['image_urls'])) {
+        foreach ($intake_overrides['image_urls'] as $img_url) {
+            if (!isset($global_seen_urls[$img_url])) {
+                $global_seen_urls[$img_url] = true;
+                $all_images[] = [
+                    'url'             => $img_url,
+                    'alt'             => 'Client-provided business photo',
+                    'category'        => 'authentic_business_image',
+                    'source_page'     => 'client-provided',
+                    'client_provided' => true,
+                ];
+            }
+        }
     }
 
     // Post-process: upgrade other→authentic_business_image, dedup CDN variants

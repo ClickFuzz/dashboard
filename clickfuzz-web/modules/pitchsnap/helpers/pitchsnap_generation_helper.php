@@ -1709,3 +1709,31 @@ function clickfuzz_web_finalize_generated_html($html, $website, $primary_color =
 
     return ['success' => true, 'html' => $html, 'url' => $deploy['url'], 'error' => null];
 }
+
+function clickfuzz_web_append_intake_assets($rendered, $website)
+{
+    // Logo and images are injected into the source package via fetch_source() intake_overrides.
+    // Only the free-text custom prompt needs to be appended here.
+    $sections = [];
+
+    if (!empty($website->intake_inspiration_paths)) {
+        $insps = json_decode($website->intake_inspiration_paths, true);
+        if (is_array($insps) && !empty($insps)) {
+            $sections[] = "INSPIRATION REFERENCE MATERIALS\n"
+                . "The client provided the following brochures, flyers, or design samples for inspiration. "
+                . "Use them to inform visual style, content tone, and design direction — do not copy verbatim:\n"
+                . implode("\n", $insps);
+        }
+    }
+
+    if (!empty($website->intake_custom_prompt)) {
+        $sections[] = "ADDITIONAL DESIGN INSTRUCTIONS FROM CLIENT\n" . trim($website->intake_custom_prompt);
+    }
+
+    if (empty($sections)) {
+        return $rendered;
+    }
+
+    $sep = "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n";
+    return $rendered . $sep . implode($sep, $sections);
+}
