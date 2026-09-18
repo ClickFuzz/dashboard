@@ -47,6 +47,14 @@ function clickfuzz_web_cron_run()
                 ? $website->provider
                 : (get_option('pitchsnap_primary_provider') ?: 'manus');
 
+            // Intake images require multimodal — force Anthropic regardless of configured provider
+            $has_intake_images = !empty($website->intake_logo_path)
+                || !empty($website->intake_image_paths)
+                || !empty($website->intake_inspiration_paths);
+            if ($has_intake_images) {
+                $provider_name = 'anthropic';
+            }
+
             $generator = new Pitchsnap_generator($provider_name);
 
             $lead = null;
@@ -72,6 +80,11 @@ function clickfuzz_web_cron_run()
                     $intake_overrides['image_urls'] = $_intake_imgs;
                 }
             }
+
+            // Collect local file paths for multimodal API call (Anthropic only; empty for Manus)
+            $intake_img_paths = $has_intake_images
+                ? clickfuzz_web_collect_intake_image_paths($website)
+                : [];
 
             $source_content = !empty($source_url) ? clickfuzz_web_fetch_source($source_url, $guardrails, $intake_overrides) : '';
 
@@ -204,7 +217,7 @@ function clickfuzz_web_cron_run()
                 }
             } else {
                 // ----- Anthropic sync path -----
-                $result = $generator->generate($rendered);
+                $result = $generator->generate($rendered, $intake_img_paths);
 
                 if ($result['success']) {
                     $html = $result['result'];

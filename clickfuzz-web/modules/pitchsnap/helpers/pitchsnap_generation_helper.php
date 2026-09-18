@@ -1712,18 +1712,39 @@ function clickfuzz_web_finalize_generated_html($html, $website, $primary_color =
 
 function clickfuzz_web_append_intake_assets($rendered, $website)
 {
-    // Logo and images are injected into the source package via fetch_source() intake_overrides.
-    // Only the free-text custom prompt needs to be appended here.
     $sections = [];
+    $sep      = "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n";
 
-    if (!empty($website->intake_inspiration_paths)) {
-        $insps = json_decode($website->intake_inspiration_paths, true);
-        if (is_array($insps) && !empty($insps)) {
-            $sections[] = "INSPIRATION REFERENCE MATERIALS\n"
-                . "The client provided the following brochures, flyers, or design samples for inspiration. "
-                . "Use them to inform visual style, content tone, and design direction — do not copy verbatim:\n"
-                . implode("\n", $insps);
+    $has_logo   = !empty($website->intake_logo_path);
+    $has_photos = !empty($website->intake_image_paths)
+        && !empty(json_decode($website->intake_image_paths, true));
+    $insp_list  = !empty($website->intake_inspiration_paths)
+        ? (json_decode($website->intake_inspiration_paths, true) ?: [])
+        : [];
+
+    if ($has_logo || $has_photos) {
+        $lines = ['CLIENT-PROVIDED ASSETS (attached as images in this conversation):'];
+        if ($has_logo) {
+            $lines[] = "- The client's business logo is the first attached image. "
+                . "Use it directly — do not substitute any logo from the live website.\n"
+                . "  COLOR AUTHORITY: Extract the primary and accent colors from this logo. "
+                . "These are the authoritative brand colors for the redesign. "
+                . "They supersede any brand colors identified from the live website earlier in this brief.";
         }
+        if ($has_photos) {
+            $lines[] = "- Business photos follow the logo. "
+                . "Use them to reflect the authentic look and feel of the business.";
+        }
+        $sections[] = implode("\n", $lines);
+    }
+
+    if (!empty($insp_list)) {
+        $count      = count($insp_list);
+        $sections[] = "INSPIRATION REFERENCE MATERIALS ({$count} file(s) attached after business assets):\n"
+            . "The client has provided brochures, flyers, or design samples for inspiration. "
+            . "They are attached as images/documents after the business assets above.\n"
+            . "Also extract any distinct colors from these materials as supplementary brand color direction.\n"
+            . "Use them to inform visual style, content tone, and design direction — do not copy verbatim.";
     }
 
     if (!empty($website->intake_custom_prompt)) {
@@ -1734,6 +1755,46 @@ function clickfuzz_web_append_intake_assets($rendered, $website)
         return $rendered;
     }
 
-    $sep = "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n";
     return $rendered . $sep . implode($sep, $sections);
+}
+
+function clickfuzz_web_collect_intake_image_paths($website)
+{
+    $paths = [];
+
+    if (!empty($website->intake_logo_path)) {
+        $p = clickfuzz_web_intake_url_to_path($website->intake_logo_path);
+        if ($p && is_file($p)) { $paths[] = $p; }
+    }
+
+    if (!empty($website->intake_image_paths)) {
+        $imgs = json_decode($website->intake_image_paths, true);
+        if (is_array($imgs)) {
+            foreach ($imgs as $url) {
+                $p = clickfuzz_web_intake_url_to_path($url);
+                if ($p && is_file($p)) { $paths[] = $p; }
+            }
+        }
+    }
+
+    if (!empty($website->intake_inspiration_paths)) {
+        $insps = json_decode($website->intake_inspiration_paths, true);
+        if (is_array($insps)) {
+            foreach ($insps as $url) {
+                $p = clickfuzz_web_intake_url_to_path($url);
+                if ($p && is_file($p)) { $paths[] = $p; }
+            }
+        }
+    }
+
+    return $paths;
+}
+
+function clickfuzz_web_intake_url_to_path($url)
+{
+    // All intake uploads live under uploads/ps_intake/ — resolve relative to FCPATH
+    $marker = 'uploads/ps_intake/';
+    $pos    = strpos($url, $marker);
+    if ($pos === false) { return null; }
+    return rtrim(FCPATH, '/') . '/' . substr($url, $pos);
 }
