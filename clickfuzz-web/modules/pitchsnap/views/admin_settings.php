@@ -413,6 +413,43 @@
                         </div>
 
                         <div class="form-group">
+                            <label for="pitchsnap_price_terms">Pricing Terms</label>
+                            <input type="text"
+                                   name="pitchsnap_price_terms"
+                                   id="pitchsnap_price_terms"
+                                   class="form-control"
+                                   style="max-width:380px;"
+                                   value="<?php echo e(get_option('pitchsnap_price_terms') ?: 'per month · 12-month agreement'); ?>"
+                                   placeholder="per month · 12-month agreement">
+                            <p class="text-muted" style="margin-top:4px;font-size:12px;">
+                                Shown below the price in the sales modal (e.g. <code>per month · 12-month agreement</code>).
+                            </p>
+                        </div>
+
+                        <div class="form-group">
+                            <label>Offer Feature Bullets</label>
+                            <p class="text-muted" style="margin-top:0;margin-bottom:8px;font-size:12px;">Three items shown next to the price in the sales modal. Checkmarks are added automatically.</p>
+                            <input type="text"
+                                   name="pitchsnap_offer_feature_1"
+                                   class="form-control"
+                                   style="max-width:380px;margin-bottom:6px;"
+                                   value="<?php echo e(get_option('pitchsnap_offer_feature_1') ?: 'Live website'); ?>"
+                                   placeholder="Live website">
+                            <input type="text"
+                                   name="pitchsnap_offer_feature_2"
+                                   class="form-control"
+                                   style="max-width:380px;margin-bottom:6px;"
+                                   value="<?php echo e(get_option('pitchsnap_offer_feature_2') ?: 'AI lead response'); ?>"
+                                   placeholder="AI lead response">
+                            <input type="text"
+                                   name="pitchsnap_offer_feature_3"
+                                   class="form-control"
+                                   style="max-width:380px;"
+                                   value="<?php echo e(get_option('pitchsnap_offer_feature_3') ?: 'Ongoing support'); ?>"
+                                   placeholder="Ongoing support">
+                        </div>
+
+                        <div class="form-group">
                             <label for="pitchsnap_stripe_plan_id">Stripe Price / Plan ID</label>
                             <input type="text"
                                    name="pitchsnap_stripe_plan_id"
@@ -504,6 +541,44 @@
                             </select>
                             <p class="text-muted" style="margin-top:4px;font-size:12px;">
                                 When a customer completes payment, an onboarding link is automatically created using this flow and the <em>Onboarding Email</em> template is sent. Set to None to disable.
+                            </p>
+                        </div>
+
+                        <hr>
+
+                        <!-- ================================================
+                             Crisp Sales Chat
+                             ================================================ -->
+                        <h5 class="tw-font-semibold mtop20 mbot10">Crisp Sales Chat</h5>
+                        <p class="text-muted" style="font-size:12px;margin-bottom:12px;">
+                            Powers live conversations on ClickFuzz preview/sales widgets only.
+                            Crisp handles the operator inbox and real-time notifications — the ClickFuzz widget remains the visitor-facing UI.
+                            Has no effect on published client sites or the GHL chat widget.
+                        </p>
+
+                        <div class="form-group">
+                            <label style="font-weight:normal;">
+                                <input type="hidden"   name="pitchsnap_crisp_enabled" value="0">
+                                <input type="checkbox" name="pitchsnap_crisp_enabled" value="1" <?php echo get_option('pitchsnap_crisp_enabled') === '1' ? 'checked' : ''; ?>>
+                                Enable Crisp Sales Chat
+                            </label>
+                            <p class="text-muted" style="margin-top:2px;font-size:12px;padding-left:20px;">
+                                When enabled and a Website ID is set, Crisp delivers operator notifications and routes replies back to the preview widget.
+                            </p>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="pitchsnap_crisp_website_id">Crisp Website ID</label>
+                            <input type="text"
+                                   name="pitchsnap_crisp_website_id"
+                                   id="pitchsnap_crisp_website_id"
+                                   class="form-control"
+                                   style="max-width:400px;"
+                                   value="<?php echo e(get_option('pitchsnap_crisp_website_id') ?: ''); ?>"
+                                   placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+                            <p class="text-muted" style="margin-top:4px;font-size:12px;">
+                                Found in Crisp → Settings → Website → Setup &amp; Settings.
+                                This is a public identifier — not a secret. Do not enter API keys here.
                             </p>
                         </div>
 

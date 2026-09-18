@@ -1161,6 +1161,10 @@ class Pitchsnap extends AdminController
             if ($price !== '' && is_numeric($price) && (float) $price > 0) {
                 update_option('pitchsnap_price', number_format((float) $price, 2, '.', ''));
             }
+            update_option('pitchsnap_price_terms',      trim((string) $this->input->post('pitchsnap_price_terms', true)));
+            update_option('pitchsnap_offer_feature_1',  trim((string) $this->input->post('pitchsnap_offer_feature_1', true)));
+            update_option('pitchsnap_offer_feature_2',  trim((string) $this->input->post('pitchsnap_offer_feature_2', true)));
+            update_option('pitchsnap_offer_feature_3',  trim((string) $this->input->post('pitchsnap_offer_feature_3', true)));
             update_option('pitchsnap_stripe_plan_id',   trim((string) $this->input->post('pitchsnap_stripe_plan_id', true)));
             $qty = (int) $this->input->post('pitchsnap_sub_quantity', true);
             update_option('pitchsnap_sub_quantity',     (string) max(1, $qty ?: 1));
@@ -1172,6 +1176,11 @@ class Pitchsnap extends AdminController
             update_option('pitchsnap_sub_tax1',         trim((string) $this->input->post('pitchsnap_sub_tax1', true)));
             update_option('pitchsnap_sub_tax2',         trim((string) $this->input->post('pitchsnap_sub_tax2', true)));
         }
+
+        // Crisp Sales Chat
+        update_option('pitchsnap_crisp_enabled',    $this->input->post('pitchsnap_crisp_enabled')    ? '1' : '0');
+        $crisp_wid = trim((string) $this->input->post('pitchsnap_crisp_website_id', true));
+        update_option('pitchsnap_crisp_website_id', $crisp_wid);
         } // end pitchsnap_general_submitted guard
 
         if (array_key_exists('pitchsnap_log_cats_submitted', $_POST)) {

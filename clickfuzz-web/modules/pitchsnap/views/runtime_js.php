@@ -7,8 +7,11 @@
     var CHAT_URL      = '<?php echo addslashes($chat_url); ?>';
     var PURCHASE_URL  = '<?php echo addslashes($purchase_url); ?>';
     var VIDEO_URL     = '<?php echo addslashes($video_embed_url); ?>';
-    var PRICE_DISPLAY = '<?php echo addslashes($price_display); ?>';
-    var OPEN_DELAY    = 20000; // ms before auto-open
+    var PRICE_DISPLAY    = '<?php echo addslashes($price_display); ?>';
+    var PRICE_TERMS      = '<?php echo addslashes($price_terms ?? 'per month · 12-month agreement'); ?>';
+    var OFFER_FEATURES   = <?php echo json_encode(array_values($offer_features ?? ['Live website', 'AI lead response', 'Ongoing support']), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+    var CRISP_WEBSITE_ID = '<?php echo addslashes($crisp_website_id ?? ''); ?>';
+    var OPEN_DELAY       = 20000; // ms before auto-open
 
     // ── Locate this script tag ──────────────────────────────────────────────
     var scriptTag = document.currentScript;
@@ -16,9 +19,10 @@
         var allScripts = document.getElementsByTagName('script');
         scriptTag = allScripts[allScripts.length - 1];
     }
-    var TOKEN        = (scriptTag && scriptTag.getAttribute('data-redesign-token')) || '';
-    var SITE_TOKEN   = (scriptTag && scriptTag.getAttribute('data-site-token'))    || '';
-    var SITE_MODE    = (scriptTag && scriptTag.getAttribute('data-site-mode'))     || '';
+    var TOKEN         = (scriptTag && scriptTag.getAttribute('data-redesign-token'))  || '';
+    var SITE_TOKEN    = (scriptTag && scriptTag.getAttribute('data-site-token'))     || '';
+    var SITE_MODE     = (scriptTag && scriptTag.getAttribute('data-site-mode'))      || '';
+    var CUSTOMER_NAME = (scriptTag && scriptTag.getAttribute('data-customer-name'))  || '';
     var IS_PUBLISHED = SITE_MODE === 'published';
     var MENU_URL     = '<?php echo addslashes(rtrim(base_url('pitchsnap/menu_config'), '/')); ?>/';
     var PUBLISHED_FEATURES = <?php echo json_encode(
@@ -136,7 +140,14 @@
     function brandHover()       { return C_HOVER; }
 
     // ── State ───────────────────────────────────────────────────────────────
-    var submitted = false;
+    var submitted        = false;
+    var panelOpen        = false;
+    var crispInitialized = false;
+    var unreadCount      = 0;
+    var unreadBadge      = null;
+    var psConvo          = null;
+    var psThread         = null;
+    var psConvoShown     = false;
 
     // ── Tiny helpers ────────────────────────────────────────────────────────
     function el(tag, attrs) {
@@ -173,6 +184,10 @@
         '@keyframes ps-spin{to{transform:rotate(360deg)}}',
         '#ps-modal-overlay{animation:ps-fadein .2s ease}',
         '@keyframes ps-fadein{from{opacity:0}to{opacity:1}}',
+        '#ps-thread::-webkit-scrollbar{width:4px}#ps-thread::-webkit-scrollbar-thumb{background:#dde1ef;border-radius:2px}',
+        '#ps-chat-input:focus{border-color:' + C_BASE + '!important;outline:none}',
+        '#ps-chat-send:hover{opacity:.82!important}',
+        '#ps-unread-badge{position:absolute;top:-3px;right:-3px;background:#ef4444;color:#fff;border-radius:50%;min-width:18px;height:18px;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 3px;box-sizing:border-box;pointer-events:none;}',
     ].join('');
     document.head.appendChild(styleEl);
 
@@ -259,6 +274,52 @@
     panelBody.setAttribute('style', css({ padding: '18px 18px 20px' }));
     panel.appendChild(panelBody);
 
+    // ── Conversation area (persistent — never cleared by panelBody operations) ─
+    psConvo = el('div', { id: 'ps-convo' });
+    psConvo.style.display = 'none';
+
+    psThread = el('div', { id: 'ps-thread' });
+    psThread.setAttribute('style', css({
+        maxHeight: '200px', overflowY: 'auto',
+        padding: '12px 18px 4px',
+    }));
+    psConvo.appendChild(psThread);
+
+    var psInputRow = el('div', { id: 'ps-input-row' });
+    psInputRow.setAttribute('style', css({
+        display: 'flex', alignItems: 'center', gap: '8px',
+        padding: '10px 18px 16px', borderTop: '1px solid #eef0f8',
+    }));
+
+    var psInput = el('input');
+    psInput.setAttribute('id', 'ps-chat-input');
+    psInput.setAttribute('type', 'text');
+    psInput.setAttribute('placeholder', 'Reply…');
+    psInput.setAttribute('maxlength', '500');
+    psInput.setAttribute('style', css({
+        flex: '1', border: '1.5px solid #e0e4f0', borderRadius: '20px',
+        padding: '8px 14px', fontSize: '13px', fontFamily: 'inherit',
+        outline: 'none', background: '#f9fafc', color: '#1a1f3c', minWidth: '0',
+    }));
+    psInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ps_sendVisitorMessage(); }
+    });
+
+    var psSendBtn = el('button', { id: 'ps-chat-send' });
+    psSendBtn.setAttribute('type', 'button');
+    psSendBtn.setAttribute('style', css({
+        background: brandGrad(), border: 'none', borderRadius: '50%',
+        width: '34px', height: '34px', flexShrink: '0',
+        cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0',
+    }));
+    psSendBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M22 2L11 13" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/><path d="M22 2L15 22 11 13 2 9l20-7z" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    psSendBtn.addEventListener('click', ps_sendVisitorMessage);
+
+    psInputRow.appendChild(psInput);
+    psInputRow.appendChild(psSendBtn);
+    psConvo.appendChild(psInputRow);
+    panel.appendChild(psConvo);
+
     // ── Floating action button ───────────────────────────────────────────────
     var fab = el('div', { id: 'ps-fab' });
     fab.setAttribute('style', css({
@@ -272,6 +333,10 @@
     }));
     fab.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M20 2H4C2.9 2 2 2.9 2 4v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z" fill="#fff"/></svg>';
     fab.addEventListener('click', togglePanel);
+    fab.style.position = 'relative';
+    unreadBadge = el('div', { id: 'ps-unread-badge' });
+    unreadBadge.style.display = 'none';
+    fab.appendChild(unreadBadge);
     wrap.appendChild(fab);
 
     // ── Render initial message + quick replies ───────────────────────────────
@@ -317,7 +382,9 @@
 
         var choices = [
             { reply: 'like',       label: '👍  I like it' },
+            { reply: 'cost',       label: '💰  How much does it cost?' },
             { reply: 'change',     label: '✏️  I\'d change a few things' },
+            { reply: 'talk',       label: '💬  Something else, let\'s talk' },
             { reply: 'not_for_me', label: '🙅  Not for me' },
         ];
 
@@ -349,10 +416,16 @@
     }
 
     function handleReply(reply) {
-        if (reply === 'like') {
-            sendChatRequest('like', '');
+        if (reply === 'like' || reply === 'cost') {
+            sendChatRequest(reply, '');
+            ps_crispMirrorReply(reply, '');
+            ps_showConversationArea();
             closePanel();
             openSalesModal();
+        } else if (reply === 'talk') {
+            sendChatRequest('talk', '');
+            ps_crispMirrorReply('talk', '');
+            ps_showConversationArea();
         } else if (reply === 'change') {
             renderChangeForm();
         } else {
@@ -459,12 +532,12 @@
         priceAmount.textContent = PRICE_DISPLAY;
         var pricePer = el('div');
         pricePer.setAttribute('style', css({ fontSize: '13px', color: '#888', marginTop: '4px' }));
-        pricePer.textContent = 'per month · 12-month agreement';
+        pricePer.textContent = PRICE_TERMS;
         priceLeft.appendChild(priceAmount);
         priceLeft.appendChild(pricePer);
         var priceRight = el('div');
         priceRight.setAttribute('style', css({ fontSize: '12px', color: '#555e7a', textAlign: 'right', maxWidth: '140px' }));
-        priceRight.innerHTML = '✓ Live website<br>✓ AI lead response<br>✓ Ongoing support';
+        priceRight.innerHTML = OFFER_FEATURES.map(function (f) { return '✓ ' + f; }).join('<br>');
         priceBox.appendChild(priceLeft);
         priceBox.appendChild(priceRight);
         mBody.appendChild(priceBox);
@@ -610,6 +683,8 @@
                     not_for_me:  'Thanks for letting us know.',
                 };
                 panelBody.appendChild(messageBubble(confirmations[reply] || 'Thanks for your response.'));
+                ps_crispMirrorReply(reply, changeText);
+                ps_showConversationArea();
             } else {
                 submitted = false;
                 var errMsg = el('p');
@@ -624,12 +699,17 @@
     // ── Panel open/close ─────────────────────────────────────────────────────
 
     function openPanel() {
+        panelOpen   = true;
+        unreadCount = 0;
+        if (unreadBadge) { unreadBadge.style.display = 'none'; }
         panel.style.opacity       = '1';
         panel.style.transform     = 'translateY(0)';
         panel.style.pointerEvents = 'auto';
+        if (!crispInitialized && CRISP_WEBSITE_ID) { ps_initCrisp(); }
     }
 
     function closePanel() {
+        panelOpen = false;
         panel.style.opacity       = '0';
         panel.style.transform     = 'translateY(14px)';
         panel.style.pointerEvents = 'none';
@@ -637,6 +717,173 @@
 
     function togglePanel() {
         if (panel.style.opacity === '1') { closePanel(); } else { openPanel(); }
+    }
+
+    // ── Crisp Sales Chat — Option B (hidden SDK) ─────────────────────────────
+    // Crisp is the operator inbox and real-time transport. The ClickFuzz widget
+    // remains the only visitor-facing UI. Crisp's own widget is never shown.
+    // All Crisp code is isolated in try/catch so failures never affect the
+    // existing quick-reply, purchase, or form flows.
+
+    function ps_generateUUID() {
+        if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+            return crypto.randomUUID();
+        }
+        if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+            var a = new Uint8Array(16);
+            crypto.getRandomValues(a);
+            a[6] = (a[6] & 0x0f) | 0x40;
+            a[8] = (a[8] & 0x3f) | 0x80;
+            var h = Array.from(a, function (b) { return ('0' + b.toString(16)).slice(-2); });
+            return h.slice(0, 4).join('') + '-' + h.slice(4, 6).join('') + '-' +
+                   h.slice(6, 8).join('') + '-' + h.slice(8, 10).join('') + '-' + h.slice(10).join('');
+        }
+        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+            var r = Math.random() * 16 | 0;
+            return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+        });
+    }
+
+    function ps_getCrispVisitorId() {
+        // Keyed to first 16 chars of TOKEN so different previews don't share sessions.
+        // sessionStorage scope: same tab, cleared on tab/browser close.
+        // Two visitors opening the same preview in separate sessions get different IDs.
+        var key = 'ps_cv_' + TOKEN.slice(0, 16);
+        try {
+            var stored = sessionStorage.getItem(key);
+            if (stored && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(stored)) {
+                return stored;
+            }
+        } catch (e) {}
+        var id = ps_generateUUID();
+        try { sessionStorage.setItem(key, id); } catch (e) {}
+        return id;
+    }
+
+    function ps_initCrisp() {
+        if (crispInitialized || !CRISP_WEBSITE_ID) { return; }
+        crispInitialized = true;
+        try {
+            // CRISP_TOKEN_ID must be set before the SDK loads.
+            // Using sessionStorage-backed UUID ensures the same visitor keeps one
+            // conversation across page navigations while different visitors always
+            // get separate sessions.
+            window.CRISP_TOKEN_ID   = ps_getCrispVisitorId();
+            window.CRISP_WEBSITE_ID = CRISP_WEBSITE_ID;
+            window.$crisp = window.$crisp || [];
+
+            // Keep Crisp's own widget permanently hidden — we use the SDK only
+            window.$crisp.push(['do', 'chat:hide']);
+
+            // Operator reply handler — wired before SDK load so it queues correctly
+            window.$crisp.push(['on', 'message:received', function (data) {
+                try { ps_onCrispMessage(data); } catch (e) {}
+            }]);
+
+            // Visitor context — customer name and page title identify the lead
+            var pageTitle = (document.title || 'Website Preview').slice(0, 80);
+            window.$crisp.push(['set', 'user:nickname', [CUSTOMER_NAME || pageTitle]]);
+            var sessionData = [['preview_token', TOKEN.slice(0, 8)], ['page_title', pageTitle]];
+            if (CUSTOMER_NAME) { sessionData.push(['customer_name', CUSTOMER_NAME]); }
+            window.$crisp.push(['set', 'session:data', [sessionData]]);
+
+            var s = document.createElement('script');
+            s.src   = 'https://client.crisp.chat/l.js';
+            s.async = true;
+            s.onload = function () {
+                // Re-apply hide after SDK initialises in case it auto-shows
+                try { if (window.$crisp) { window.$crisp.push(['do', 'chat:hide']); } } catch (e) {}
+            };
+            (document.head || document.body).appendChild(s);
+        } catch (e) {}
+    }
+
+    function ps_onCrispMessage(data) {
+        if (!data || data.from === 'user') { return; }
+        if (data.type === 'note') { return; } // skip internal operator notes
+        var text = '';
+        if (typeof data.content === 'string') {
+            text = data.content.trim();
+        } else if (data.content && typeof data.content === 'object') {
+            text = String(data.content.text || data.content.value || '').trim();
+        }
+        if (!text) { return; }
+        ps_renderOperatorMessage(text);
+        if (!panelOpen) {
+            unreadCount++;
+            ps_updateUnreadBadge();
+        }
+    }
+
+    function ps_updateUnreadBadge() {
+        if (!unreadBadge) { return; }
+        if (unreadCount > 0) {
+            unreadBadge.textContent = unreadCount < 10 ? String(unreadCount) : '9+';
+            unreadBadge.style.display = 'flex';
+        } else {
+            unreadBadge.style.display = 'none';
+        }
+    }
+
+    function ps_showConversationArea() {
+        if (psConvoShown || !psConvo) { return; }
+        psConvoShown = true;
+        psConvo.style.display = 'block';
+    }
+
+    function ps_renderVisitorMessage(text) {
+        if (!psThread) { return; }
+        var row = el('div');
+        row.setAttribute('style', css({ display: 'flex', justifyContent: 'flex-end', marginBottom: '10px' }));
+        var bubble = el('div');
+        bubble.setAttribute('style', css({
+            background: brandSolid(), color: '#fff',
+            borderRadius: '12px 12px 0 12px',
+            padding: '10px 14px', maxWidth: '240px',
+            fontSize: '14px', lineHeight: '1.5',
+        }));
+        bubble.textContent = text;
+        row.appendChild(bubble);
+        psThread.appendChild(row);
+        psThread.scrollTop = psThread.scrollHeight;
+    }
+
+    function ps_renderOperatorMessage(text) {
+        if (!psThread) { return; }
+        psThread.appendChild(messageBubble(text));
+        psThread.scrollTop = psThread.scrollHeight;
+        ps_showConversationArea();
+    }
+
+    function ps_crispMirrorReply(reply, changeText) {
+        if (!CRISP_WEBSITE_ID || !window.$crisp) { return; }
+        try {
+            var labels = { like: '👍 I like it', cost: '💰 How much does it cost?', change: '✏️ I\'d change a few things', talk: '💬 Something else, let\'s talk', not_for_me: '🙅 Not for me' };
+            var label  = labels[reply] || reply;
+            var title  = (document.title || 'Website Preview').slice(0, 60);
+            var lines  = [];
+            if (CUSTOMER_NAME) { lines.push(CUSTOMER_NAME); }
+            lines.push(title, '', 'Visitor selected:', label);
+            if (reply === 'change' && changeText && changeText.trim()) {
+                lines.push('', 'Feedback:', changeText.trim());
+            }
+            window.$crisp.push(['do', 'message:send', ['text', lines.join('\n')]]);
+        } catch (e) {}
+    }
+
+    function ps_sendVisitorMessage() {
+        var input = document.getElementById('ps-chat-input');
+        if (!input) { return; }
+        var text = input.value.trim();
+        if (!text) { return; }
+        if (!CRISP_WEBSITE_ID) { return; } // no-op if Crisp not configured
+        input.value = '';
+        ps_renderVisitorMessage(text);
+        ps_showConversationArea();
+        if (window.$crisp) {
+            try { window.$crisp.push(['do', 'message:send', ['text', text]]); } catch (e) {}
+        }
+        input.focus();
     }
 
 }());

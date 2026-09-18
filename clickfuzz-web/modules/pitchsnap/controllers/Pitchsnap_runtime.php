@@ -23,6 +23,17 @@ class Pitchsnap_runtime extends CI_Controller
         $raw_video = get_option('pitchsnap_video_demo_url') ?: '';
         $video_embed_url = $raw_video ? $this->_normalize_video_url($raw_video) : '';
         $price_display = '$' . number_format((float)(get_option('pitchsnap_price') ?: '295.00'), 0, '.', ',');
+        $price_terms   = trim((string)(get_option('pitchsnap_price_terms') ?: 'per month · 12-month agreement'));
+        $offer_features = [
+            trim((string)(get_option('pitchsnap_offer_feature_1') ?: 'Live website')),
+            trim((string)(get_option('pitchsnap_offer_feature_2') ?: 'AI lead response')),
+            trim((string)(get_option('pitchsnap_offer_feature_3') ?: 'Ongoing support')),
+        ];
+        $crisp_website_id = '';
+        if (get_option('pitchsnap_crisp_enabled') === '1') {
+            $wid = trim((string) get_option('pitchsnap_crisp_website_id'));
+            if ($wid !== '') { $crisp_website_id = $wid; }
+        }
         require_once FCPATH . 'modules/pitchsnap/features/feature_registry.php';
         $published_runtime_features = clickfuzz_web_published_runtime_features();
         ob_start();
