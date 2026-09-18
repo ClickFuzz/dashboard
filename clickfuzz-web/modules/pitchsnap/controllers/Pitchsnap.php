@@ -1341,10 +1341,21 @@ class Pitchsnap extends AdminController
             $new_website = $this->pitchsnap_model->get($new_id);
 
             if (!function_exists('clickfuzz_web_runtime_script_tag')) { require_once FCPATH . 'modules/pitchsnap/pitchsnap.php'; }
+            // Extract primary color before stripping the old tag
+            $_edit_color = '';
+            if (preg_match('/<script[^>]+pitchsnap\/runtime\.js[^>]*\bdata-primary-color=["\']([ -~]{1,20})["\'"][^>]*>/i', $html, $_em)) {
+                $_c = trim($_em[1]);
+                if (preg_match('/^#[0-9A-Fa-f]{3}$|^#[0-9A-Fa-f]{6}$/', $_c)) { $_edit_color = $_c; }
+            }
+            $_edit_customer = '';
+            if (!empty($website->lead_id)) {
+                $_edit_lead = $this->db->select('name')->where('id', (int) $website->lead_id)->get(db_prefix() . 'leads')->row();
+                if ($_edit_lead && !empty($_edit_lead->name)) { $_edit_customer = $_edit_lead->name; }
+            }
             // Strip existing runtime tag (carries old preview_token) and re-inject with N+1 token
             $html = preg_replace('/<script[^>]+pitchsnap\/runtime\.js[^>]*>\s*<\/script>/i', '', $html);
             $site   = $this->pitchsnap_model->get_site_by_website_id($id);
-            $widget = clickfuzz_web_runtime_script_tag($new_website->preview_token, $site ? $site->site_token : '');
+            $widget = clickfuzz_web_runtime_script_tag($new_website->preview_token, $site ? $site->site_token : '', $_edit_color, '', $_edit_customer);
             if (stripos($html, '</body>') !== false) { $html = str_ireplace('</body>', $widget . "\n</body>", $html); }
             else { $html .= "\n" . $widget; }
 

@@ -495,16 +495,44 @@
                 height: '0', overflow: 'hidden',
                 borderRadius: '12px', marginBottom: '22px', background: '#000',
             }));
-            var iframe = el('iframe');
-            iframe.setAttribute('src', VIDEO_URL + '?autoplay=1&mute=1');
-            iframe.setAttribute('frameborder', '0');
-            iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
-            iframe.setAttribute('allowfullscreen', '');
-            iframe.setAttribute('style', css({
-                position: 'absolute', top: '0', left: '0',
-                width: '100%', height: '100%', border: '0',
+
+            var _ytMatch = VIDEO_URL.match(/(?:youtube\.com\/embed\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+            var _ytThumb = _ytMatch ? 'https://img.youtube.com/vi/' + _ytMatch[1] + '/maxresdefault.jpg' : '';
+
+            var poster = el('div');
+            poster.setAttribute('style', css({
+                position: 'absolute', top: '0', left: '0', width: '100%', height: '100%',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                cursor: 'pointer',
+                backgroundImage: _ytThumb ? 'url(' + _ytThumb + ')' : 'none',
+                backgroundSize: 'cover', backgroundPosition: 'center',
             }));
-            videoWrap.appendChild(iframe);
+            var playBtn = el('div');
+            playBtn.setAttribute('style', css({
+                width: '72px', height: '72px', borderRadius: '50%',
+                background: 'rgba(255,255,255,0.92)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                boxShadow: '0 4px 24px rgba(0,0,0,0.45)',
+                transition: 'transform 0.15s ease, background 0.15s ease',
+            }));
+            playBtn.innerHTML = '<svg width="28" height="28" viewBox="0 0 24 24"><polygon points="6,3 20,12 6,21" fill="#111"/></svg>';
+            poster.appendChild(playBtn);
+            poster.addEventListener('mouseenter', function() { playBtn.style.transform = 'scale(1.1)'; playBtn.style.background = '#fff'; });
+            poster.addEventListener('mouseleave', function() { playBtn.style.transform = ''; playBtn.style.background = 'rgba(255,255,255,0.92)'; });
+            poster.addEventListener('click', function() {
+                var iframe = el('iframe');
+                iframe.setAttribute('src', VIDEO_URL + '?autoplay=1&controls=0&modestbranding=1&rel=0');
+                iframe.setAttribute('frameborder', '0');
+                iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
+                iframe.setAttribute('allowfullscreen', '');
+                iframe.setAttribute('style', css({
+                    position: 'absolute', top: '0', left: '0',
+                    width: '100%', height: '100%', border: '0',
+                }));
+                videoWrap.removeChild(poster);
+                videoWrap.appendChild(iframe);
+            });
+            videoWrap.appendChild(poster);
             mBody.appendChild(videoWrap);
         }
 
