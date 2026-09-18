@@ -47,6 +47,14 @@ function clickfuzz_web_cron_run()
                 ? $website->provider
                 : (get_option('pitchsnap_primary_provider') ?: 'manus');
 
+            // Intake images require multimodal — force Anthropic regardless of configured provider
+            $has_intake_images = !empty($website->intake_logo_path)
+                || !empty($website->intake_image_paths)
+                || !empty($website->intake_inspiration_paths);
+            if ($has_intake_images) {
+                $provider_name = 'anthropic';
+            }
+
             $generator = new Pitchsnap_generator($provider_name);
 
             $lead = null;
@@ -58,9 +66,33 @@ function clickfuzz_web_cron_run()
             }
 
             // Normalize source package — select guardrail profile by provider.
-            $source_url     = ($lead && !empty($lead->website)) ? $lead->website : ($website->original_url ?? '');
-            $guardrails     = clickfuzz_web_guardrail_profile($provider_name);
-            $source_content = !empty($source_url) ? clickfuzz_web_fetch_source($source_url, $guardrails) : '';
+            $source_url = ($lead && !empty($lead->website)) ? $lead->website : ($website->original_url ?? '');
+            $guardrails = clickfuzz_web_guardrail_profile($provider_name);
+
+            // Build intake asset overrides (logo + images injected into source package)
+            $intake_overrides = [];
+            if (!empty($website->intake_logo_path)) {
+                $intake_overrides['logo_url'] = $website->intake_logo_path;
+            }
+            if (!empty($website->intake_image_paths)) {
+                $_intake_imgs = json_decode($website->intake_image_paths, true);
+                if (is_array($_intake_imgs) && !empty($_intake_imgs)) {
+                    $intake_overrides['image_urls'] = $_intake_imgs;
+                }
+            }
+            if (!empty($website->intake_inspiration_paths)) {
+                $_intake_insps = json_decode($website->intake_inspiration_paths, true);
+                if (is_array($_intake_insps) && !empty($_intake_insps)) {
+                    $intake_overrides['inspiration_urls'] = $_intake_insps;
+                }
+            }
+
+            // Collect local file paths for multimodal API call (Anthropic only; empty for Manus)
+            $intake_img_paths = $has_intake_images
+                ? clickfuzz_web_collect_intake_image_paths($website)
+                : [];
+
+            $source_content = !empty($source_url) ? clickfuzz_web_fetch_source($source_url, $guardrails, $intake_overrides) : '';
 
             // Read Vertical from the lead's custom field; fall back to redesign's stored value
             $vertical = $website->vertical ?? 'Local Business';
@@ -114,6 +146,7 @@ function clickfuzz_web_cron_run()
                     : clickfuzz_web_default_prompt();
             }
             $rendered = clickfuzz_web_assemble_site_prompt($template, $prompt_data);
+            $rendered = clickfuzz_web_append_intake_assets($rendered, $website);
 
             if ($generator->is_async()) {
                 // Always enforce static HTML requirement in the Manus brief, regardless of
@@ -122,7 +155,6 @@ function clickfuzz_web_cron_run()
                     $rendered .= "\n\n" . clickfuzz_web_manus_static_output_requirement();
                 }
             }
-
             $CI->pitchsnap_model->save_generation_prompt($website->id, $rendered);
 
             if ($generator->is_async()) {
@@ -146,13 +178,14 @@ function clickfuzz_web_cron_run()
                     if ($generator->is_quota_error($error) && $fallback === 'anthropic') {
                         // Auto-fallback to Anthropic on quota exhaustion
                         // Fetch source content with full Anthropic guardrail profile
-                        $fb_source  = clickfuzz_web_fetch_source($website->original_url ?? '', clickfuzz_web_guardrail_profile('anthropic'));
+                        $fb_source  = clickfuzz_web_fetch_source($website->original_url ?? '', clickfuzz_web_guardrail_profile('anthropic'), $intake_overrides);
                         $fb_data    = array_merge($prompt_data, ['source_content' => $fb_source]);
                         $fb_template = get_option('pitchsnap_generation_prompt');
                         if (empty(trim((string) $fb_template))) {
                             $fb_template = clickfuzz_web_default_prompt();
                         }
                         $fb_rendered = clickfuzz_web_assemble_site_prompt($fb_template, $fb_data);
+                        $fb_rendered = clickfuzz_web_append_intake_assets($fb_rendered, $website);
                         $CI->pitchsnap_model->save_generation_prompt($website->id, $fb_rendered);
                         $fb_gen    = new Pitchsnap_generator('anthropic');
                         $fb_result = $fb_gen->generate($fb_rendered);
@@ -190,7 +223,7 @@ function clickfuzz_web_cron_run()
                 }
             } else {
                 // ----- Anthropic sync path -----
-                $result = $generator->generate($rendered);
+                $result = $generator->generate($rendered, $intake_img_paths);
 
                 if ($result['success']) {
                     $html = $result['result'];

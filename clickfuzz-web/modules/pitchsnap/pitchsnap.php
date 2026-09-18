@@ -178,7 +178,7 @@ function clickfuzz_web_add_menu_items()
 function clickfuzz_web_db_upgrade()
 {
     // Version gate: skip all schema/settings checks once already up to date.
-    if ((int) get_option('pitchsnap_db_version') >= 49) {
+    if ((int) get_option('pitchsnap_db_version') >= 51) {
         return;
     }
 
@@ -1826,11 +1826,27 @@ function clickfuzz_web_db_upgrade()
         }
     }
 
+    // v51: intake-supplied assets, inspiration materials, and custom prompt on redesigns table
+    $t51 = db_prefix() . 'pitchsnap_redesigns';
+    if ($CI->db->table_exists($t51)) {
+        $v51_cols = [
+            'intake_logo_path'         => "ALTER TABLE `{$t51}` ADD COLUMN `intake_logo_path` VARCHAR(500) DEFAULT NULL",
+            'intake_image_paths'       => "ALTER TABLE `{$t51}` ADD COLUMN `intake_image_paths` TEXT DEFAULT NULL",
+            'intake_inspiration_paths' => "ALTER TABLE `{$t51}` ADD COLUMN `intake_inspiration_paths` TEXT DEFAULT NULL",
+            'intake_custom_prompt'     => "ALTER TABLE `{$t51}` ADD COLUMN `intake_custom_prompt` TEXT DEFAULT NULL",
+        ];
+        foreach ($v51_cols as $col => $sql) {
+            if (!$CI->db->field_exists($col, $t51)) {
+                $CI->db->query($sql);
+            }
+        }
+    }
+
     // Mark schema as current so this function is a no-op on future requests
     if (!get_option('pitchsnap_db_version')) {
-        add_option('pitchsnap_db_version', '50');
+        add_option('pitchsnap_db_version', '51');
     } else {
-        update_option('pitchsnap_db_version', '50');
+        update_option('pitchsnap_db_version', '51');
     }
 }
 
