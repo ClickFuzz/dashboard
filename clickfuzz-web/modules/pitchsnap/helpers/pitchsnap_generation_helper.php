@@ -157,7 +157,7 @@ function clickfuzz_web_deploy_preview($preview_token, $html)
  * Build the canonical ClickFuzz Web runtime script tag.
  * $mode: 'published' for live sites, '' for previews (omits data-site-mode).
  */
-function clickfuzz_web_runtime_script_tag($preview_token, $site_token = '', $primary_color = '', $mode = '')
+function clickfuzz_web_runtime_script_tag($preview_token, $site_token = '', $primary_color = '', $mode = '', $customer_name = '')
 {
     $tag = '<script src="https://clickfuzz.com/dashboard/pitchsnap/runtime.js"'
          . ' data-redesign-token="' . htmlspecialchars($preview_token, ENT_QUOTES, 'UTF-8') . '"';
@@ -169,6 +169,10 @@ function clickfuzz_web_runtime_script_tag($preview_token, $site_token = '', $pri
     }
     if ($primary_color && preg_match('/^#[0-9A-Fa-f]{3}$|^#[0-9A-Fa-f]{6}$/', $primary_color)) {
         $tag .= ' data-primary-color="' . htmlspecialchars($primary_color, ENT_QUOTES, 'UTF-8') . '"';
+    }
+    $customer_name = trim((string) $customer_name);
+    if ($customer_name !== '') {
+        $tag .= ' data-customer-name="' . htmlspecialchars($customer_name, ENT_QUOTES, 'UTF-8') . '"';
     }
     $tag .= '></script>';
     return $tag;
@@ -1673,10 +1677,18 @@ function clickfuzz_web_validate_manus_static($html)
 function clickfuzz_web_finalize_generated_html($html, $website, $primary_color = '')
 {
     $ps_site = clickfuzz_web_ensure_site($website->id, $website->lead_id ?? null);
+    $customer_name = '';
+    if (!empty($website->lead_id)) {
+        $CI =& get_instance();
+        $lead = $CI->db->select('name')->where('id', (int) $website->lead_id)->get(db_prefix() . 'leads')->row();
+        if ($lead && !empty($lead->name)) { $customer_name = $lead->name; }
+    }
     $widget  = clickfuzz_web_runtime_script_tag(
         $website->preview_token,
         $ps_site ? $ps_site->site_token : '',
-        $primary_color
+        $primary_color,
+        '',
+        $customer_name
     );
 
     if (stripos($html, '</body>') !== false) {
