@@ -1178,9 +1178,11 @@ function clickfuzz_web_fetch_source($url, array $guardrails = [], array $intake_
     // Brand color extraction — deterministic CSS/theme signals first; confirmed logo as fallback.
     // Runs on raw HTML pages (before text extraction strips styles).
     // Independent of the ambiguous-image vision pipeline.
-    $_brand_api_key = function_exists('get_option') ? (get_option('pitchsnap_anthropic_api_key') ?: '') : '';
-    $_brand_logo    = $logo_discovery ? $logo_discovery['url'] : null;
-    $brand_colors   = clickfuzz_web_extract_brand_colors($pages, $_brand_logo, $_brand_api_key);
+    $_brand_api_key   = function_exists('get_option') ? (get_option('pitchsnap_anthropic_api_key') ?: '') : '';
+    $_brand_logo      = $logo_discovery ? $logo_discovery['url'] : null;
+    $_force_logo_vis  = !empty($logo_discovery['client_provided']);
+    $_inspiration_urls = $intake_overrides['inspiration_urls'] ?? [];
+    $brand_colors     = clickfuzz_web_extract_brand_colors($pages, $_brand_logo, $_brand_api_key, $_force_logo_vis, $_inspiration_urls);
 
     // Extract and merge text from all pages
     $page_texts = [];
@@ -2183,7 +2185,7 @@ function clickfuzz_web_css_target_in_html($selector, $html)
     return true;
 }
 
-function clickfuzz_web_extract_brand_colors(array $pages, $logo_url = null, $api_key = '')
+function clickfuzz_web_extract_brand_colors(array $pages, $logo_url = null, $api_key = '', $force_logo_vision = false, array $inspiration_urls = [])
 {
     $scores  = [];  // normalized_hex => int score
     $context = [];  // normalized_hex => string[]
@@ -2365,22 +2367,24 @@ function clickfuzz_web_extract_brand_colors(array $pages, $logo_url = null, $api
         elseif ($top[0] >= 3)  $confidence = 'medium';
     }
 
-    // ── Phase B: Logo vision fallback ─────────────────────────────────────────
-    // Only when Phase A is insufficient AND a confirmed logo is available.
-    // Completely independent of the ambiguous-image candidate pipeline.
+    // ── Phase B: Logo vision ──────────────────────────────────────────────────
+    // Runs as a fallback when Phase A confidence is low, OR always when
+    // $force_logo_vision is true (client-provided logo — authoritative source).
     // $logo_raw receives ALL logo colors (including near-neutrals) for visual character analysis.
     // Only non-neutral logo colors contribute to brand confidence and primary/accent selection.
     $logo_vision_used = false;
     $logo_raw         = [];
     $logo_font_style  = '';
-    if ($confidence === 'low' && $logo_url && $api_key) {
+    if (($confidence === 'low' || $force_logo_vision) && $logo_url && $api_key) {
         $_logo_vision    = clickfuzz_web_logo_color_vision($logo_url, $api_key);
         $logo_raw        = $_logo_vision['colors']       ?? [];
         $logo_font_style = $_logo_vision['heading_font'] ?? '';
+        // Client-provided logo: higher weight so it outranks scraped CSS signals
+        $_logo_score = $force_logo_vision ? 10 : 4;
         foreach ($logo_raw as $hex) {
-            if (clickfuzz_web_is_neutral_color($hex)) continue; // skip neutrals for confidence
-            $filtered[$hex] = ($filtered[$hex] ?? 0) + 4;
-            $context[$hex][] = 'confirmed logo';
+            if (clickfuzz_web_is_neutral_color($hex)) continue;
+            $filtered[$hex] = ($filtered[$hex] ?? 0) + $_logo_score;
+            $context[$hex][] = $force_logo_vision ? 'client-provided logo' : 'confirmed logo';
         }
         $logo_for_confidence = array_filter($logo_raw, static function ($h) {
             return !clickfuzz_web_is_neutral_color($h);
@@ -2389,10 +2393,29 @@ function clickfuzz_web_extract_brand_colors(array $pages, $logo_url = null, $api
             arsort($filtered);
             $top = array_values($filtered);
             if (!empty($top) && $top[0] >= 4) {
-                $confidence       = 'medium';
+                // Client-provided logo is authoritative — always high confidence
+                $confidence       = $force_logo_vision ? 'high' : 'medium';
                 $logo_vision_used = true;
             }
         }
+    }
+
+    // ── Phase C: Inspiration material colors (supplementary) ──────────────────
+    // Client-provided inspiration images contribute low-weight color signals.
+    // Empty api_key skips the font-style Haiku call inside logo_color_vision.
+    if (!empty($inspiration_urls)) {
+        $_img_exts = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
+        foreach ($inspiration_urls as $_ins_url) {
+            $_ext = strtolower(pathinfo(parse_url($_ins_url, PHP_URL_PATH), PATHINFO_EXTENSION));
+            if (!in_array($_ext, $_img_exts, true)) continue; // skip PDFs and non-images
+            $_ins = clickfuzz_web_logo_color_vision($_ins_url, ''); // '' = GD only, no Haiku call
+            foreach ($_ins['colors'] as $_hex) {
+                if (clickfuzz_web_is_neutral_color($_hex)) continue;
+                $filtered[$_hex] = ($filtered[$_hex] ?? 0) + 2;
+                $context[$_hex][] = 'inspiration material';
+            }
+        }
+        arsort($filtered);
     }
 
     // ── Select primary and accent ─────────────────────────────────────────────

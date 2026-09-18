@@ -80,6 +80,12 @@ function clickfuzz_web_cron_run()
                     $intake_overrides['image_urls'] = $_intake_imgs;
                 }
             }
+            if (!empty($website->intake_inspiration_paths)) {
+                $_intake_insps = json_decode($website->intake_inspiration_paths, true);
+                if (is_array($_intake_insps) && !empty($_intake_insps)) {
+                    $intake_overrides['inspiration_urls'] = $_intake_insps;
+                }
+            }
 
             // Collect local file paths for multimodal API call (Anthropic only; empty for Manus)
             $intake_img_paths = $has_intake_images
