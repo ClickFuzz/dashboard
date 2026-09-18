@@ -104,8 +104,23 @@ function clickfuzz_web_export_wordpress_site($website_id)
         }
     }
 
+    // ── Build published runtime tag ──────────────────────────────────────────
+    $ps_site = $CI->pitchsnap_model->get_site_by_website_id($website_id);
+    $_wp_color = '';
+    if (preg_match('/<script[^>]+pitchsnap\/runtime\.js[^>]*\bdata-primary-color=["\']([ -~]{1,20})["\'"][^>]*>/i', $html, $_wm)) {
+        $_c = trim($_wm[1]);
+        if (preg_match('/^#[0-9A-Fa-f]{3}$|^#[0-9A-Fa-f]{6}$/', $_c)) { $_wp_color = $_c; }
+    }
+    if (!function_exists('clickfuzz_web_runtime_script_tag')) { require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php'; }
+    $wp_runtime_tag = clickfuzz_web_runtime_script_tag(
+        $website->preview_token,
+        $ps_site ? $ps_site->site_token : '',
+        $_wp_color,
+        'published'
+    );
+
     // ── Build theme files ────────────────────────────────────────────────────
-    $build = _cfw_wp_build_theme($parts, $site_slug, $theme_slug, $theme_name, $theme_dir, $has_footer_nav, $logo_info);
+    $build = _cfw_wp_build_theme($parts, $site_slug, $theme_slug, $theme_name, $theme_dir, $has_footer_nav, $logo_info, $wp_runtime_tag);
     if (!$build['success']) {
         _cfw_wp_rm_dir($workspace);
         return _cfw_wp_err('Theme build failed: ' . $build['error']);
@@ -275,6 +290,8 @@ function _cfw_wp_parse_html($html)
         $result['warnings'][] = 'ClickFuzz runtime script removed. Re-integrate lead capture on WordPress separately.';
         $html = str_ireplace($m[0], '', $html);
     }
+    // Strip any unresolved {{pitchsnap_runtime}} placeholder the AI may have emitted
+    $html = str_replace('{{pitchsnap_runtime}}', '', $html);
 
     // ── CLICKFUZZ_ONBOARDING marker → iframe embed code ─────────────────────
     if (strpos($html, '<!-- CLICKFUZZ_ONBOARDING -->') !== false) {
@@ -1117,7 +1134,7 @@ function _cfw_wp_inject_nav_menu_no_ul($header_html)
 /**
  * Write all WordPress classic theme files into $theme_dir.
  */
-function _cfw_wp_build_theme($parts, $site_slug, $theme_slug, $theme_name, $theme_dir, $has_footer_nav = false, $logo_info = null)
+function _cfw_wp_build_theme($parts, $site_slug, $theme_slug, $theme_name, $theme_dir, $has_footer_nav = false, $logo_info = null, $runtime_tag = '')
 {
     // ── style.css ────────────────────────────────────────────────────────────
     $style_css = <<<CSS
@@ -1174,7 +1191,7 @@ CSS;
         $footer_logo = _cfw_wp_detect_footer_logo($footer_html_injected, $logo_info['src']);
         $footer_html_injected = _cfw_wp_inject_custom_logo($footer_html_injected, $footer_logo);
     }
-    $footer_php = _cfw_wp_render_footer($footer_html_injected);
+    $footer_php = _cfw_wp_render_footer($footer_html_injected, $runtime_tag);
     if (!_cfw_wp_write_file($theme_dir . '/footer.php', $footer_php)) {
         return _cfw_wp_err('Could not write footer.php.');
     }
@@ -1321,10 +1338,11 @@ function _cfw_wp_render_header($visual_header_html)
 PHP;
 }
 
-function _cfw_wp_render_footer($visual_footer_html)
+function _cfw_wp_render_footer($visual_footer_html, $runtime_tag = '')
 {
+    $runtime_line = $runtime_tag ? "\n" . $runtime_tag : '';
     return <<<PHP
-{$visual_footer_html}
+{$visual_footer_html}{$runtime_line}
 <?php wp_footer(); ?>
 </body>
 </html>
