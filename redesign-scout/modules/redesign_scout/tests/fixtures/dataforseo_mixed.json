@@ -1,0 +1,22 @@
+{
+  "status_code": 20000,
+  "status_message": "Ok.",
+  "tasks": [
+    {
+      "status_code": 20000,
+      "status_message": "Ok.",
+      "result": [
+        {
+          "items": [
+            {"type": "paid", "rank_group": 1, "rank_absolute": 1, "title": "Ad", "url": "https://ads.example/"},
+            {"type": "organic", "rank_group": 1, "rank_absolute": 2, "title": "Legacy HVAC", "url": "https://legacyhvac.example/services"},
+            {"type": "local_pack", "rank_group": 1, "rank_absolute": 3, "title": "Map result", "url": "https://maps.example/"},
+            {"type": "organic", "rank_group": 2, "rank_absolute": 4, "title": "Modern Comfort", "url": "https://moderncomfort.example/"},
+            {"type": "people_also_ask", "rank_group": 1, "rank_absolute": 5, "title": "SERP feature"},
+            {"type": "organic", "rank_group": 11, "rank_absolute": 16, "title": "Eleventh Organic", "url": "https://eleventh.example/"}
+          ]
+        }
+      ]
+    }
+  ]
+}
