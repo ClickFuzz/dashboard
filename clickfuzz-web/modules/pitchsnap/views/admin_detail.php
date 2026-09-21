@@ -54,6 +54,9 @@
                 <a href="#tab-overview" role="tab" data-toggle="tab">Overview</a>
             </li>
             <li role="presentation">
+                <a href="#tab-generation" role="tab" data-toggle="tab">Generation</a>
+            </li>
+            <li role="presentation">
                 <a href="#tab-pages" role="tab" data-toggle="tab">Website</a>
             </li>
             <li role="presentation">
@@ -85,6 +88,8 @@
         <div class="tab-content" style="padding-top:20px;">
 
             <?php include __DIR__ . '/admin_detail/tab_overview.php'; ?>
+
+            <?php include __DIR__ . '/admin_detail/tab_generation.php'; ?>
 
             <?php include __DIR__ . '/admin_detail/tab_pages.php'; ?>
 

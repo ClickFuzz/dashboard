@@ -84,14 +84,14 @@
                         </div>
 
                         <div class="form-group">
-                            <label for="pitchsnap_manus_prompt">Manus Generation Prompt</label>
+                            <label for="pitchsnap_manus_prompt">Manus — Redesign Prompt</label>
                             <textarea name="pitchsnap_manus_prompt"
                                       id="pitchsnap_manus_prompt"
                                       class="form-control"
                                       rows="28"
                                       style="font-family: monospace; font-size: 12px;"><?php echo e(get_option('pitchsnap_manus_prompt')); ?></textarea>
                             <p class="text-muted" style="margin-top:6px;font-size:12px;">
-                                Supported placeholders:
+                                Redesign mode placeholders:
                                 <code>{{business_name}}</code>
                                 <code>{{website_url}}</code>
                                 <code>{{email}}</code>
@@ -102,6 +102,23 @@
                                 <code>{{vertical}}</code>
                                 <code>{{source_content}}</code>
                                 <code>{{preview_token}}</code>
+                            </p>
+                        </div>
+
+                        <div class="form-group" style="margin-top:16px;">
+                            <label for="pitchsnap_nd_manus_prompt">Manus — New Design Prompt</label>
+                            <textarea name="pitchsnap_nd_manus_prompt"
+                                      id="pitchsnap_nd_manus_prompt"
+                                      class="form-control"
+                                      rows="18"
+                                      style="font-family: monospace; font-size: 12px;"><?php echo e(get_option('pitchsnap_nd_manus_prompt')); ?></textarea>
+                            <p class="text-muted" style="margin-top:6px;font-size:12px;">
+                                Used when generation mode is <strong>New Design</strong> with the Manus provider.
+                                Placeholders: <code>{{nd_business_name}}</code> <code>{{nd_phone}}</code> <code>{{nd_email}}</code>
+                                <code>{{nd_address}}</code> <code>{{nd_service_area}}</code> <code>{{nd_services}}</code>
+                                <code>{{nd_context}}</code> <code>{{nd_instructions}}</code> <code>{{nd_source_content}}</code>
+                                <code>{{vertical}}</code> <code>ND_CORE_RULES_PLACEHOLDER</code> <code>CORE_GENERATION_RULES_PLACEHOLDER</code>
+                                Leave blank to use the built-in default.
                             </p>
                         </div>
 
@@ -140,14 +157,14 @@
                         </div>
 
                         <div class="form-group">
-                            <label for="pitchsnap_generation_prompt">Anthropic Generation Prompt</label>
+                            <label for="pitchsnap_generation_prompt">Anthropic — Redesign Prompt</label>
                             <textarea name="pitchsnap_generation_prompt"
                                       id="pitchsnap_generation_prompt"
                                       class="form-control"
                                       rows="16"
                                       style="font-family: monospace; font-size: 12px;"><?php echo e(get_option('pitchsnap_generation_prompt')); ?></textarea>
                             <p class="text-muted" style="margin-top:6px;font-size:12px;">
-                                Supported placeholders:
+                                Redesign mode placeholders:
                                 <code>{{business_name}}</code>
                                 <code>{{website_url}}</code>
                                 <code>{{email}}</code>
@@ -158,6 +175,24 @@
                                 <code>{{vertical}}</code>
                                 <code>{{source_content}}</code>
                                 <code>{{preview_token}}</code>
+                            </p>
+                        </div>
+
+                        <div class="form-group" style="margin-top:16px;">
+                            <label for="pitchsnap_nd_generation_prompt">Anthropic — New Design Prompt</label>
+                            <textarea name="pitchsnap_nd_generation_prompt"
+                                      id="pitchsnap_nd_generation_prompt"
+                                      class="form-control"
+                                      rows="18"
+                                      style="font-family: monospace; font-size: 12px;"><?php echo e(get_option('pitchsnap_nd_generation_prompt')); ?></textarea>
+                            <p class="text-muted" style="margin-top:6px;font-size:12px;">
+                                Used when generation mode is <strong>New Design</strong> with the Anthropic provider.
+                                Placeholders: <code>{{nd_business_name}}</code> <code>{{nd_phone}}</code> <code>{{nd_email}}</code>
+                                <code>{{nd_address}}</code> <code>{{nd_service_area}}</code> <code>{{nd_services}}</code>
+                                <code>{{nd_context}}</code> <code>{{nd_instructions}}</code> <code>{{vertical}}</code>
+                                <code>ND_CORE_RULES_PLACEHOLDER</code> <code>ND_IMAGES_PLACEHOLDER</code>
+                                (images are injected at <code>ND_IMAGES_PLACEHOLDER</code> for multimodal generation).
+                                Leave blank to use the built-in default.
                             </p>
                         </div>
 

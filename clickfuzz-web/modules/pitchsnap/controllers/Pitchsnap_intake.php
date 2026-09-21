@@ -42,11 +42,15 @@ class Pitchsnap_intake extends CI_Controller
             $errors[] = 'Email address is not valid.';
         }
 
+        $is_new_site = ($post['is_new_site'] ?? '0') === '1';
+
         $website = trim($post['website'] ?? '');
-        if ($website === '') {
-            $errors[] = 'Current website URL is required.';
-        } elseif (!$this->_is_valid_url($website)) {
-            $errors[] = 'Website must be a valid http or https URL (e.g. https://example.com).';
+        if (!$is_new_site) {
+            if ($website === '') {
+                $errors[] = 'Current website URL is required.';
+            } elseif (!$this->_is_valid_url($website)) {
+                $errors[] = 'Website must be a valid http or https URL (e.g. https://example.com).';
+            }
         }
 
         $phone = trim($post['phone'] ?? '');
@@ -145,7 +149,7 @@ class Pitchsnap_intake extends CI_Controller
         $lead_data = [
             'name'        => $name,
             'company'     => $company,
-            'website'     => $website,
+            'website'     => $is_new_site ? '' : $website,
             'email'       => $email,
             'phonenumber' => $phone,
             'description' => $description,
@@ -167,7 +171,7 @@ class Pitchsnap_intake extends CI_Controller
 
         $website_data = [
             'lead_id'             => $lead_id,
-            'original_url'        => $website,
+            'original_url'        => $is_new_site ? '' : $website,
             'vertical'            => $effective_vertical,
             'status'              => 'pending_generation',
             'intake_role'         => $role,
@@ -175,6 +179,9 @@ class Pitchsnap_intake extends CI_Controller
             'intake_improvement'  => $improvement,
             'addedfrom'           => 0,
         ];
+        if ($is_new_site) {
+            $website_data['generation_mode'] = 'new_design';
+        }
 
         $website_id = $this->pitchsnap_model->create($website_data);
 
@@ -188,79 +195,105 @@ class Pitchsnap_intake extends CI_Controller
         }
 
         // Handle optional file uploads and custom prompt
+        if (!function_exists('clickfuzz_web_ensure_site')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
+        }
+        if (!function_exists('clickfuzz_web_media_dir')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_media_helper.php';
+        }
+
+        // Ensure the site entity exists so media can be attached immediately
+        $site = clickfuzz_web_ensure_site($website_id, $lead_id);
+
         $allowed_exts  = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
         $allowed_mimes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
         $max_bytes     = 5 * 1024 * 1024;
-        $upload_dir    = FCPATH . 'uploads/ps_intake/' . $website_id . '/';
-
-        if (!is_dir($upload_dir)) {
-            @mkdir($upload_dir, 0755, true);
-        }
 
         $upload_update = [];
 
-        // Logo (single file)
-        $logo_file = $_FILES['intake_logo'] ?? null;
-        if ($logo_file && $logo_file['error'] === UPLOAD_ERR_OK) {
-            $ext  = strtolower(pathinfo($logo_file['name'], PATHINFO_EXTENSION));
-            $mime = function_exists('mime_content_type') ? @mime_content_type($logo_file['tmp_name']) : '';
-            if (in_array($ext, $allowed_exts, true) && in_array($mime, $allowed_mimes, true) && $logo_file['size'] <= $max_bytes) {
-                $dest = $upload_dir . 'logo.' . $ext;
-                if (move_uploaded_file($logo_file['tmp_name'], $dest)) {
-                    $upload_update['intake_logo_path'] = base_url('uploads/ps_intake/' . $website_id . '/logo.' . $ext);
+        if ($site) {
+            $media_dir = clickfuzz_web_media_dir($site->id);
+            if (!is_dir($media_dir)) {
+                @mkdir($media_dir, 0755, true);
+            }
+
+            $save_to_media = function($tmp_name, $orig_name, $ext, $mime, $size, $category, $description) use ($site) {
+                $filename = bin2hex(random_bytes(16)) . '.' . $ext;
+                $dest     = clickfuzz_web_media_dir($site->id) . '/' . $filename;
+                if (!move_uploaded_file($tmp_name, $dest)) { return false; }
+                $CI =& get_instance();
+                $CI->pitchsnap_model->create_media($site->id, [
+                    'filename'          => $filename,
+                    'original_filename' => $orig_name,
+                    'title'             => pathinfo($orig_name, PATHINFO_FILENAME),
+                    'description'       => $description,
+                    'category'          => $category,
+                    'mime_type'         => $mime,
+                    'file_size'         => $size,
+                ]);
+                return true;
+            };
+
+            // Logo (single image) → category: logo, description: intake_logo
+            $logo_file = $_FILES['intake_logo'] ?? null;
+            if ($logo_file && $logo_file['error'] === UPLOAD_ERR_OK) {
+                $ext  = strtolower(pathinfo($logo_file['name'], PATHINFO_EXTENSION));
+                $mime = function_exists('mime_content_type') ? @mime_content_type($logo_file['tmp_name']) : '';
+                if (in_array($ext, $allowed_exts, true) && in_array($mime, $allowed_mimes, true) && $logo_file['size'] <= $max_bytes) {
+                    $save_to_media($logo_file['tmp_name'], $logo_file['name'], $ext, $mime, $logo_file['size'], 'logo', 'intake_logo');
+                }
+            }
+
+            // Business photos (up to 5) → category: general, description: intake_photo
+            $img_files = $_FILES['intake_images'] ?? null;
+            if ($img_files && is_array($img_files['tmp_name'])) {
+                $n = min(count($img_files['tmp_name']), 5);
+                for ($i = 0; $i < $n; $i++) {
+                    if ($img_files['error'][$i] !== UPLOAD_ERR_OK) { continue; }
+                    $ext  = strtolower(pathinfo($img_files['name'][$i], PATHINFO_EXTENSION));
+                    $mime = function_exists('mime_content_type') ? @mime_content_type($img_files['tmp_name'][$i]) : '';
+                    if (!in_array($ext, $allowed_exts, true) || !in_array($mime, $allowed_mimes, true)) { continue; }
+                    if ($img_files['size'][$i] > $max_bytes) { continue; }
+                    $save_to_media($img_files['tmp_name'][$i], $img_files['name'][$i], $ext, $mime, $img_files['size'][$i], 'general', 'intake_photo');
+                }
+            }
+
+            // Inspiration materials: images → site media (intake_inspiration); PDFs → ps_intake path column
+            $inspiration_files = $_FILES['intake_inspiration'] ?? null;
+            if ($inspiration_files && is_array($inspiration_files['tmp_name'])) {
+                $allowed_exts_insp  = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf'];
+                $allowed_mimes_insp = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf'];
+                $n            = min(count($inspiration_files['tmp_name']), 5);
+                $pdf_idx      = 1;
+                $pdf_urls     = [];
+                $pdf_dir      = null;
+                for ($i = 0; $i < $n; $i++) {
+                    if ($inspiration_files['error'][$i] !== UPLOAD_ERR_OK) { continue; }
+                    $ext  = strtolower(pathinfo($inspiration_files['name'][$i], PATHINFO_EXTENSION));
+                    $mime = function_exists('mime_content_type') ? @mime_content_type($inspiration_files['tmp_name'][$i]) : '';
+                    if (!in_array($ext, $allowed_exts_insp, true) || !in_array($mime, $allowed_mimes_insp, true)) { continue; }
+                    if ($inspiration_files['size'][$i] > $max_bytes) { continue; }
+                    if ($ext === 'pdf') {
+                        if ($pdf_dir === null) {
+                            $pdf_dir = FCPATH . 'uploads/ps_intake/' . $website_id . '/';
+                            if (!is_dir($pdf_dir)) { @mkdir($pdf_dir, 0755, true); }
+                        }
+                        $dest = $pdf_dir . 'inspiration_pdf_' . $pdf_idx . '.pdf';
+                        if (move_uploaded_file($inspiration_files['tmp_name'][$i], $dest)) {
+                            $pdf_urls[] = base_url('uploads/ps_intake/' . $website_id . '/inspiration_pdf_' . $pdf_idx . '.pdf');
+                            $pdf_idx++;
+                        }
+                    } else {
+                        $save_to_media($inspiration_files['tmp_name'][$i], $inspiration_files['name'][$i], $ext, $mime, $inspiration_files['size'][$i], 'inspiration', 'intake_inspiration');
+                    }
+                }
+                if (!empty($pdf_urls)) {
+                    $upload_update['intake_inspiration_paths'] = json_encode($pdf_urls);
                 }
             }
         }
 
-        // Images (multiple, up to 5)
-        $img_files = $_FILES['intake_images'] ?? null;
-        if ($img_files && is_array($img_files['tmp_name'])) {
-            $n = min(count($img_files['tmp_name']), 5);
-            $img_idx  = 1;
-            $img_urls = [];
-            for ($i = 0; $i < $n; $i++) {
-                if ($img_files['error'][$i] !== UPLOAD_ERR_OK) { continue; }
-                $ext  = strtolower(pathinfo($img_files['name'][$i], PATHINFO_EXTENSION));
-                $mime = function_exists('mime_content_type') ? @mime_content_type($img_files['tmp_name'][$i]) : '';
-                if (!in_array($ext, $allowed_exts, true) || !in_array($mime, $allowed_mimes, true)) { continue; }
-                if ($img_files['size'][$i] > $max_bytes) { continue; }
-                $dest = $upload_dir . 'img_' . $img_idx . '.' . $ext;
-                if (move_uploaded_file($img_files['tmp_name'][$i], $dest)) {
-                    $img_urls[] = base_url('uploads/ps_intake/' . $website_id . '/img_' . $img_idx . '.' . $ext);
-                    $img_idx++;
-                }
-            }
-            if (!empty($img_urls)) {
-                $upload_update['intake_image_paths'] = json_encode($img_urls);
-            }
-        }
-
-        // Inspiration materials (images + PDFs, up to 5)
-        $inspiration_files = $_FILES['intake_inspiration'] ?? null;
-        if ($inspiration_files && is_array($inspiration_files['tmp_name'])) {
-            $allowed_exts_insp  = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf'];
-            $allowed_mimes_insp = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf'];
-            $n = min(count($inspiration_files['tmp_name']), 5);
-            $insp_idx  = 1;
-            $insp_urls = [];
-            for ($i = 0; $i < $n; $i++) {
-                if ($inspiration_files['error'][$i] !== UPLOAD_ERR_OK) { continue; }
-                $ext  = strtolower(pathinfo($inspiration_files['name'][$i], PATHINFO_EXTENSION));
-                $mime = function_exists('mime_content_type') ? @mime_content_type($inspiration_files['tmp_name'][$i]) : '';
-                if (!in_array($ext, $allowed_exts_insp, true) || !in_array($mime, $allowed_mimes_insp, true)) { continue; }
-                if ($inspiration_files['size'][$i] > $max_bytes) { continue; }
-                $dest = $upload_dir . 'inspiration_' . $insp_idx . '.' . $ext;
-                if (move_uploaded_file($inspiration_files['tmp_name'][$i], $dest)) {
-                    $insp_urls[] = base_url('uploads/ps_intake/' . $website_id . '/inspiration_' . $insp_idx . '.' . $ext);
-                    $insp_idx++;
-                }
-            }
-            if (!empty($insp_urls)) {
-                $upload_update['intake_inspiration_paths'] = json_encode($insp_urls);
-            }
-        }
-
-        // Custom prompt
+        // Custom prompt (always stored in column)
         $custom_prompt = trim($post['intake_custom_prompt'] ?? '');
         if ($custom_prompt !== '') {
             $upload_update['intake_custom_prompt'] = substr($custom_prompt, 0, 2000);

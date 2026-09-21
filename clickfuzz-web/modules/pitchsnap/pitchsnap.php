@@ -1826,20 +1826,62 @@ function clickfuzz_web_db_upgrade()
         }
     }
 
-    // v51: intake-supplied assets, inspiration materials, and custom prompt on redesigns table
+    // v51: intake-supplied assets, inspiration materials, custom prompt + New Design mode
     $t51 = db_prefix() . 'pitchsnap_redesigns';
     if ($CI->db->table_exists($t51)) {
-        $v51_cols = [
+        $v51_legacy_cols = [
             'intake_logo_path'         => "ALTER TABLE `{$t51}` ADD COLUMN `intake_logo_path` VARCHAR(500) DEFAULT NULL",
             'intake_image_paths'       => "ALTER TABLE `{$t51}` ADD COLUMN `intake_image_paths` TEXT DEFAULT NULL",
             'intake_inspiration_paths' => "ALTER TABLE `{$t51}` ADD COLUMN `intake_inspiration_paths` TEXT DEFAULT NULL",
             'intake_custom_prompt'     => "ALTER TABLE `{$t51}` ADD COLUMN `intake_custom_prompt` TEXT DEFAULT NULL",
         ];
-        foreach ($v51_cols as $col => $sql) {
+        foreach ($v51_legacy_cols as $col => $sql) {
             if (!$CI->db->field_exists($col, $t51)) {
                 $CI->db->query($sql);
             }
         }
+    }
+
+    // v51: New Design mode — intake fields on pitchsnap_redesigns + new_design_media table
+    $t51 = db_prefix() . 'pitchsnap_redesigns';
+    $nd_cols = [
+        ['col' => 'generation_mode', 'after' => 'id',              'sql' => "ADD COLUMN `generation_mode` VARCHAR(20) NOT NULL DEFAULT 'redesign' AFTER `id`"],
+        ['col' => 'nd_business_name','after' => 'generation_mode', 'sql' => "ADD COLUMN `nd_business_name` VARCHAR(255) NOT NULL DEFAULT '' AFTER `generation_mode`"],
+        ['col' => 'nd_context',      'after' => 'nd_business_name','sql' => "ADD COLUMN `nd_context` TEXT NULL AFTER `nd_business_name`"],
+        ['col' => 'nd_instructions', 'after' => 'nd_context',      'sql' => "ADD COLUMN `nd_instructions` TEXT NULL AFTER `nd_context`"],
+        ['col' => 'nd_phone',        'after' => 'nd_instructions', 'sql' => "ADD COLUMN `nd_phone` VARCHAR(30) NOT NULL DEFAULT '' AFTER `nd_instructions`"],
+        ['col' => 'nd_email',        'after' => 'nd_phone',        'sql' => "ADD COLUMN `nd_email` VARCHAR(100) NOT NULL DEFAULT '' AFTER `nd_phone`"],
+        ['col' => 'nd_address',      'after' => 'nd_email',        'sql' => "ADD COLUMN `nd_address` TEXT NULL AFTER `nd_email`"],
+        ['col' => 'nd_service_area', 'after' => 'nd_address',      'sql' => "ADD COLUMN `nd_service_area` TEXT NULL AFTER `nd_address`"],
+        ['col' => 'nd_services',     'after' => 'nd_service_area', 'sql' => "ADD COLUMN `nd_services` TEXT NULL AFTER `nd_service_area`"],
+    ];
+    foreach ($nd_cols as $c) {
+        if (!$CI->db->field_exists($c['col'], $t51)) {
+            $CI->db->query("ALTER TABLE `{$t51}` " . $c['sql']);
+        }
+    }
+
+    $tnd = db_prefix() . 'pitchsnap_new_design_media';
+    if (!$CI->db->table_exists($tnd)) {
+        $CI->db->query("CREATE TABLE `{$tnd}` (
+            `id`                INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
+            `redesign_id`       INT(11) UNSIGNED NOT NULL,
+            `source_media_id`   INT(11) UNSIGNED NULL DEFAULT NULL,
+            `optimized_path`    VARCHAR(500) NOT NULL DEFAULT '',
+            `original_path`     VARCHAR(500) NOT NULL DEFAULT '',
+            `original_filename` VARCHAR(255) NOT NULL DEFAULT '',
+            `image_type`        VARCHAR(50)  NOT NULL DEFAULT 'other',
+            `usage_type`        VARCHAR(30)  NOT NULL DEFAULT 'reference_only',
+            `instructions`      TEXT NULL,
+            `mime_type`         VARCHAR(50)  NOT NULL DEFAULT '',
+            `optimized_size`    INT(11) UNSIGNED NOT NULL DEFAULT 0,
+            `sort_order`        INT(11) NOT NULL DEFAULT 0,
+            `site_media_id`     INT(11) UNSIGNED NULL DEFAULT NULL,
+            `dateadded`         DATETIME NOT NULL,
+            PRIMARY KEY (`id`),
+            KEY `redesign_id` (`redesign_id`),
+            KEY `source_media_id` (`source_media_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     }
 
     // Mark schema as current so this function is a no-op on future requests

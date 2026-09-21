@@ -23,6 +23,7 @@ class Pitchsnap_model extends App_Model
     private $question_tags_table;
     private $site_data_table;
     private $onboarding_links_table;
+    private $nd_media_table;
 
     public function __construct()
     {
@@ -47,6 +48,7 @@ class Pitchsnap_model extends App_Model
         $this->question_tags_table    = db_prefix() . 'pitchsnap_onboarding_question_tags';
         $this->site_data_table        = db_prefix() . 'pitchsnap_site_data';
         $this->onboarding_links_table = db_prefix() . 'pitchsnap_onboarding_links';
+        $this->nd_media_table         = db_prefix() . 'pitchsnap_new_design_media';
     }
 
     // -----------------------------------------------------------------------
@@ -2475,5 +2477,82 @@ class Pitchsnap_model extends App_Model
     public function get_menu_item_by_html_element_id($html_element_id)
     {
         return $this->db->where('html_element_id', $html_element_id)->get('tblpitchsnap_menus')->row();
+    }
+
+    // -----------------------------------------------------------------------
+    // New Design media
+    // -----------------------------------------------------------------------
+
+    public function nd_media_create($redesign_id, $data)
+    {
+        $data['redesign_id'] = (int) $redesign_id;
+        if (empty($data['dateadded'])) {
+            $data['dateadded'] = date('Y-m-d H:i:s');
+        }
+        $this->db->insert($this->nd_media_table, $data);
+        return $this->db->insert_id();
+    }
+
+    public function nd_media_get($id)
+    {
+        return $this->db->where('id', (int) $id)->get($this->nd_media_table)->row();
+    }
+
+    public function nd_media_get_for_redesign($redesign_id)
+    {
+        return $this->db->where('redesign_id', (int) $redesign_id)
+                        ->order_by('sort_order', 'ASC')
+                        ->order_by('id', 'ASC')
+                        ->get($this->nd_media_table)
+                        ->result();
+    }
+
+    public function nd_media_update($id, $data)
+    {
+        $this->db->where('id', (int) $id)->update($this->nd_media_table, $data);
+        return $this->db->affected_rows() > 0;
+    }
+
+    /**
+     * Delete a new design media record.
+     * Physical files are deleted by the caller (helper) based on source_media_id logic.
+     */
+    public function nd_media_delete($id)
+    {
+        $this->db->where('id', (int) $id)->delete($this->nd_media_table);
+        return $this->db->affected_rows() > 0;
+    }
+
+    public function nd_media_count_references($optimized_path)
+    {
+        return $this->db->where('optimized_path', $optimized_path)
+                        ->count_all_results($this->nd_media_table);
+    }
+
+    /**
+     * Copy new design media records from one redesign to another (regeneration).
+     * New records get source_media_id pointing to the original record's id
+     * (or the original's source_media_id if it was itself a copy).
+     * Physical files are shared — not duplicated.
+     */
+    public function nd_media_copy_for_regeneration($source_redesign_id, $new_redesign_id)
+    {
+        $rows = $this->nd_media_get_for_redesign($source_redesign_id);
+        foreach ($rows as $row) {
+            $source_id = !empty($row->source_media_id) ? (int) $row->source_media_id : (int) $row->id;
+            $this->nd_media_create($new_redesign_id, [
+                'source_media_id'   => $source_id,
+                'optimized_path'    => $row->optimized_path,
+                'original_path'     => $row->original_path,
+                'original_filename' => $row->original_filename,
+                'image_type'        => $row->image_type,
+                'usage_type'        => $row->usage_type,
+                'instructions'      => $row->instructions,
+                'mime_type'         => $row->mime_type,
+                'optimized_size'    => $row->optimized_size,
+                'sort_order'        => $row->sort_order,
+                'site_media_id'     => null,
+            ]);
+        }
     }
 }

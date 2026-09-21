@@ -16,6 +16,16 @@ function clickfuzz_web_render_prompt($template, array $data)
         '{{source_content}}'      => $data['source_content']      ?? '',
         '{{site_token}}'          => $data['site_token']          ?? '',
         '{{available_forms}}'     => $data['available_forms']     ?? '',
+        // New Design variables
+        '{{nd_business_name}}'    => $data['nd_business_name']    ?? '',
+        '{{nd_context}}'          => $data['nd_context']          ?? '',
+        '{{nd_instructions}}'     => $data['nd_instructions']     ?? '',
+        '{{nd_phone}}'            => $data['nd_phone']            ?? '',
+        '{{nd_email}}'            => $data['nd_email']            ?? '',
+        '{{nd_address}}'          => $data['nd_address']          ?? '',
+        '{{nd_service_area}}'     => $data['nd_service_area']     ?? '',
+        '{{nd_services}}'         => $data['nd_services']         ?? '',
+        '{{nd_source_content}}'   => $data['nd_source_content']   ?? '',
     ];
 
     return str_replace(array_keys($map), array_values($map), $template);
@@ -1710,17 +1720,119 @@ function clickfuzz_web_finalize_generated_html($html, $website, $primary_color =
     return ['success' => true, 'html' => $html, 'url' => $deploy['url'], 'error' => null];
 }
 
+function clickfuzz_web_build_intake_image_defs($website)
+{
+    $defs      = [];
+    $max_bytes = 5 * 1024 * 1024;
+
+    $add = function($path, $label, $usage, $public_url = null) use (&$defs, $max_bytes) {
+        if (!$path || !is_file($path)) { return; }
+        $ext      = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        $mime_map = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'gif' => 'image/gif', 'webp' => 'image/webp'];
+        $mime = $mime_map[$ext] ?? null;
+        if (!$mime) { return; }
+        if (filesize($path) > $max_bytes) { return; }
+        $defs[] = [
+            'path'         => $path,
+            'mime_type'    => $mime,
+            'image_type'   => $label,
+            'usage_type'   => $usage,
+            'usage_label'  => $usage === 'both' ? 'Use on site + extract design' : ($usage === 'website_image' ? 'Use on site' : 'Reference only'),
+            'instructions' => '',
+            'public_url'   => $public_url,
+        ];
+    };
+
+    // Check site media library first (new approach: files stored tagged by intake type)
+    $site = clickfuzz_web_ensure_site((int) $website->id, (int) $website->lead_id);
+    if ($site) {
+        if (!function_exists('clickfuzz_web_media_dir')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_media_helper.php';
+        }
+        $CI          = &get_instance();
+        $media_rows  = $CI->pitchsnap_model->get_media_for_site($site->id);
+        $intake_tags = ['intake_logo', 'intake_photo', 'intake_inspiration'];
+        $intake_found = false;
+        foreach ((array) $media_rows as $row) {
+            $desc = $row->description ?? '';
+            if (!in_array($desc, $intake_tags, true)) { continue; }
+            $intake_found = true;
+            $path       = clickfuzz_web_media_dir($site->id) . '/' . $row->filename;
+            $public_url = clickfuzz_web_media_url($site->id, $row->filename);
+            if ($desc === 'intake_logo') {
+                $add($path, 'Logo', 'both', $public_url);
+            } elseif ($desc === 'intake_photo') {
+                $add($path, 'Company Photo', 'website_image', $public_url);
+            } else {
+                $add($path, 'Design Inspiration', 'reference_only', $public_url);
+            }
+        }
+        if ($intake_found) {
+            // Also include PDF inspirations stored in the column (media library doesn't support PDFs)
+            if (!empty($website->intake_inspiration_paths)) {
+                $insps = json_decode($website->intake_inspiration_paths, true);
+                if (is_array($insps)) {
+                    foreach ($insps as $url) {
+                        $add(clickfuzz_web_intake_url_to_path($url), 'Design Inspiration', 'reference_only');
+                    }
+                }
+            }
+            return $defs;
+        }
+    }
+
+    // Fallback: legacy records stored in intake columns
+    if (!empty($website->intake_logo_path)) {
+        $add(clickfuzz_web_intake_url_to_path($website->intake_logo_path), 'Logo', 'both');
+    }
+    if (!empty($website->intake_image_paths)) {
+        $imgs = json_decode($website->intake_image_paths, true);
+        if (is_array($imgs)) {
+            foreach ($imgs as $url) {
+                $add(clickfuzz_web_intake_url_to_path($url), 'Company Photo', 'website_image');
+            }
+        }
+    }
+    if (!empty($website->intake_inspiration_paths)) {
+        $insps = json_decode($website->intake_inspiration_paths, true);
+        if (is_array($insps)) {
+            foreach ($insps as $url) {
+                $add(clickfuzz_web_intake_url_to_path($url), 'Design Inspiration', 'reference_only');
+            }
+        }
+    }
+
+    return $defs;
+}
+
 function clickfuzz_web_append_intake_assets($rendered, $website)
 {
     $sections = [];
     $sep      = "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n";
 
-    $has_logo   = !empty($website->intake_logo_path);
-    $has_photos = !empty($website->intake_image_paths)
-        && !empty(json_decode($website->intake_image_paths, true));
-    $insp_list  = !empty($website->intake_inspiration_paths)
-        ? (json_decode($website->intake_inspiration_paths, true) ?: [])
-        : [];
+    // Derive asset presence from image defs (handles both site-media and legacy columns)
+    $image_defs  = clickfuzz_web_build_intake_image_defs($website);
+    $has_logo    = false;
+    $has_photos  = false;
+    $insp_count  = 0;
+    $logo_urls   = [];
+    $photo_urls  = [];
+    foreach ($image_defs as $def) {
+        if ($def['image_type'] === 'Logo') {
+            $has_logo = true;
+            if (!empty($def['public_url'])) { $logo_urls[] = $def['public_url']; }
+        }
+        if ($def['image_type'] === 'Company Photo') {
+            $has_photos = true;
+            if (!empty($def['public_url'])) { $photo_urls[] = $def['public_url']; }
+        }
+        if ($def['image_type'] === 'Design Inspiration') { $insp_count++; }
+    }
+    // PDFs stored in intake column also count as inspiration
+    if (!empty($website->intake_inspiration_paths)) {
+        $pdf_list = json_decode($website->intake_inspiration_paths, true);
+        if (is_array($pdf_list)) { $insp_count += count($pdf_list); }
+    }
 
     if ($has_logo || $has_photos) {
         $lines = ['CLIENT-PROVIDED ASSETS (attached as images in this conversation):'];
@@ -1730,17 +1842,25 @@ function clickfuzz_web_append_intake_assets($rendered, $website)
                 . "  COLOR AUTHORITY: Extract the primary and accent colors from this logo. "
                 . "These are the authoritative brand colors for the redesign. "
                 . "They supersede any brand colors identified from the live website earlier in this brief.";
+            if (!empty($logo_urls)) {
+                $lines[] = "  LOGO SRC URL — use this exact URL in your <img src> tag: " . $logo_urls[0];
+            }
         }
         if ($has_photos) {
             $lines[] = "- Business photos follow the logo. "
                 . "Use them to reflect the authentic look and feel of the business.";
+            if (!empty($photo_urls)) {
+                $lines[] = "  PHOTO SRC URLS — use these exact URLs in your <img src> tags:";
+                foreach ($photo_urls as $i => $url) {
+                    $lines[] = "  " . ($i + 1) . ". " . $url;
+                }
+            }
         }
         $sections[] = implode("\n", $lines);
     }
 
-    if (!empty($insp_list)) {
-        $count      = count($insp_list);
-        $sections[] = "INSPIRATION REFERENCE MATERIALS ({$count} file(s) attached after business assets):\n"
+    if ($insp_count > 0) {
+        $sections[] = "INSPIRATION REFERENCE MATERIALS ({$insp_count} file(s) attached after business assets):\n"
             . "The client has provided brochures, flyers, or design samples for inspiration. "
             . "They are attached as images/documents after the business assets above.\n"
             . "Also extract any distinct colors from these materials as supplementary brand color direction.\n"

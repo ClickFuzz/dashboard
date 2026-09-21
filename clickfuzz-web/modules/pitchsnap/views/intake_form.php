@@ -33,7 +33,12 @@
         }
         .btn:hover { background: #1d4ed8; }
         .note { font-size: .78rem; color: #999; text-align: center; margin-top: 14px; }
-        @media (max-width: 480px) { .row2 { grid-template-columns: 1fr; } }
+        .site-toggle { display: flex; gap: 12px; margin-bottom: 18px; }
+        .site-toggle label { flex: 1; display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 2px solid #d0d5dd; border-radius: 8px; cursor: pointer; font-weight: 500; font-size: .93rem; transition: border .2s, background .2s; }
+        .site-toggle input[type=radio] { accent-color: #2563eb; width: 18px; height: 18px; flex-shrink: 0; }
+        .site-toggle input[type=radio]:checked + span { color: #2563eb; }
+        .site-toggle label.active { border-color: #2563eb; background: #eff6ff; }
+        @media (max-width: 480px) { .row2 { grid-template-columns: 1fr; } .site-toggle { flex-direction: column; } }
     </style>
 </head>
 <body>
@@ -48,6 +53,17 @@
         ?>
         <form method="post" action="<?php echo site_url('pitchsnap/intake'); ?>" enctype="multipart/form-data" novalidate>
             <input type="hidden" name="<?php echo $csrf_name; ?>" value="<?php echo $csrf_hash; ?>">
+
+            <div class="site-toggle" role="group" aria-label="Site type">
+                <label>
+                    <input type="radio" name="is_new_site" value="0" checked>
+                    <span>I have an existing website to redesign</span>
+                </label>
+                <label>
+                    <input type="radio" name="is_new_site" value="1">
+                    <span>I need a brand new website</span>
+                </label>
+            </div>
 
             <div class="row2">
                 <div class="field">
@@ -71,7 +87,7 @@
                 </div>
             </div>
 
-            <div class="field">
+            <div class="field" id="ps_website_field">
                 <label for="ps_website">Current Website URL</label>
                 <input type="url" id="ps_website" name="website" placeholder="https://yourbusiness.com" required>
             </div>
@@ -215,6 +231,30 @@
     sel.addEventListener('change', function () {
         toggleOther(this.value === 'other');
     });
+
+    // New site vs redesign toggle
+    var radios       = document.querySelectorAll('input[name="is_new_site"]');
+    var websiteField = document.getElementById('ps_website_field');
+    var websiteInput = document.getElementById('ps_website');
+
+    function updateWebsiteField() {
+        var isNew = document.querySelector('input[name="is_new_site"]:checked').value === '1';
+        if (isNew) {
+            websiteField.style.display = 'none';
+            websiteInput.required = false;
+            websiteInput.value = '';
+        } else {
+            websiteField.style.display = '';
+            websiteInput.required = true;
+        }
+        document.querySelectorAll('.site-toggle label').forEach(function(lbl) {
+            var r = lbl.querySelector('input[type=radio]');
+            lbl.classList.toggle('active', r && r.checked);
+        });
+    }
+
+    radios.forEach(function(r) { r.addEventListener('change', updateWebsiteField); });
+    updateWebsiteField();
 }());
 </script>
 </body>

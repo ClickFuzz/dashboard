@@ -4,20 +4,19 @@
                  ══════════════════════════════════════════════════════════ -->
             <div role="tabpanel" class="tab-pane" id="tab-media">
 
-                <?php if (!$is_published) { ?>
+                <?php if (!$site): ?>
                 <div class="panel_s">
                     <div class="panel-body">
-                        <p class="text-muted" style="margin-bottom:0;">Media is available after the site is published.</p>
+                        <p class="text-muted" style="margin-bottom:0;">Media will be available once the site has been generated.</p>
                     </div>
                 </div>
-                <?php } else { ?>
-
+                <?php else: ?>
                 <?php
                 $_media_cats = [
                     'logo' => 'Logo', 'team' => 'Team', 'project' => 'Project',
                     'equipment' => 'Equipment', 'award' => 'Award',
                     'certification' => 'Certification', 'before_after' => 'Before/After',
-                    'general' => 'General',
+                    'general' => 'General', 'inspiration' => 'Inspiration',
                 ];
                 if (!function_exists('clickfuzz_web_media_url')) {
                     require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_media_helper.php';
@@ -146,7 +145,6 @@
                     $('#ps-edit-media-modal').modal('show');
                 }
                 </script>
-
-                <?php } // end $is_published check ?>
+                <?php endif; // site exists ?>
 
             </div><!-- #tab-media -->
