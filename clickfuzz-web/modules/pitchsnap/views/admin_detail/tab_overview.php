@@ -96,16 +96,26 @@
                                 <h5 class="tw-font-semibold mbot10">Publishing</h5>
                                 <table class="table table-condensed" style="margin:0; font-size:13px;">
                                     <?php if (!empty($site)) { ?>
+                                    <?php $_ov_live = !empty($custom_domain) ? $custom_domain->hostname : (!empty($platform_domain) ? $platform_domain->hostname : null); ?>
                                     <tr>
                                         <th width="40%">Status</th>
                                         <td><?php echo e($site->status ?? '—'); ?></td>
                                     </tr>
-                                    <?php if (!empty($site->domain)) { ?>
+                                    <?php if ($_ov_live) { ?>
                                     <tr>
                                         <th>URL</th>
                                         <td style="word-break:break-all;">
-                                            <a href="https://<?php echo e($site->domain); ?>" target="_blank" rel="noopener noreferrer">
-                                                <?php echo e($site->domain); ?>
+                                            <a href="https://<?php echo e($_ov_live); ?>/" target="_blank" rel="noopener noreferrer">
+                                                <?php echo e($_ov_live); ?>
+                                            </a>
+                                        </td>
+                                    </tr>
+                                    <?php } elseif (!empty($site->preview_slug)) { ?>
+                                    <tr>
+                                        <th>Preview URL</th>
+                                        <td style="word-break:break-all;">
+                                            <a href="https://clickfuzz.com/preview/<?php echo e($site->preview_slug); ?>" target="_blank" rel="noopener noreferrer">
+                                                clickfuzz.com/preview/<?php echo e($site->preview_slug); ?>
                                             </a>
                                         </td>
                                     </tr>
