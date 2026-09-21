@@ -207,6 +207,122 @@ class Pitchsnap_anthropic
         return ['success' => true, 'extracted' => $clean, 'error' => null];
     }
 
+    /**
+     * Submit a multimodal prompt to Anthropic (text + images).
+     *
+     * @param  string $prompt_before  Text content before the images
+     * @param  array  $image_defs     Each: ['path'=>string, 'mime_type'=>string, ...]
+     * @param  string $prompt_after   Text content after the images
+     * @return array  ['success'=>bool, 'result'=>string|null, 'error'=>string|null, 'model'=>string|null]
+     */
+    public function generate_with_images($prompt_before, array $image_defs, $prompt_after = '')
+    {
+        if (!$this->api_key) {
+            return $this->fail('Anthropic API key not configured.');
+        }
+
+        $content = [];
+
+        if ($prompt_before !== '') {
+            $content[] = ['type' => 'text', 'text' => $prompt_before];
+        }
+
+        foreach ($image_defs as $img) {
+            $path = $img['path'] ?? '';
+            $mime = $img['mime_type'] ?? 'image/jpeg';
+
+            if (!is_file($path)) {
+                continue;
+            }
+
+            $raw = @file_get_contents($path);
+            if ($raw === false) {
+                continue;
+            }
+
+            $content[] = [
+                'type'   => 'image',
+                'source' => [
+                    'type'       => 'base64',
+                    'media_type' => $mime,
+                    'data'       => base64_encode($raw),
+                ],
+            ];
+
+            $label = '';
+            if (!empty($img['image_type'])) {
+                $label .= 'Type: ' . $img['image_type'];
+            }
+            if (!empty($img['usage_label'])) {
+                $label .= ($label ? ' | ' : '') . 'Usage: ' . $img['usage_label'];
+            }
+            if (!empty($img['instructions'])) {
+                $label .= ($label ? "\n" : '') . 'Instructions: ' . $img['instructions'];
+            }
+            if ($label) {
+                $content[] = ['type' => 'text', 'text' => $label];
+            }
+        }
+
+        if ($prompt_after !== '') {
+            $content[] = ['type' => 'text', 'text' => $prompt_after];
+        }
+
+        if (empty($content)) {
+            return $this->fail('No content to send.');
+        }
+
+        $body = json_encode([
+            'model'      => $this->model,
+            'max_tokens' => 32000,
+            'messages'   => [['role' => 'user', 'content' => $content]],
+        ]);
+
+        $ch = curl_init(self::API_URL);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => $body,
+            CURLOPT_HTTPHEADER     => [
+                'x-api-key: '         . $this->api_key,
+                'anthropic-version: ' . self::API_VERSION,
+                'content-type: application/json',
+            ],
+            CURLOPT_TIMEOUT        => 300,
+            CURLOPT_SSL_VERIFYPEER => true,
+        ]);
+
+        $response   = curl_exec($ch);
+        $http_code  = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curl_error = curl_error($ch);
+        curl_close($ch);
+
+        if ($curl_error) {
+            return $this->fail('cURL error: ' . $curl_error);
+        }
+
+        $data = json_decode($response, true);
+
+        if ($http_code !== 200) {
+            $msg = isset($data['error']['message'])
+                ? $data['error']['message']
+                : 'HTTP ' . $http_code . ': ' . substr((string) $response, 0, 300);
+            return $this->fail($msg);
+        }
+
+        $text = isset($data['content'][0]['text']) ? $data['content'][0]['text'] : null;
+        if (!$text) {
+            return $this->fail('Empty or unexpected response from Anthropic.');
+        }
+
+        return [
+            'success' => true,
+            'result'  => $text,
+            'error'   => null,
+            'model'   => isset($data['model']) ? $data['model'] : $this->model,
+        ];
+    }
+
     private function fail($message)
     {
         return ['success' => false, 'result' => null, 'error' => $message, 'model' => $this->model];

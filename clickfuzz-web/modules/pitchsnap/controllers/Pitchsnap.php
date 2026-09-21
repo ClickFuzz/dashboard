@@ -121,6 +121,7 @@ class Pitchsnap extends AdminController
             elseif (!$apex_ssl_ok)                  { $data['ssl_status'] = '@_invalid'; }
             else                                    { $data['ssl_status'] = 'www_invalid'; }
         }
+        $data['new_design_media'] = $this->pitchsnap_model->nd_media_get_for_redesign((int) $entry->id);
         $this->load->view('admin_detail', $data);
     }
 
@@ -212,6 +213,18 @@ class Pitchsnap extends AdminController
         if (empty($html) || stripos($html, '<html') === false) {
             set_alert('danger', 'No valid HTML found. Re-generate before approving.');
             redirect($detail_url);
+        }
+
+        // For New Design records, link uploaded assets to site media at finalization time
+        if (isset($website->generation_mode) && $website->generation_mode === 'new_design') {
+            $site = $this->pitchsnap_model->get_site_by_website_id($id)
+                 ?: $this->pitchsnap_model->get_site_by_lead_id((int) $website->lead_id);
+            if ($site) {
+                if (!function_exists('clickfuzz_web_nd_link_website_assets')) {
+                    $this->load->helper('pitchsnap_new_design');
+                }
+                clickfuzz_web_nd_link_website_assets($id, $site->id);
+            }
         }
 
         $this->pitchsnap_model->update($id, ['status' => 'ready_to_publish']);
@@ -1099,15 +1112,17 @@ class Pitchsnap extends AdminController
         // ── Manus credentials ─────────────────────────────────────────────────
         $manus_key = $this->input->post('pitchsnap_manus_api_key');
         if (!empty($manus_key)) { update_option('pitchsnap_manus_api_key', trim((string) $manus_key)); }
-        update_option('pitchsnap_manus_prompt', $this->input->post('pitchsnap_manus_prompt'));
+        update_option('pitchsnap_manus_prompt',    $this->input->post('pitchsnap_manus_prompt'));
+        update_option('pitchsnap_nd_manus_prompt', $this->input->post('pitchsnap_nd_manus_prompt'));
 
         // ── Anthropic credentials ─────────────────────────────────────────────
         $api_key = $this->input->post('pitchsnap_anthropic_api_key');
         $model   = trim((string) $this->input->post('pitchsnap_model', true));
         $prompt  = $this->input->post('pitchsnap_generation_prompt');
         if (!empty($api_key)) { update_option('pitchsnap_anthropic_api_key', trim((string) $api_key)); }
-        update_option('pitchsnap_model',             $model ?: 'claude-sonnet-4-6');
-        update_option('pitchsnap_generation_prompt', $prompt);
+        update_option('pitchsnap_model',               $model ?: 'claude-sonnet-4-6');
+        update_option('pitchsnap_generation_prompt',   $prompt);
+        update_option('pitchsnap_nd_generation_prompt',$this->input->post('pitchsnap_nd_generation_prompt'));
 
         // ── Generation guardrails ─────────────────────────────────────────────
         // hidden+checkbox pattern in view guarantees each key is always present in POST
@@ -1238,7 +1253,7 @@ class Pitchsnap extends AdminController
         $primary = get_option('pitchsnap_primary_provider') ?: 'manus';
         if ($primary === 'manus' && !get_option('pitchsnap_manus_api_key')) { set_alert('danger', 'Manus API key not configured. Go to ClickFuzz Web → Settings.'); redirect($detail_url); }
         if ($primary === 'anthropic' && !get_option('pitchsnap_anthropic_api_key')) { set_alert('danger', 'Anthropic API key not configured. Go to ClickFuzz Web → Settings.'); redirect($detail_url); }
-        $new_id = $this->pitchsnap_model->create([
+        $new_record = [
             'lead_id'             => $original->lead_id,
             'parent_redesign_id'  => $original->id,
             'original_url'        => $original->original_url,
@@ -1248,8 +1263,29 @@ class Pitchsnap extends AdminController
             'intake_company_size' => $original->intake_company_size,
             'intake_improvement'  => $original->intake_improvement,
             'addedfrom'           => (int) get_staff_user_id(),
-        ]);
+        ];
+
+        // Copy New Design intake fields when regenerating a new_design record
+        if (isset($original->generation_mode) && $original->generation_mode === 'new_design') {
+            $new_record['generation_mode']  = 'new_design';
+            $new_record['nd_business_name'] = $original->nd_business_name ?? '';
+            $new_record['nd_context']       = $original->nd_context       ?? null;
+            $new_record['nd_instructions']  = $original->nd_instructions  ?? null;
+            $new_record['nd_phone']         = $original->nd_phone         ?? '';
+            $new_record['nd_email']         = $original->nd_email         ?? '';
+            $new_record['nd_address']       = $original->nd_address       ?? null;
+            $new_record['nd_service_area']  = $original->nd_service_area  ?? null;
+            $new_record['nd_services']      = $original->nd_services      ?? null;
+        }
+
+        $new_id = $this->pitchsnap_model->create($new_record);
         if (!$new_id) { set_alert('danger', 'Could not create new version record. Please try again.'); redirect($detail_url); }
+
+        // Copy New Design media records (shares physical files via source_media_id)
+        if (isset($original->generation_mode) && $original->generation_mode === 'new_design') {
+            $this->pitchsnap_model->nd_media_copy_for_regeneration($id, $new_id);
+        }
+
         log_activity('ClickFuzz Web: Regeneration queued [New ID: ' . $new_id . ', From: ' . $id . ']');
         set_alert('success', 'New version queued for generation.');
         redirect(admin_url('pitchsnap/detail/' . $new_id) . '#tab-pages');
@@ -3789,5 +3825,182 @@ class Pitchsnap extends AdminController
         $preview_file = dirname(FCPATH) . '/previews/' . $website->preview_token . '/index.html';
         $html = @file_get_contents($preview_file);
         return $html ?: null;
+    }
+
+    // =========================================================================
+    // New Design — intake save / mode toggle
+    // =========================================================================
+
+    public function nd_save($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'error' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'error' => 'POST required.']); }
+        $id = (int) $id;
+        if (!$id) { return $this->_json(['success' => false, 'error' => 'Invalid ID.']); }
+        $website = $this->pitchsnap_model->get($id);
+        if (!$website) { return $this->_json(['success' => false, 'error' => 'Not found.']); }
+
+        $data = [
+            'generation_mode'  => 'new_design',
+            'nd_business_name' => trim((string) $this->input->post('nd_business_name', true)),
+            'nd_context'       => trim((string) $this->input->post('nd_context')),
+            'nd_instructions'  => trim((string) $this->input->post('nd_instructions')),
+            'nd_phone'         => trim((string) $this->input->post('nd_phone', true)),
+            'nd_email'         => trim((string) $this->input->post('nd_email', true)),
+            'nd_address'       => trim((string) $this->input->post('nd_address')),
+            'nd_service_area'  => trim((string) $this->input->post('nd_service_area')),
+            'nd_services'      => trim((string) $this->input->post('nd_services')),
+        ];
+
+        $this->pitchsnap_model->update($id, $data);
+        return $this->_json(['success' => true, 'message' => 'New Design intake saved.']);
+    }
+
+    public function nd_set_redesign_mode($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'error' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'error' => 'POST required.']); }
+        $id = (int) $id;
+        if (!$id) { return $this->_json(['success' => false, 'error' => 'Invalid ID.']); }
+        $website = $this->pitchsnap_model->get($id);
+        if (!$website) { return $this->_json(['success' => false, 'error' => 'Not found.']); }
+        $this->pitchsnap_model->update($id, ['generation_mode' => 'redesign']);
+        return $this->_json(['success' => true, 'message' => 'Switched to Redesign mode.']);
+    }
+
+    // =========================================================================
+    // New Design — image upload / update / delete
+    // =========================================================================
+
+    public function nd_media_upload($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'error' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'error' => 'POST required.']); }
+        $id = (int) $id;
+        if (!$id) { return $this->_json(['success' => false, 'error' => 'Invalid ID.']); }
+        $website = $this->pitchsnap_model->get($id);
+        if (!$website) { return $this->_json(['success' => false, 'error' => 'Not found.']); }
+
+        if (!function_exists('clickfuzz_web_nd_upload_image')) {
+            $this->load->helper('pitchsnap_new_design');
+        }
+
+        // Enforce per-record image cap
+        $existing = $this->pitchsnap_model->nd_media_get_for_redesign($id);
+        if (count($existing) >= PS_ND_MAX_IMAGES) {
+            return $this->_json(['success' => false, 'error' => 'Maximum ' . PS_ND_MAX_IMAGES . ' images allowed per website.']);
+        }
+
+        $upload = clickfuzz_web_nd_upload_image($id);
+        if (!$upload['success']) {
+            return $this->_json(['success' => false, 'error' => $upload['error']]);
+        }
+
+        $image_type     = $this->input->post('image_type', true) ?: 'company_photo';
+        $allowed_types  = ['logo','copy_content','design_inspiration','company_photo'];
+        if (!in_array($image_type, $allowed_types, true)) { $image_type = 'company_photo'; }
+
+        if (!function_exists('clickfuzz_web_nd_usage_for_type')) {
+            $this->load->helper('pitchsnap_new_design');
+        }
+        $usage_type = clickfuzz_web_nd_usage_for_type($image_type);
+
+        $media_id = $this->pitchsnap_model->nd_media_create($id, [
+            'optimized_path'    => $upload['optimized_path'],
+            'original_path'     => $upload['original_path'],
+            'original_filename' => $upload['original_filename'],
+            'image_type'        => $image_type,
+            'usage_type'        => $usage_type,
+            'instructions'      => trim((string) $this->input->post('instructions')),
+            'mime_type'         => $upload['mime_type'],
+            'optimized_size'    => $upload['optimized_size'],
+            'sort_order'        => count($existing),
+        ]);
+
+        $media = $this->pitchsnap_model->nd_media_get($media_id);
+        return $this->_json([
+            'success'  => true,
+            'media_id' => $media_id,
+            'media'    => $media,
+            'opt_url'  => clickfuzz_web_nd_url($media->optimized_path),
+        ]);
+    }
+
+    public function nd_media_update($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'error' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'error' => 'POST required.']); }
+        $id = (int) $id;
+        if (!$id) { return $this->_json(['success' => false, 'error' => 'Invalid ID.']); }
+        $media = $this->pitchsnap_model->nd_media_get($id);
+        if (!$media) { return $this->_json(['success' => false, 'error' => 'Not found.']); }
+
+        $image_type    = $this->input->post('image_type', true) ?: $media->image_type;
+        $allowed_types = ['logo','copy_content','design_inspiration','company_photo'];
+        if (!in_array($image_type, $allowed_types, true)) { $image_type = $media->image_type; }
+
+        if (!function_exists('clickfuzz_web_nd_usage_for_type')) {
+            $this->load->helper('pitchsnap_new_design');
+        }
+
+        $this->pitchsnap_model->nd_media_update($id, [
+            'image_type'   => $image_type,
+            'usage_type'   => clickfuzz_web_nd_usage_for_type($image_type),
+            'instructions' => trim((string) $this->input->post('instructions')),
+        ]);
+        return $this->_json(['success' => true, 'message' => 'Image metadata updated.']);
+    }
+
+    public function nd_media_delete($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'error' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'error' => 'POST required.']); }
+        $id = (int) $id;
+        if (!$id) { return $this->_json(['success' => false, 'error' => 'Invalid ID.']); }
+        $media = $this->pitchsnap_model->nd_media_get($id);
+        if (!$media) { return $this->_json(['success' => false, 'error' => 'Not found.']); }
+
+        if (!function_exists('clickfuzz_web_nd_delete_files')) {
+            $this->load->helper('pitchsnap_new_design');
+        }
+
+        // Only delete physical files when this record owns them (source_media_id IS NULL)
+        // and no other record shares them
+        if (empty($media->source_media_id)) {
+            $ref_count = $this->pitchsnap_model->nd_media_count_references($media->optimized_path);
+            if ($ref_count <= 1) {
+                clickfuzz_web_nd_delete_files($media);
+            }
+        }
+
+        $this->pitchsnap_model->nd_media_delete($id);
+        return $this->_json(['success' => true, 'message' => 'Image deleted.']);
+    }
+
+    public function nd_image($id = '')
+    {
+        if (!is_admin()) { show_404(); return; }
+        $id = (int) $id;
+        if (!$id) { show_404(); return; }
+        $media = $this->pitchsnap_model->nd_media_get($id);
+        if (!$media) { show_404(); return; }
+
+        if (!function_exists('clickfuzz_web_nd_fs_path')) {
+            $this->load->helper('pitchsnap_new_design');
+        }
+
+        $path = clickfuzz_web_nd_fs_path($media->optimized_path);
+        if (!is_file($path)) { show_404(); return; }
+
+        $mime = $media->mime_type ?: 'image/jpeg';
+        if (!in_array($mime, ['image/jpeg','image/png','image/gif','image/webp'], true)) {
+            $mime = 'image/jpeg';
+        }
+
+        header('Content-Type: ' . $mime);
+        header('Content-Length: ' . filesize($path));
+        header('Cache-Control: private, max-age=3600');
+        readfile($path);
+        exit;
     }
 }

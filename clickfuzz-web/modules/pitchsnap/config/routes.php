@@ -100,6 +100,14 @@ $route['pitchsnap/wp_pair_callback']             = 'pitchsnap_runtime/wp_pair_ca
 // WordPress Connector — signed one-time theme download (WP pulls ZIP from here)
 $route['pitchsnap/wp_theme_download/(:any)']     = 'pitchsnap_runtime/wp_theme_download/$1';
 
+// New Design — intake and media management
+$route['pitchsnap/nd_save/(:num)']              = 'pitchsnap/nd_save/$1';
+$route['pitchsnap/nd_set_redesign_mode/(:num)'] = 'pitchsnap/nd_set_redesign_mode/$1';
+$route['pitchsnap/nd_media_upload/(:num)']      = 'pitchsnap/nd_media_upload/$1';
+$route['pitchsnap/nd_media_update/(:num)']      = 'pitchsnap/nd_media_update/$1';
+$route['pitchsnap/nd_media_delete/(:num)']      = 'pitchsnap/nd_media_delete/$1';
+$route['pitchsnap/nd_image/(:num)']             = 'pitchsnap/nd_image/$1';
+
 // WordPress Connector — admin actions
 $route['pitchsnap/generate_wp_token/(:num)']   = 'pitchsnap/generate_wp_token/$1';
 $route['pitchsnap/download_wp_plugin/(:num)']  = 'pitchsnap/download_wp_plugin/$1';

@@ -42,11 +42,15 @@ class Pitchsnap_intake extends CI_Controller
             $errors[] = 'Email address is not valid.';
         }
 
+        $is_new_site = ($post['is_new_site'] ?? '0') === '1';
+
         $website = trim($post['website'] ?? '');
-        if ($website === '') {
-            $errors[] = 'Current website URL is required.';
-        } elseif (!$this->_is_valid_url($website)) {
-            $errors[] = 'Website must be a valid http or https URL (e.g. https://example.com).';
+        if (!$is_new_site) {
+            if ($website === '') {
+                $errors[] = 'Current website URL is required.';
+            } elseif (!$this->_is_valid_url($website)) {
+                $errors[] = 'Website must be a valid http or https URL (e.g. https://example.com).';
+            }
         }
 
         $phone = trim($post['phone'] ?? '');
@@ -145,7 +149,7 @@ class Pitchsnap_intake extends CI_Controller
         $lead_data = [
             'name'        => $name,
             'company'     => $company,
-            'website'     => $website,
+            'website'     => $is_new_site ? '' : $website,
             'email'       => $email,
             'phonenumber' => $phone,
             'description' => $description,
@@ -167,7 +171,7 @@ class Pitchsnap_intake extends CI_Controller
 
         $website_data = [
             'lead_id'             => $lead_id,
-            'original_url'        => $website,
+            'original_url'        => $is_new_site ? '' : $website,
             'vertical'            => $effective_vertical,
             'status'              => 'pending_generation',
             'intake_role'         => $role,
@@ -175,6 +179,9 @@ class Pitchsnap_intake extends CI_Controller
             'intake_improvement'  => $improvement,
             'addedfrom'           => 0,
         ];
+        if ($is_new_site) {
+            $website_data['generation_mode'] = 'new_design';
+        }
 
         $website_id = $this->pitchsnap_model->create($website_data);
 

@@ -57,6 +57,111 @@ function clickfuzz_web_cron_run()
                 $lead = $CI->leads_model->get($website->lead_id);
             }
 
+            $is_new_design = isset($website->generation_mode) && $website->generation_mode === 'new_design';
+
+            if ($is_new_design) {
+                // ================================================================
+                // NEW DESIGN path — intake fields + uploaded images, no URL crawl
+                // ================================================================
+                if (!function_exists('clickfuzz_web_build_nd_prompt_data')) {
+                    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_new_design_helper.php';
+                }
+
+                // Read Vertical from lead custom field; fall back to stored value
+                $vertical = $website->vertical ?? 'Local Business';
+                if ($lead) {
+                    $cf_row = $CI->db->select('cv.value')
+                        ->from(db_prefix() . 'customfieldsvalues cv')
+                        ->join(db_prefix() . 'customfields cf', 'cf.id = cv.fieldid')
+                        ->where('cf.fieldto', 'leads')
+                        ->where('cf.name', 'Vertical')
+                        ->where('cv.relid', (int) $website->lead_id)
+                        ->get()->row();
+                    if ($cf_row && $cf_row->value !== '') {
+                        $vertical = $cf_row->value;
+                    }
+                }
+                $website->vertical = $vertical;
+
+                $ps_site_for_forms = clickfuzz_web_ensure_site($website->id, $website->lead_id ?? null);
+                $available_forms   = '';
+                if ($ps_site_for_forms) {
+                    $site_forms = $CI->pitchsnap_model->get_forms_for_site($ps_site_for_forms->id);
+                    $form_lines = [];
+                    foreach ($site_forms as $sf) {
+                        if (!in_array($sf->form_type, ['quote','contact'], true)) { continue; }
+                        $form_lines[] = 'Form type ' . $sf->form_type . ' — Form ID ' . $sf->id . ' — ' . $sf->name;
+                    }
+                    $available_forms = implode("\n", $form_lines);
+                }
+
+                $nd_media    = $CI->pitchsnap_model->nd_media_get_for_redesign($website->id);
+                $prompt_data = clickfuzz_web_build_nd_prompt_data($website, $nd_media, $lead, $available_forms);
+
+                $prompt_key = ($provider_name === 'manus')
+                    ? 'pitchsnap_nd_manus_prompt'
+                    : 'pitchsnap_nd_generation_prompt';
+
+                $template = get_option($prompt_key);
+                if (empty(trim((string) $template))) {
+                    $template = ($provider_name === 'manus')
+                        ? clickfuzz_web_manus_nd_default_prompt()
+                        : clickfuzz_web_nd_default_prompt();
+                }
+
+                // New Design always uses Anthropic (vision required; Manus cannot inspect base64 images).
+                $rendered = clickfuzz_web_assemble_nd_prompt($template, $prompt_data, $nd_media);
+                $CI->pitchsnap_model->save_generation_prompt($website->id, $rendered);
+
+                if (empty($nd_media)) {
+                    log_activity('ClickFuzz Web: ND generation has no uploaded images — output will be text-only [Website ID: ' . $website->id . ']');
+                }
+
+                // Cap at 15 images to keep the request size manageable.
+                $parts      = clickfuzz_web_split_nd_prompt($template, $prompt_data);
+                $image_defs = array_slice(clickfuzz_web_build_nd_image_defs($nd_media), 0, 15);
+                if (count($nd_media) > 15) {
+                    log_activity('ClickFuzz Web: ND capped at 15 images (uploaded: ' . count($nd_media) . ') [Website ID: ' . $website->id . ']');
+                }
+
+                $anthropic  = new Pitchsnap_anthropic();
+                $result     = $anthropic->generate_with_images($parts['before'], $image_defs, $parts['after']);
+
+                    if ($result['success']) {
+                        $html = $result['result'];
+                        if (preg_match('/^```(?:html)?\s*([\s\S]+?)\s*```$/i', trim($html), $m)) {
+                            $html = $m[1];
+                        }
+                        $_ps_color = '';
+                        if (preg_match('/<script[^>]+pitchsnap\/runtime\.js[^>]*\bdata-primary-color=["\']([^"\']{1,20})["\'][^>]*>/i', $html, $_m)) {
+                            $_c = trim($_m[1]);
+                            if (preg_match('/^#[0-9A-Fa-f]{3}$|^#[0-9A-Fa-f]{6}$/', $_c)) { $_ps_color = $_c; }
+                        }
+                        $html = preg_replace('/<script[^>]+\bsrc=[^>]*>\s*<\/script>/i', '', $html);
+
+                        $finalized = clickfuzz_web_finalize_generated_html($html, $website, $_ps_color);
+                        if (!$finalized['success']) {
+                            $CI->pitchsnap_model->mark_generation_failed($website->id, 'Validation: ' . $finalized['error']);
+                            log_activity('ClickFuzz Web: ND validation failed [Website ID: ' . $website->id . '] ' . $finalized['error']);
+                        } else {
+                            $result['result'] = $finalized['html'];
+                            $CI->pitchsnap_model->mark_generation_success($website->id, $result, 'anthropic', $finalized['url'], 'anthropic');
+                            log_activity('ClickFuzz Web: Anthropic ND succeeded [Website ID: ' . $website->id . ', URL: ' . $finalized['url'] . ']');
+                            clickfuzz_web_notify_pending_admin_approvals($CI);
+                        }
+                    } else {
+                        $CI->pitchsnap_model->mark_generation_failed($website->id, $result['error']);
+                        log_activity('ClickFuzz Web: Anthropic ND failed [Website ID: ' . $website->id . '] ' . $result['error']);
+                    }
+
+                // Skip the redesign path entirely
+                continue;
+            }
+
+            // ================================================================
+            // REDESIGN path (existing — unchanged)
+            // ================================================================
+
             // Normalize source package — select guardrail profile by provider.
             $source_url     = ($lead && !empty($lead->website)) ? $lead->website : ($website->original_url ?? '');
             $guardrails     = clickfuzz_web_guardrail_profile($provider_name);

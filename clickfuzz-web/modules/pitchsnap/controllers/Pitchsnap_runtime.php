@@ -61,6 +61,32 @@ class Pitchsnap_runtime extends CI_Controller
 
         $brief = $redesign->generation_prompt;
 
+        $is_new_design = isset($redesign->generation_mode) && $redesign->generation_mode === 'new_design';
+        $image_html    = '';
+
+        if ($is_new_design) {
+            if (!function_exists('clickfuzz_web_build_nd_image_defs')) {
+                $this->load->helper('pitchsnap_new_design');
+            }
+            $nd_media = $this->pitchsnap_model->nd_media_get_for_redesign($redesign->id);
+            if (!empty($nd_media)) {
+                $image_html .= '<hr><h2 style="font-family:sans-serif;font-size:16px;margin:1.5rem 0 0.75rem">Source Images (' . count($nd_media) . ')</h2>';
+                foreach ($nd_media as $idx => $img) {
+                    $opt_url = clickfuzz_web_nd_url($img->optimized_path);
+                    $type_label  = clickfuzz_web_nd_type_label($img->image_type);
+                    $usage_label = clickfuzz_web_nd_usage_label($img->usage_type);
+                    $image_html .= '<div style="margin:1rem 0;padding:1rem;border:1px solid #ccc;border-radius:4px;font-family:sans-serif;font-size:13px;">';
+                    $image_html .= '<div style="margin-bottom:6px;font-weight:bold;">' . ($idx + 1) . '. ' . htmlspecialchars($img->original_filename) . '</div>';
+                    $image_html .= '<img src="' . htmlspecialchars($opt_url) . '" style="max-width:400px;max-height:300px;display:block;margin-bottom:8px;" alt="">';
+                    $image_html .= '<div><strong>Type:</strong> ' . htmlspecialchars($type_label) . ' &nbsp;|&nbsp; <strong>Usage:</strong> ' . htmlspecialchars($usage_label) . '</div>';
+                    if (!empty($img->instructions)) {
+                        $image_html .= '<div style="margin-top:4px;"><strong>Instructions:</strong> ' . htmlspecialchars($img->instructions) . '</div>';
+                    }
+                    $image_html .= '</div>';
+                }
+            }
+        }
+
         $html = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
             . '<meta name="robots" content="noindex,nofollow">'
             . '<title>ClickFuzz Generation Brief</title>'
@@ -68,7 +94,9 @@ class Pitchsnap_runtime extends CI_Controller
             . 'pre{white-space:pre-wrap;word-wrap:break-word;line-height:1.5}</style>'
             . '</head><body><pre>'
             . htmlspecialchars($brief, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
-            . '</pre></body></html>';
+            . '</pre>'
+            . $image_html
+            . '</body></html>';
 
         $this->output
             ->set_content_type('text/html; charset=utf-8')
