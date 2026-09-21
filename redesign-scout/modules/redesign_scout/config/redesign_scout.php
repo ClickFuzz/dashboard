@@ -1,0 +1,83 @@
+<?php
+
+defined('BASEPATH') or exit('No direct script access allowed');
+
+return [
+    'provider' => 'dataforseo',
+    'max_pages' => 10,
+    'sites_per_batch' => 2,
+    'max_redirects' => 5,
+    'connect_timeout_seconds' => 4,
+    'request_timeout_seconds' => 12,
+    'probe_timeout_seconds' => 3,
+    'max_response_bytes' => 2097152,
+    'max_image_probes' => 2,
+    'request_delay_ms' => 200,
+    'dataforseo' => [
+        'depth' => 100,
+        'language_code' => 'en',
+        'device' => 'desktop',
+        'default_country_name' => 'United States',
+        'connect_timeout_seconds' => 5,
+        'request_timeout_seconds' => 130,
+        'max_attempts' => 3,
+        'retry_delay_ms' => 500,
+        'us_states' => [
+            'AL' => 'Alabama', 'AK' => 'Alaska', 'AZ' => 'Arizona', 'AR' => 'Arkansas',
+            'CA' => 'California', 'CO' => 'Colorado', 'CT' => 'Connecticut', 'DE' => 'Delaware',
+            'FL' => 'Florida', 'GA' => 'Georgia', 'HI' => 'Hawaii', 'ID' => 'Idaho',
+            'IL' => 'Illinois', 'IN' => 'Indiana', 'IA' => 'Iowa', 'KS' => 'Kansas',
+            'KY' => 'Kentucky', 'LA' => 'Louisiana', 'ME' => 'Maine', 'MD' => 'Maryland',
+            'MA' => 'Massachusetts', 'MI' => 'Michigan', 'MN' => 'Minnesota', 'MS' => 'Mississippi',
+            'MO' => 'Missouri', 'MT' => 'Montana', 'NE' => 'Nebraska', 'NV' => 'Nevada',
+            'NH' => 'New Hampshire', 'NJ' => 'New Jersey', 'NM' => 'New Mexico', 'NY' => 'New York',
+            'NC' => 'North Carolina', 'ND' => 'North Dakota', 'OH' => 'Ohio', 'OK' => 'Oklahoma',
+            'OR' => 'Oregon', 'PA' => 'Pennsylvania', 'RI' => 'Rhode Island', 'SC' => 'South Carolina',
+            'SD' => 'South Dakota', 'TN' => 'Tennessee', 'TX' => 'Texas', 'UT' => 'Utah',
+            'VT' => 'Vermont', 'VA' => 'Virginia', 'WA' => 'Washington', 'WV' => 'West Virginia',
+            'WI' => 'Wisconsin', 'WY' => 'Wyoming', 'DC' => 'District of Columbia',
+        ],
+    ],
+    'excluded_domains' => [
+        'facebook.com', 'instagram.com', 'linkedin.com', 'youtube.com',
+        'youtu.be', 'x.com', 'twitter.com', 'tiktok.com', 'pinterest.com',
+        'yelp.com', 'bbb.org', 'angi.com', 'angieslist.com',
+        'homeadvisor.com', 'thumbtack.com', 'yellowpages.com',
+        'mapquest.com', 'nextdoor.com', 'houzz.com', 'porch.com',
+        'chamberofcommerce.com', 'manta.com', 'google.com', 'googleusercontent.com',
+    ],
+    'scoring_weights' => [
+        'legacy' => [
+            'copyright_stale' => 18, 'copyright_missing' => 4,
+            'frontpage_artifact' => 24, 'dreamweaver_artifact' => 15,
+            'legacy_cms_version' => 14, 'old_bootstrap' => 13,
+            'old_jquery' => 13, 'flash_reference' => 25, 'frames' => 24,
+            'table_layout' => 12, 'deprecated_html' => 12,
+            'obsolete_browser_code' => 14, 'mixed_content' => 10,
+        ],
+        'mobile' => [
+            'viewport_missing' => 28, 'fixed_width_layout' => 24,
+            'rigid_images' => 13, 'structural_tables' => 18,
+            'legacy_navigation' => 12, 'weak_responsive_evidence' => 20,
+        ],
+        'conversion' => [
+            'phone_missing' => 10, 'click_to_call_missing' => 15,
+            'email_missing' => 5, 'contact_link_missing' => 10,
+            'contact_form_missing' => 12, 'quote_form_missing' => 18,
+            'primary_cta_missing' => 12, 'reviews_missing' => 8,
+            'service_area_missing' => 7, 'trust_indicators_missing' => 6,
+            'booking_missing' => 4,
+        ],
+        'technical' => [
+            'http_error' => 30, 'https_missing' => 22,
+            'mixed_content' => 14, 'broken_images' => 12,
+            'title_missing' => 12, 'meta_description_missing' => 12,
+            'h1_missing' => 9, 'localbusiness_schema_missing' => 10,
+            'slow_response' => 10, 'large_homepage' => 6,
+        ],
+        'overall_dimension_weights' => [
+            'legacy' => 0.30, 'mobile' => 0.25,
+            'conversion' => 0.25, 'technical' => 0.20,
+        ],
+    ],
+];
