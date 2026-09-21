@@ -214,13 +214,15 @@ function clickfuzz_web_ensure_site($website_id, $lead_id = null)
         return $site;
     }
 
-    $slug       = clickfuzz_web_generate_site_slug($website_id);
-    $site_token = bin2hex(random_bytes(32));
+    $slug         = clickfuzz_web_generate_site_slug($website_id);
+    $site_token   = bin2hex(random_bytes(32));
+    $preview_slug = clickfuzz_web_generate_preview_slug((int) $website_id, $lead_id);
     $id = $CI->pitchsnap_model->create_site([
         'source_website_id' => (int) $website_id,
         'source_lead_id'    => $lead_id ? (int) $lead_id : null,
         'site_token'        => $site_token,
         'domain'            => 'clickfuzz.com/sites/' . $slug,
+        'preview_slug'      => $preview_slug ?: null,
         'status'            => 'draft',
         'dateadded'         => date('Y-m-d H:i:s'),
     ]);
@@ -311,6 +313,51 @@ function clickfuzz_web_generate_platform_hostname($site_id, $lead_id = null)
     }
 
     return $candidate;
+}
+
+/**
+ * Generate a unique preview slug for a site (used as the /p/{slug} short URL).
+ * Derives the base from the lead's business name, falls back to the storage slug.
+ * Returns a unique slug string or false if all candidates are exhausted.
+ */
+function clickfuzz_web_generate_preview_slug($site_id, $lead_id = null)
+{
+    $CI =& get_instance();
+    if (!isset($CI->pitchsnap_model)) {
+        require_once(FCPATH . 'modules/pitchsnap/models/Pitchsnap_model.php');
+        $CI->pitchsnap_model = new Pitchsnap_model();
+    }
+
+    $base = '';
+    if ($lead_id) {
+        $lead = $CI->db->where('id', (int) $lead_id)->get(db_prefix() . 'leads')->row();
+        if ($lead) {
+            $name = !empty($lead->company) ? $lead->company : ($lead->name ?? '');
+            $base = clickfuzz_web_slugify_business_name($name);
+        }
+    }
+    if (!$base) {
+        $site = $CI->pitchsnap_model->get_site_by_id($site_id);
+        if ($site && !empty($site->domain)) {
+            $after  = strstr($site->domain, '/sites/');
+            $parsed = $after !== false ? substr($after, strlen('/sites/')) : '';
+            if ($parsed && preg_match('/^[a-z0-9\-]+$/', $parsed)) {
+                $base = $parsed;
+            }
+        }
+    }
+    if (!$base) {
+        $base = 'site-' . (int) $site_id;
+    }
+
+    $candidate = $base;
+    $available = $CI->pitchsnap_model->preview_slug_available($candidate);
+    for ($n = 2; !$available && $n <= 999; $n++) {
+        $candidate = $base . '-' . $n;
+        $available = $CI->pitchsnap_model->preview_slug_available($candidate);
+    }
+
+    return $available ? $candidate : false;
 }
 
 /**

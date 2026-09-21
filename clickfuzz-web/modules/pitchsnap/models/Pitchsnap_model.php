@@ -793,6 +793,19 @@ class Pitchsnap_model extends App_Model
                         ->count_all_results($this->domain_table) === 0;
     }
 
+    public function preview_slug_available($slug)
+    {
+        return $this->db->where('preview_slug', $slug)
+                        ->count_all_results($this->site_table) === 0;
+    }
+
+    public function get_site_by_preview_slug($slug)
+    {
+        return $this->db->where('preview_slug', $slug)
+                        ->get($this->site_table)
+                        ->row();
+    }
+
     public function save_custom_domain($site_id, $hostname, $cf_hostname_id = null, $cf_status = null, $apex_status = null)
     {
         $site_id  = (int) $site_id;

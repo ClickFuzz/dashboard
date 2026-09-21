@@ -24,8 +24,11 @@
                     <?php if (!empty($redesign->is_primary)) { ?>
                     &nbsp;<span class="label label-default"><i class="fa fa-star"></i> Primary</span>
                     <?php } ?>
-                    <?php if (!empty($site) && !empty($site->domain)) { ?>
-                    &nbsp;<span class="text-muted"><i class="fa fa-globe"></i> <?php echo e($site->domain); ?></span>
+                    <?php $_live_host = !empty($custom_domain) ? $custom_domain->hostname : (!empty($platform_domain) ? $platform_domain->hostname : null); ?>
+                    <?php if ($_live_host) { ?>
+                    &nbsp;<span class="text-muted"><i class="fa fa-globe"></i> <a href="https://<?php echo e($_live_host); ?>/" target="_blank" rel="noopener noreferrer" class="text-muted"><?php echo e($_live_host); ?></a></span>
+                    <?php } elseif (!empty($site->preview_slug)) { ?>
+                    &nbsp;<span class="text-muted"><i class="fa fa-eye"></i> <a href="https://clickfuzz.com/preview/<?php echo e($site->preview_slug); ?>" target="_blank" rel="noopener noreferrer" class="text-muted">clickfuzz.com/preview/<?php echo e($site->preview_slug); ?></a></span>
                     <?php } ?>
                 </div>
             </div>

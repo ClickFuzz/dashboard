@@ -178,7 +178,7 @@ function clickfuzz_web_add_menu_items()
 function clickfuzz_web_db_upgrade()
 {
     // Version gate: skip all schema/settings checks once already up to date.
-    if ((int) get_option('pitchsnap_db_version') >= 51) {
+    if ((int) get_option('pitchsnap_db_version') >= 52) {
         return;
     }
 
@@ -1884,11 +1884,61 @@ function clickfuzz_web_db_upgrade()
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     }
 
+    // v52: preview_slug column on sites + backfill existing rows
+    $ts52 = db_prefix() . 'pitchsnap_sites';
+    if ($CI->db->table_exists($ts52)) {
+        if (!$CI->db->field_exists('preview_slug', $ts52)) {
+            $CI->db->query("ALTER TABLE `{$ts52}` ADD COLUMN `preview_slug` VARCHAR(100) DEFAULT NULL AFTER `domain`");
+            $CI->db->query("ALTER TABLE `{$ts52}` ADD UNIQUE INDEX `uniq_ps_preview_slug` (`preview_slug`)");
+        }
+
+        // Backfill slugs for existing sites that don't have one yet
+        $_slugify52 = function ($name) {
+            $s = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', (string) $name) ?: (string) $name;
+            $s = strtolower($s);
+            $s = preg_replace('/[^a-z0-9\s]/', '', $s);
+            $s = preg_replace('/\s+/', '-', trim($s));
+            $s = preg_replace('/-+/', '-', $s);
+            $s = trim($s, '-');
+            return strlen($s) > 50 ? rtrim(substr($s, 0, 50), '-') : $s;
+        };
+
+        $tr  = db_prefix() . 'pitchsnap_redesigns';
+        $tl  = db_prefix() . 'leads';
+        $bfq = $CI->db->where('preview_slug IS NULL', null, false)->get($ts52)->result();
+        foreach ($bfq as $_bs) {
+            $_blid = $_bs->source_lead_id ?? null;
+            if (!$_blid && !empty($_bs->source_website_id)) {
+                $_br = $CI->db->select('lead_id')->where('id', (int) $_bs->source_website_id)->get($tr)->row();
+                if ($_br) $_blid = $_br->lead_id ?? null;
+            }
+            $_bbase = '';
+            if ($_blid) {
+                $_bl = $CI->db->select('company, name')->where('id', (int) $_blid)->get($tl)->row();
+                if ($_bl) {
+                    $_bname  = !empty($_bl->company) ? $_bl->company : ($_bl->name ?? '');
+                    $_bbase  = $_slugify52($_bname);
+                }
+            }
+            if (!$_bbase) { $_bbase = 'site-' . (int) $_bs->id; }
+
+            $_bcand = $_bbase;
+            $_bavail = ($CI->db->where('preview_slug', $_bcand)->count_all_results($ts52) === 0);
+            for ($_bn = 2; !$_bavail && $_bn <= 999; $_bn++) {
+                $_bcand  = $_bbase . '-' . $_bn;
+                $_bavail = ($CI->db->where('preview_slug', $_bcand)->count_all_results($ts52) === 0);
+            }
+            if ($_bavail) {
+                $CI->db->where('id', (int) $_bs->id)->update($ts52, ['preview_slug' => $_bcand]);
+            }
+        }
+    }
+
     // Mark schema as current so this function is a no-op on future requests
     if (!get_option('pitchsnap_db_version')) {
-        add_option('pitchsnap_db_version', '51');
+        add_option('pitchsnap_db_version', '52');
     } else {
-        update_option('pitchsnap_db_version', '51');
+        update_option('pitchsnap_db_version', '52');
     }
 }
 
