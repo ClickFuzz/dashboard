@@ -1720,6 +1720,53 @@ function clickfuzz_web_finalize_generated_html($html, $website, $primary_color =
     return ['success' => true, 'html' => $html, 'url' => $deploy['url'], 'error' => null];
 }
 
+function clickfuzz_web_build_intake_image_defs($website)
+{
+    $defs      = [];
+    $max_bytes = 5 * 1024 * 1024;
+
+    $add = function($path, $label, $usage) use (&$defs, $max_bytes) {
+        if (!$path || !is_file($path)) { return; }
+        $ext  = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        $mime_map = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'gif' => 'image/gif', 'webp' => 'image/webp'];
+        $mime = $mime_map[$ext] ?? null;
+        if (!$mime) { return; } // PDFs not sent as inline images
+        if (filesize($path) > $max_bytes) { return; }
+        $defs[] = [
+            'path'         => $path,
+            'mime_type'    => $mime,
+            'image_type'   => $label,
+            'usage_type'   => $usage,
+            'usage_label'  => $usage === 'both' ? 'Use on site + extract design' : ($usage === 'website_image' ? 'Use on site' : 'Reference only'),
+            'instructions' => '',
+        ];
+    };
+
+    if (!empty($website->intake_logo_path)) {
+        $add(clickfuzz_web_intake_url_to_path($website->intake_logo_path), 'Logo', 'both');
+    }
+
+    if (!empty($website->intake_image_paths)) {
+        $imgs = json_decode($website->intake_image_paths, true);
+        if (is_array($imgs)) {
+            foreach ($imgs as $url) {
+                $add(clickfuzz_web_intake_url_to_path($url), 'Company Photo', 'website_image');
+            }
+        }
+    }
+
+    if (!empty($website->intake_inspiration_paths)) {
+        $insps = json_decode($website->intake_inspiration_paths, true);
+        if (is_array($insps)) {
+            foreach ($insps as $url) {
+                $add(clickfuzz_web_intake_url_to_path($url), 'Design Inspiration', 'reference_only');
+            }
+        }
+    }
+
+    return $defs;
+}
+
 function clickfuzz_web_append_intake_assets($rendered, $website)
 {
     $sections = [];

@@ -95,7 +95,8 @@ function clickfuzz_web_cron_run()
                     $available_forms = implode("\n", $form_lines);
                 }
 
-                $nd_media    = $CI->pitchsnap_model->nd_media_get_for_redesign($website->id);
+                // Images come from the intake form uploads (same for redesign and new-site).
+                $nd_media    = [];
                 $prompt_data = clickfuzz_web_build_nd_prompt_data($website, $nd_media, $lead, $available_forms);
 
                 $prompt_key = ($provider_name === 'manus')
@@ -113,15 +114,14 @@ function clickfuzz_web_cron_run()
                 $rendered = clickfuzz_web_assemble_nd_prompt($template, $prompt_data, $nd_media);
                 $CI->pitchsnap_model->save_generation_prompt($website->id, $rendered);
 
-                if (empty($nd_media)) {
-                    log_activity('ClickFuzz Web: ND generation has no uploaded images — output will be text-only [Website ID: ' . $website->id . ']');
+                // Build image defs from intake uploads (logo, photos, inspiration).
+                if (!function_exists('clickfuzz_web_build_intake_image_defs')) {
+                    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
                 }
-
-                // Cap at 15 images to keep the request size manageable.
                 $parts      = clickfuzz_web_split_nd_prompt($template, $prompt_data);
-                $image_defs = array_slice(clickfuzz_web_build_nd_image_defs($nd_media), 0, 15);
-                if (count($nd_media) > 15) {
-                    log_activity('ClickFuzz Web: ND capped at 15 images (uploaded: ' . count($nd_media) . ') [Website ID: ' . $website->id . ']');
+                $image_defs = clickfuzz_web_build_intake_image_defs($website);
+                if (empty($image_defs)) {
+                    log_activity('ClickFuzz Web: ND generation has no intake images — output will be text-only [Website ID: ' . $website->id . ']');
                 }
 
                 $anthropic  = new Pitchsnap_anthropic();

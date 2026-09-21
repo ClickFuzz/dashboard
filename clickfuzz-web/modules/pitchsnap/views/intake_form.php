@@ -20,6 +20,9 @@
         }
         input:focus, select:focus, textarea:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,.1); }
         textarea { resize: vertical; min-height: 80px; }
+        input[type="file"] { padding: 7px 10px; cursor: pointer; }
+        .file-hint { font-size: .75rem; color: #999; margin-top: 4px; }
+        .section-sep { font-size: .78rem; font-weight: 700; color: #888; text-transform: uppercase; letter-spacing: .05em; margin: 24px 0 16px; padding-bottom: 8px; border-bottom: 1px solid #eee; }
         .optional { font-weight: 400; color: #999; font-size: .8rem; }
         .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
         .btn {
@@ -48,7 +51,7 @@
         $csrf_name  = $CI->security->get_csrf_token_name();
         $csrf_hash  = $CI->security->get_csrf_hash();
         ?>
-        <form method="post" action="<?php echo site_url('pitchsnap/intake'); ?>" novalidate>
+        <form method="post" action="<?php echo site_url('pitchsnap/intake'); ?>" enctype="multipart/form-data" novalidate>
             <input type="hidden" name="<?php echo $csrf_name; ?>" value="<?php echo $csrf_hash; ?>">
 
             <div class="site-toggle" role="group" aria-label="Site type">
@@ -85,7 +88,7 @@
             </div>
 
             <div class="field" id="ps_website_field">
-                <label for="ps_website" id="ps_website_label">Current Website URL</label>
+                <label for="ps_website">Current Website URL</label>
                 <input type="url" id="ps_website" name="website" placeholder="https://yourbusiness.com" required>
             </div>
 
@@ -162,6 +165,31 @@
                 <textarea id="ps_improvement" name="desired_improvement" maxlength="1000" placeholder="More leads, better design, mobile-friendly…"></textarea>
             </div>
 
+            <div class="section-sep">Upload Assets &amp; Notes <span class="optional">(all optional)</span></div>
+
+            <div class="field">
+                <label for="ps_logo">Business Logo</label>
+                <input type="file" id="ps_logo" name="intake_logo" accept="image/jpeg,image/png,image/gif,image/webp">
+                <div class="file-hint">JPG, PNG, GIF or WebP · Max 5 MB</div>
+            </div>
+
+            <div class="field">
+                <label for="ps_images">Business Photos <span class="optional">(up to 5)</span></label>
+                <input type="file" id="ps_images" name="intake_images[]" accept="image/jpeg,image/png,image/gif,image/webp" multiple>
+                <div class="file-hint">JPG, PNG, GIF or WebP · Max 5 MB each</div>
+            </div>
+
+            <div class="field">
+                <label for="ps_inspiration">Inspiration Materials <span class="optional">(up to 5)</span></label>
+                <input type="file" id="ps_inspiration" name="intake_inspiration[]" accept="image/jpeg,image/png,image/gif,image/webp,application/pdf" multiple>
+                <div class="file-hint">Brochures, flyers, design samples · JPG, PNG, WebP, GIF or PDF · Max 5 MB each</div>
+            </div>
+
+            <div class="field">
+                <label for="ps_custom_prompt">Additional Notes <span class="optional">(optional)</span></label>
+                <textarea id="ps_custom_prompt" name="intake_custom_prompt" maxlength="2000" placeholder="Anything specific you'd like — color preferences, sections to include, things to avoid…"></textarea>
+            </div>
+
             <input type="hidden" name="source" value="Meta / Free HVAC Redesign">
 
             <button type="submit" class="btn">Get My Free Website Preview</button>
@@ -205,7 +233,7 @@
     });
 
     // New site vs redesign toggle
-    var radios = document.querySelectorAll('input[name="is_new_site"]');
+    var radios       = document.querySelectorAll('input[name="is_new_site"]');
     var websiteField = document.getElementById('ps_website_field');
     var websiteInput = document.getElementById('ps_website');
 
@@ -219,7 +247,6 @@
             websiteField.style.display = '';
             websiteInput.required = true;
         }
-        // Update active class on toggle labels (replaces CSS :has() for broad compatibility)
         document.querySelectorAll('.site-toggle label').forEach(function(lbl) {
             var r = lbl.querySelector('input[type=radio]');
             lbl.classList.toggle('active', r && r.checked);
@@ -227,7 +254,7 @@
     }
 
     radios.forEach(function(r) { r.addEventListener('change', updateWebsiteField); });
-    updateWebsiteField(); // set initial state on load
+    updateWebsiteField();
 }());
 </script>
 </body>
