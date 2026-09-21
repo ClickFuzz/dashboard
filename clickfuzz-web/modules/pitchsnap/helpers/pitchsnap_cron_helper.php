@@ -122,6 +122,24 @@ function clickfuzz_web_cron_run()
                 $image_defs = clickfuzz_web_build_intake_image_defs($website);
                 if (empty($image_defs)) {
                     log_activity('ClickFuzz Web: ND generation has no intake images — output will be text-only [Website ID: ' . $website->id . ']');
+                } else {
+                    // Inject image URLs so Claude can reference them in <img src> tags
+                    $url_lines = [];
+                    $photo_n   = 1;
+                    foreach ($image_defs as $_def) {
+                        if (empty($_def['public_url']) || ($_def['usage_type'] ?? '') === 'reference_only') { continue; }
+                        if ($_def['image_type'] === 'Logo') {
+                            $url_lines[] = '- Logo: ' . $_def['public_url'] . ' — use this exact URL in the site header <img src>.';
+                        } elseif ($_def['image_type'] === 'Company Photo') {
+                            $url_lines[] = '- Company Photo ' . $photo_n . ': ' . $_def['public_url'] . ' — use this exact URL when displaying this photo.';
+                            $photo_n++;
+                        }
+                    }
+                    if (!empty($url_lines)) {
+                        $parts['before'] .= "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                            . "SOURCE IMAGE URLS — the attached images follow. Use these EXACT URLs in all <img src> attributes:\n"
+                            . implode("\n", $url_lines);
+                    }
                 }
 
                 $anthropic  = new Pitchsnap_anthropic();

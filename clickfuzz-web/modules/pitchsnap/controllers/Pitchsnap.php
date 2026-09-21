@@ -75,14 +75,13 @@ class Pitchsnap extends AdminController
         $data['onboarding_links']  = !empty($data['site']) ? $this->pitchsnap_model->get_onboarding_links_for_site($data['site']->id) : [];
         $data['all_flows']         = $this->pitchsnap_model->get_all_flows();
         if ($data['is_published']) {
-            $data['pages']      = $this->pitchsnap_model->get_pages_for_site($data['site']->id, true);
-            $data['site_media'] = $this->pitchsnap_model->get_media_for_site($data['site']->id);
-            $data['menus']      = $this->pitchsnap_model->get_menu_items_for_site($data['site']->id);
+            $data['pages'] = $this->pitchsnap_model->get_pages_for_site($data['site']->id, true);
+            $data['menus'] = $this->pitchsnap_model->get_menu_items_for_site($data['site']->id);
         } else {
-            $data['pages']      = [];
-            $data['site_media'] = [];
-            $data['menus']      = [];
+            $data['pages'] = [];
+            $data['menus'] = [];
         }
+        $data['site_media'] = !empty($data['site']) ? $this->pitchsnap_model->get_media_for_site($data['site']->id) : [];
         $data['forms']                  = !empty($data['site']) ? $this->pitchsnap_model->get_forms_for_site($data['site']->id) : [];
         $data['site_pages_for_forms']   = !empty($data['site']) ? $this->pitchsnap_model->get_pages_for_site($data['site']->id) : [];
         $data['custom_domain']   = !empty($data['site']) ? $this->pitchsnap_model->get_custom_domain_for_site($data['site']->id) : null;
@@ -120,6 +119,9 @@ class Pitchsnap extends AdminController
             elseif (!$apex_ssl_ok && !$www_ssl_ok)  { $data['ssl_status'] = '@/www_invalid'; }
             elseif (!$apex_ssl_ok)                  { $data['ssl_status'] = '@_invalid'; }
             else                                    { $data['ssl_status'] = 'www_invalid'; }
+        }
+        if (!function_exists('clickfuzz_web_nd_upload_image')) {
+            $this->load->helper('pitchsnap_new_design');
         }
         $data['new_design_media'] = $this->pitchsnap_model->nd_media_get_for_redesign((int) $entry->id);
         $this->load->view('admin_detail', $data);
@@ -2371,8 +2373,8 @@ class Pitchsnap extends AdminController
 
         $site_id = (int) $site_id;
         $site    = $this->pitchsnap_model->get_site_by_id($site_id);
-        if (!$site || $site->status !== 'published') {
-            set_alert('danger', 'Site not found or not published.');
+        if (!$site) {
+            set_alert('danger', 'Site not found.');
             redirect(admin_url('pitchsnap/websites'));
         }
 
@@ -2391,7 +2393,7 @@ class Pitchsnap extends AdminController
         $alt_text = trim($this->input->post('alt_text', true));
         $category = trim($this->input->post('category', true));
 
-        $valid_cats = ['logo','team','project','equipment','award','certification','before_after','general'];
+        $valid_cats = ['logo','team','project','equipment','award','certification','before_after','general','inspiration'];
         if (!in_array($category, $valid_cats, true)) { $category = 'general'; }
 
         $this->pitchsnap_model->create_media($site_id, [
@@ -2423,7 +2425,7 @@ class Pitchsnap extends AdminController
         $detail_url = $site ? admin_url('pitchsnap/detail/' . (int) $site->source_website_id) . '#tab-media' : admin_url('pitchsnap/websites');
 
         $category   = trim($this->input->post('category', true));
-        $valid_cats = ['logo','team','project','equipment','award','certification','before_after','general'];
+        $valid_cats = ['logo','team','project','equipment','award','certification','before_after','general','inspiration'];
         if (!in_array($category, $valid_cats, true)) { $category = $media->category; }
 
         $alt_text = trim($this->input->post('alt_text', true)) ?: null;
