@@ -85,10 +85,12 @@ $_preview_json = json_encode($_preview_doc, JSON_UNESCAPED_SLASHES | JSON_UNESCA
             <div role="tabpanel" class="tab-pane" id="tab-schema">
                 <div class="row">
 
-                    <!-- Left: schema form -->
+                    <!-- Left column: Schema form + OG/Social stacked -->
                     <div class="col-md-6">
-                        <div class="panel_s" style="max-width:520px;">
-                            <div class="panel-body">
+
+                    <!-- ── Local Business Schema ──────────────────────── -->
+                    <div class="panel_s">
+                        <div class="panel-body">
 
                                 <h5 class="tw-font-semibold mbot10">Local Business Schema</h5>
                                 <p class="text-muted" style="font-size:12px; margin-bottom:14px;">
@@ -238,10 +240,9 @@ $_preview_json = json_encode($_preview_doc, JSON_UNESCAPED_SLASHES | JSON_UNESCA
                                 <?php endif; ?>
                             </div>
                         </div>
-                    </div>
 
-                    <!-- Open Graph / Social panel -->
-                    <div class="panel_s" style="max-width:520px;">
+                    <!-- ── Open Graph / Social ────────────────────────── -->
+                    <div class="panel_s">
                         <div class="panel-body">
 
                             <h5 class="tw-font-semibold mbot10">Open Graph / Social</h5>
@@ -270,25 +271,29 @@ $_preview_json = json_encode($_preview_doc, JSON_UNESCAPED_SLASHES | JSON_UNESCA
                                           placeholder="Falls back to page meta description"><?php echo e($_seo_social['og_description'] ?? ''); ?></textarea>
                             </div>
 
-                            <div class="form-group" style="margin-bottom:10px;">
-                                <label style="font-size:12px; font-weight:600;">OG Image URL <span class="text-muted">(optional)</span></label>
-                                <input type="url" id="cf_og_image" class="form-control input-sm"
-                                       placeholder="https://example.com/image.jpg"
-                                       value="<?php echo e($_seo_social['og_image'] ?? ''); ?>">
-                                <p class="text-muted" style="font-size:11px; margin:2px 0 0;">Recommended: 1200×630 px.</p>
-                            </div>
-
-                            <div class="form-group" style="margin-bottom:10px;">
-                                <label style="font-size:12px; font-weight:600;">OG Type <span class="text-muted">(optional)</span></label>
-                                <input type="text" id="cf_og_type" class="form-control input-sm"
-                                       style="max-width:160px;"
-                                       placeholder="website"
-                                       value="<?php echo e($_seo_social['og_type'] ?? ''); ?>">
+                            <div class="row">
+                                <div class="col-sm-8">
+                                    <div class="form-group" style="margin-bottom:10px;">
+                                        <label style="font-size:12px; font-weight:600;">OG Image URL <span class="text-muted">(optional)</span></label>
+                                        <input type="url" id="cf_og_image" class="form-control input-sm"
+                                               placeholder="https://example.com/image.jpg"
+                                               value="<?php echo e($_seo_social['og_image'] ?? ''); ?>">
+                                        <p class="text-muted" style="font-size:11px; margin:2px 0 0;">Recommended: 1200×630 px.</p>
+                                    </div>
+                                </div>
+                                <div class="col-sm-4">
+                                    <div class="form-group" style="margin-bottom:10px;">
+                                        <label style="font-size:12px; font-weight:600;">OG Type</label>
+                                        <input type="text" id="cf_og_type" class="form-control input-sm"
+                                               placeholder="website"
+                                               value="<?php echo e($_seo_social['og_type'] ?? ''); ?>">
+                                    </div>
+                                </div>
                             </div>
 
                             <div class="form-group" style="margin-bottom:14px;">
                                 <label style="font-size:12px; font-weight:600;">Twitter Card <span class="text-muted">(optional)</span></label>
-                                <select id="cf_twitter_card" class="form-control input-sm" style="max-width:220px;">
+                                <select id="cf_twitter_card" class="form-control input-sm" style="max-width:240px;">
                                     <option value="">— auto (summary_large_image if image set) —</option>
                                     <option value="summary_large_image" <?php echo ($_seo_social['twitter_card'] ?? '') === 'summary_large_image' ? 'selected' : ''; ?>>summary_large_image</option>
                                     <option value="summary" <?php echo ($_seo_social['twitter_card'] ?? '') === 'summary' ? 'selected' : ''; ?>>summary</option>
@@ -305,7 +310,9 @@ $_preview_json = json_encode($_preview_doc, JSON_UNESCAPED_SLASHES | JSON_UNESCA
                         </div>
                     </div>
 
-                    <!-- Right: resolved values + JSON-LD preview -->
+                    </div><!-- /col-md-6 left -->
+
+                    <!-- Right column: resolved values + JSON-LD preview -->
                     <div class="col-md-6">
                         <div class="panel_s">
                             <div class="panel-body">
