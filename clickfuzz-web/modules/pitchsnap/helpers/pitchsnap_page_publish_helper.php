@@ -669,33 +669,24 @@ function clickfuzz_web_upgrade_page_ssi_format($html)
 // ---------------------------------------------------------------------------
 
 /**
- * Builds and writes sitemap.xml for the site.
- * Includes canonical homepage and all published indexable internal pages.
- * Excludes draft, trash, and noindex pages.
+ * Builds and writes sitemap.xml and robots.txt for the site.
+ * Delegates XML generation to SeoService so all sitemap logic stays in one place.
  */
 function clickfuzz_web_write_sitemap($site_dir, $site_base_url, array $published_pages, array $pages_indexed)
 {
-    $base = rtrim($site_base_url, '/');
-    $now  = date('Y-m-d');
+    require_once FCPATH . 'modules/pitchsnap/features/seo/SeoService.php';
 
-    $urls   = [];
-    $urls[] = '<url><loc>' . htmlspecialchars($base . '/', ENT_XML1) . '</loc><lastmod>' . $now . '</lastmod><priority>1.0</priority></url>';
+    $sitemap_ok = file_put_contents(
+        $site_dir . '/sitemap.xml',
+        SeoService::buildSitemapXml($site_base_url, $published_pages)
+    ) !== false;
 
-    foreach ($published_pages as $p) {
-        if ($p->status !== 'published') { continue; }
-        if ((bool) ($p->noindex_page ?? 0)) { continue; }
-        if (empty($p->published_path)) { continue; }
+    file_put_contents(
+        $site_dir . '/robots.txt',
+        SeoService::buildRobotsTxt($site_base_url)
+    );
 
-        $loc    = $base . '/' . ltrim($p->published_path, '/') . '/';
-        $urls[] = '<url><loc>' . htmlspecialchars($loc, ENT_XML1) . '</loc><lastmod>' . $now . '</lastmod><priority>0.8</priority></url>';
-    }
-
-    $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n"
-         . '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n"
-         . implode("\n", $urls)
-         . "\n</urlset>";
-
-    return file_put_contents($site_dir . '/sitemap.xml', $xml) !== false;
+    return $sitemap_ok;
 }
 
 // ---------------------------------------------------------------------------

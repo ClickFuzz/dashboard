@@ -22,13 +22,7 @@ Always proceed with implementation directly. Do not pause to ask "should I proce
 
 ## Architecture Rules
 
-Before implementing any feature, read **`docs/architecture-rules.md`**. It documents mandatory patterns:
-
-1. **POST guard** — use `$this->input->method() !== 'post'`, never `!$this->input->post()`
-2. **Tab redirects** — always append `#tab-{name}` to detail page redirects so users land on the right tab
-3. **In-page actions** — prefer AJAX + JSON over form POST for actions inside tabs
-4. **Media paths** — always use `clickfuzz_web_media_dir()` / `clickfuzz_web_media_url()`, never raw paths
-5. **CSRF** — include CSRF field in every form; see stale-token warning for AJAX+form combos
+**Mandatory:** Read `docs/architecture-rules.md` before implementing any feature or touching platform infrastructure. It is the canonical source of truth for all ClickFuzz Web architectural patterns — including runtime channels, feature registry, published-site hooks, deployment boundaries, security, and platform north star. Do not maintain a separate copy of these rules here.
 
 ## Global Development Rules
 

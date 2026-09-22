@@ -1114,6 +1114,7 @@ document.querySelectorAll('.wiz-hrs-wrap').forEach(function(wrap) {
     if (hidden && hidden.value) {
         try { _wizHrsHighlightPreset(qid, JSON.parse(hidden.value)); } catch(e) {}
     }
+    _wizHrsSerialize(qid);
 });
 </script>
 </body>

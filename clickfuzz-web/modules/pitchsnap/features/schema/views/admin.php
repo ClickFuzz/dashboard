@@ -10,6 +10,15 @@ if (!empty($site_data)) {
     }
 }
 
+// Decode homepage OG/social data
+$_seo_social = [];
+if (!empty($_sd['seo.homepage_social'])) {
+    $_decoded_social = json_decode($_sd['seo.homepage_social'], true);
+    if (is_array($_decoded_social)) {
+        $_seo_social = $_decoded_social;
+    }
+}
+
 // Phone: LC phone wins, fallback to business.phone
 $_schema_phone = '';
 if (!empty($ghl_link) && !empty($ghl_link->lc_phone_number)) {
@@ -29,13 +38,18 @@ if (!empty($custom_domain) && !empty($custom_domain->hostname)) {
     $_schema_url = $site->wp_site_url;
 }
 
-// Current structured hours
+// Current structured hours — fall back to business.hours if structured has no open periods
 $_current_hours = [];
 $_hrs_raw = $_sd['business.hours_structured'] ?? '';
 if ($_hrs_raw !== '') {
     $_decoded = json_decode($_hrs_raw, true);
-    if (is_array($_decoded)) {
-        $_current_hours = $_decoded;
+    if (is_array($_decoded)) { $_current_hours = $_decoded; }
+}
+if (empty(array_filter($_current_hours))) {
+    $_hrs_raw = $_sd['business.hours'] ?? '';
+    if ($_hrs_raw !== '') {
+        $_decoded = json_decode($_hrs_raw, true);
+        if (is_array($_decoded)) { $_current_hours = $_decoded; }
     }
 }
 $_schema_days = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
@@ -147,18 +161,20 @@ $_preview_json = json_encode($_preview_doc, JSON_UNESCAPED_SLASHES | JSON_UNESCA
                                             <tr>
                                                 <td><?php echo ucfirst($_day); ?></td>
                                                 <td>
-                                                    <input type="time"
+                                                    <input type="text"
                                                            class="form-control input-sm cf-hrs-opens"
                                                            data-day="<?php echo $_day; ?>"
                                                            value="<?php echo e($_opens); ?>"
+                                                           placeholder="09:00"
                                                            <?php if ($_is_closed): ?>disabled<?php endif; ?>
                                                            style="max-width:110px; padding:2px 4px;">
                                                 </td>
                                                 <td>
-                                                    <input type="time"
+                                                    <input type="text"
                                                            class="form-control input-sm cf-hrs-closes"
                                                            data-day="<?php echo $_day; ?>"
                                                            value="<?php echo e($_closes); ?>"
+                                                           placeholder="17:00"
                                                            <?php if ($_is_closed): ?>disabled<?php endif; ?>
                                                            style="max-width:110px; padding:2px 4px;">
                                                 </td>
@@ -166,6 +182,7 @@ $_preview_json = json_encode($_preview_doc, JSON_UNESCAPED_SLASHES | JSON_UNESCA
                                                     <input type="checkbox"
                                                            class="cf-hrs-closed"
                                                            data-day="<?php echo $_day; ?>"
+                                                           onchange="cfHrsToggle(this)"
                                                            <?php if ($_is_closed): ?>checked<?php endif; ?>>
                                                 </td>
                                             </tr>
@@ -223,6 +240,71 @@ $_preview_json = json_encode($_preview_doc, JSON_UNESCAPED_SLASHES | JSON_UNESCA
                         </div>
                     </div>
 
+                    <!-- Open Graph / Social panel -->
+                    <div class="panel_s" style="max-width:520px;">
+                        <div class="panel-body">
+
+                            <h5 class="tw-font-semibold mbot10">Open Graph / Social</h5>
+                            <p class="text-muted" style="font-size:12px; margin-bottom:14px;">
+                                Controls how this site appears when shared on social media. Applies to the homepage.
+                                Inner pages fall back to their meta title and description.
+                            </p>
+
+                            <?php if (empty($site)): ?>
+                            <p class="text-muted" style="font-size:13px;">
+                                <i class="fa fa-info-circle"></i>
+                                No site record found.
+                            </p>
+                            <?php else: ?>
+
+                            <div class="form-group" style="margin-bottom:10px;">
+                                <label style="font-size:12px; font-weight:600;">OG Title <span class="text-muted">(optional)</span></label>
+                                <input type="text" id="cf_og_title" class="form-control input-sm"
+                                       placeholder="Falls back to page meta title"
+                                       value="<?php echo e($_seo_social['og_title'] ?? ''); ?>">
+                            </div>
+
+                            <div class="form-group" style="margin-bottom:10px;">
+                                <label style="font-size:12px; font-weight:600;">OG Description <span class="text-muted">(optional)</span></label>
+                                <textarea id="cf_og_description" class="form-control input-sm" rows="2"
+                                          placeholder="Falls back to page meta description"><?php echo e($_seo_social['og_description'] ?? ''); ?></textarea>
+                            </div>
+
+                            <div class="form-group" style="margin-bottom:10px;">
+                                <label style="font-size:12px; font-weight:600;">OG Image URL <span class="text-muted">(optional)</span></label>
+                                <input type="url" id="cf_og_image" class="form-control input-sm"
+                                       placeholder="https://example.com/image.jpg"
+                                       value="<?php echo e($_seo_social['og_image'] ?? ''); ?>">
+                                <p class="text-muted" style="font-size:11px; margin:2px 0 0;">Recommended: 1200×630 px.</p>
+                            </div>
+
+                            <div class="form-group" style="margin-bottom:10px;">
+                                <label style="font-size:12px; font-weight:600;">OG Type <span class="text-muted">(optional)</span></label>
+                                <input type="text" id="cf_og_type" class="form-control input-sm"
+                                       style="max-width:160px;"
+                                       placeholder="website"
+                                       value="<?php echo e($_seo_social['og_type'] ?? ''); ?>">
+                            </div>
+
+                            <div class="form-group" style="margin-bottom:14px;">
+                                <label style="font-size:12px; font-weight:600;">Twitter Card <span class="text-muted">(optional)</span></label>
+                                <select id="cf_twitter_card" class="form-control input-sm" style="max-width:220px;">
+                                    <option value="">— auto (summary_large_image if image set) —</option>
+                                    <option value="summary_large_image" <?php echo ($_seo_social['twitter_card'] ?? '') === 'summary_large_image' ? 'selected' : ''; ?>>summary_large_image</option>
+                                    <option value="summary" <?php echo ($_seo_social['twitter_card'] ?? '') === 'summary' ? 'selected' : ''; ?>>summary</option>
+                                </select>
+                            </div>
+
+                            <button type="button" class="btn btn-default btn-sm" id="cf_seo_social_save_btn"
+                                    onclick="cfSeoSocialSave(<?php echo (int) $site->id; ?>)">
+                                Save OG / Social
+                            </button>
+                            <div id="cf_seo_social_status" style="margin-top:8px; font-size:12px;"></div>
+
+                            <?php endif; ?>
+                        </div>
+                    </div>
+
                     <!-- Right: resolved values + JSON-LD preview -->
                     <div class="col-md-6">
                         <div class="panel_s">
@@ -276,19 +358,62 @@ $_preview_json = json_encode($_preview_doc, JSON_UNESCAPED_SLASHES | JSON_UNESCA
                         </div>
                     </div>
 
+                </div><!-- /.row schema + og -->
+
+                <?php if (!empty($site) && ($site->status ?? '') === 'published' && ($site->publish_type ?? 'html') === 'html'): ?>
+                <?php
+                $_seo_hostname = '';
+                if (!empty($custom_domain) && !empty($custom_domain->hostname)) {
+                    $_seo_hostname = $custom_domain->hostname;
+                } elseif (!empty($platform_domain) && !empty($platform_domain->hostname)) {
+                    $_seo_hostname = $platform_domain->hostname;
+                }
+                ?>
+                <div class="row" style="margin-top:0;">
+                    <div class="col-md-12">
+                        <div class="panel_s">
+                            <div class="panel-body" style="padding:14px 20px;">
+                                <h5 class="tw-font-semibold" style="margin:0 0 10px;">SEO Files</h5>
+                                <div style="display:flex; align-items:center; gap:18px; flex-wrap:wrap;">
+                                    <?php if ($_seo_hostname): ?>
+                                    <a href="https://<?php echo e($_seo_hostname); ?>/sitemap.xml" target="_blank" style="font-size:12px;">
+                                        <i class="fa fa-external-link"></i> sitemap.xml
+                                    </a>
+                                    <a href="https://<?php echo e($_seo_hostname); ?>/robots.txt" target="_blank" style="font-size:12px;">
+                                        <i class="fa fa-external-link"></i> robots.txt
+                                    </a>
+                                    <?php endif; ?>
+                                    <button type="button" class="btn btn-default btn-xs" id="cf_seo_rebuild_btn"
+                                            onclick="cfSeoRebuild(<?php echo (int) $site->id; ?>)">
+                                        <i class="fa fa-refresh"></i> Rebuild SEO Files
+                                    </button>
+                                    <span id="cf_seo_rebuild_status" style="font-size:12px;"></span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
+                <?php endif; ?>
+
             </div><!-- #tab-schema -->
 
 <script>
 // Toggle opens/closes inputs when Closed checkbox changes; reset preset to Custom
-$(document).on('change', '.cf-hrs-closed', function () {
-    if ($('#cf_hrs_preset').val() !== 'custom') { $('#cf_hrs_preset').val('custom'); }
-    var day = $(this).data('day');
-    var disabled = $(this).is(':checked');
-    $('[data-day="' + day + '"].cf-hrs-opens, [data-day="' + day + '"].cf-hrs-closes')
-        .prop('disabled', disabled)
-        .val(disabled ? '' : $(this).data('prev-opens') || '');
-});
+function cfHrsToggle(chk) {
+    var preset = document.getElementById('cf_hrs_preset');
+    if (preset && preset.value !== 'custom') { preset.value = 'custom'; }
+    var row    = chk.closest('tr');
+    var opens  = row.querySelector('.cf-hrs-opens');
+    var closes = row.querySelector('.cf-hrs-closes');
+    if (chk.checked) {
+        opens.setAttribute('disabled', 'disabled');
+        closes.setAttribute('disabled', 'disabled');
+        opens.value = ''; closes.value = '';
+    } else {
+        opens.removeAttribute('disabled');
+        closes.removeAttribute('disabled');
+    }
+}
 
 function cfBuildHours() {
     var hours = {};
@@ -345,6 +470,57 @@ $(document).on('change', '#cf_hrs_preset', function () {
 $(document).on('change', '.cf-hrs-opens, .cf-hrs-closes', function () {
     if ($('#cf_hrs_preset').val() !== 'custom') { $('#cf_hrs_preset').val('custom'); }
 });
+
+function cfSeoSocialSave(siteId) {
+    var btn = $('#cf_seo_social_save_btn');
+    btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Saving&hellip;');
+    $('#cf_seo_social_status').html('');
+    $.ajax({
+        url:      admin_url + 'pitchsnap/seo_social_save/' + siteId,
+        type:     'POST',
+        dataType: 'json',
+        data: {
+            og_title:       $('#cf_og_title').val().trim(),
+            og_description: $('#cf_og_description').val().trim(),
+            og_image:       $('#cf_og_image').val().trim(),
+            og_type:        $('#cf_og_type').val().trim(),
+            twitter_card:   $('#cf_twitter_card').val(),
+            <?php echo $this->security->get_csrf_token_name(); ?>: '<?php echo $this->security->get_csrf_hash(); ?>'
+        },
+        success: function (r) {
+            btn.prop('disabled', false).html('Save OG / Social');
+            $('#cf_seo_social_status').html(r.success
+                ? '<span class="text-success">' + r.message + '</span>'
+                : '<span class="text-danger">' + r.message + '</span>');
+        },
+        error: function () {
+            btn.prop('disabled', false).html('Save OG / Social');
+            $('#cf_seo_social_status').html('<span class="text-danger">Request failed. Please try again.</span>');
+        }
+    });
+}
+
+function cfSeoRebuild(siteId) {
+    var btn = $('#cf_seo_rebuild_btn');
+    btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Rebuilding&hellip;');
+    $('#cf_seo_rebuild_status').html('');
+    $.ajax({
+        url:      admin_url + 'pitchsnap/seo_rebuild/' + siteId,
+        type:     'POST',
+        dataType: 'json',
+        data: { <?php echo $this->security->get_csrf_token_name(); ?>: '<?php echo $this->security->get_csrf_hash(); ?>' },
+        success: function (r) {
+            btn.prop('disabled', false).html('<i class="fa fa-refresh"></i> Rebuild SEO Files');
+            $('#cf_seo_rebuild_status').html(r.success
+                ? '<span class="text-success">' + r.message + '</span>'
+                : '<span class="text-danger">' + r.message + '</span>');
+        },
+        error: function () {
+            btn.prop('disabled', false).html('<i class="fa fa-refresh"></i> Rebuild SEO Files');
+            $('#cf_seo_rebuild_status').html('<span class="text-danger">Request failed. Please try again.</span>');
+        }
+    });
+}
 
 function cfSchemaSave(siteId) {
     var btn = $('#cf_schema_save_btn');

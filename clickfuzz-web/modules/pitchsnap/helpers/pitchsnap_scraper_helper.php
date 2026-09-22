@@ -1075,8 +1075,10 @@ function clickfuzz_web_build_source_package($logo_discovery, array $images, $tex
  * and return a normalized provider-independent source package.
  * No external API calls — all heuristic and deterministic.
  */
-function clickfuzz_web_fetch_source($url, array $guardrails = [], array $intake_overrides = [])
+function clickfuzz_web_fetch_source($url, array $guardrails = [], array $intake_overrides = [], &$seo_metadata = null)
 {
+    $seo_metadata = [];
+
     if (!$url || !filter_var($url, FILTER_VALIDATE_URL)) {
         return '';
     }
@@ -1085,6 +1087,10 @@ function clickfuzz_web_fetch_source($url, array $guardrails = [], array $intake_
     if (empty($pages)) {
         return '';
     }
+
+    // Extract SEO metadata from homepage HTML while it is already in memory.
+    require_once FCPATH . 'modules/pitchsnap/features/seo/SeoService.php';
+    $seo_metadata = SeoService::extractSourceMetadata($pages[0]['html'], $pages[0]['url']);
 
     // Logo discovery — check all pages; homepage signals are strongest
     $logo_discovery = null;

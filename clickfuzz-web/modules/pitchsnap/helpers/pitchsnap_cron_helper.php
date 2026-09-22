@@ -215,7 +215,10 @@ function clickfuzz_web_cron_run()
                 ? clickfuzz_web_collect_intake_image_paths($website)
                 : [];
 
-            $source_content = !empty($source_url) ? clickfuzz_web_fetch_source($source_url, $guardrails, $intake_overrides) : '';
+            $source_metadata = [];
+            $source_content  = !empty($source_url)
+                ? clickfuzz_web_fetch_source($source_url, $guardrails, $intake_overrides, $source_metadata)
+                : '';
 
             // Read Vertical from the lead's custom field; fall back to redesign's stored value
             $vertical = $website->vertical ?? 'Local Business';
@@ -235,6 +238,9 @@ function clickfuzz_web_cron_run()
             $ps_site_for_forms = clickfuzz_web_ensure_site($website->id, $website->lead_id ?? null);
             $available_forms   = '';
             if ($ps_site_for_forms) {
+                require_once FCPATH . 'modules/pitchsnap/features/seo/SeoService.php';
+                SeoService::seedHomepage($CI, (int) $ps_site_for_forms->id, $source_metadata);
+
                 $site_forms = $CI->pitchsnap_model->get_forms_for_site($ps_site_for_forms->id);
                 $form_lines = [];
                 foreach ($site_forms as $sf) {
