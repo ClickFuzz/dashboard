@@ -31,36 +31,72 @@ class SeoRuntime
             return [$page, $social];
         }
 
-        $sql = $published_path === ''
-            ? "SELECT title, page_type, meta_title, meta_description, noindex_page, published_path
-               FROM tblpitchsnap_pages
-               WHERE site_id = ? AND status = 'published' AND page_type = 'homepage'
-               ORDER BY id ASC LIMIT 1"
-            : "SELECT title, page_type, meta_title, meta_description, noindex_page, published_path
-               FROM tblpitchsnap_pages
-               WHERE site_id = ? AND status = 'published' AND published_path = ?
-               ORDER BY id ASC LIMIT 1";
-
-        $stmt = $db->prepare($sql);
-        if ($stmt) {
-            if ($published_path === '') {
+        if ($published_path === '') {
+            // Homepage: try page_type = 'homepage' first, then any published page
+            // with an empty published_path (covers older sites pre-dating page_type).
+            foreach ([
+                "SELECT title, page_type, meta_title, meta_description, noindex_page, published_path
+                 FROM tblpitchsnap_pages
+                 WHERE site_id = ? AND status = 'published' AND page_type = 'homepage'
+                 ORDER BY id ASC LIMIT 1",
+                "SELECT title, page_type, meta_title, meta_description, noindex_page, published_path
+                 FROM tblpitchsnap_pages
+                 WHERE site_id = ? AND status = 'published' AND (published_path = '' OR published_path IS NULL)
+                 ORDER BY id ASC LIMIT 1",
+            ] as $sql) {
+                $stmt = $db->prepare($sql);
+                if (!$stmt) continue;
                 $stmt->bind_param('i', $site_id);
-            } else {
-                $stmt->bind_param('is', $site_id, $published_path);
+                $stmt->execute();
+                $stmt->bind_result($title, $page_type, $meta_title, $meta_description, $noindex, $path);
+                if ($stmt->fetch()) {
+                    $page = [
+                        'title'            => $title,
+                        'page_type'        => 'homepage',
+                        'meta_title'       => $meta_title,
+                        'meta_description' => $meta_description,
+                        'noindex_page'     => (int) $noindex,
+                        'published_path'   => '',
+                    ];
+                }
+                $stmt->close();
+                if (!empty($page)) break;
             }
-            $stmt->execute();
-            $stmt->bind_result($title, $page_type, $meta_title, $meta_description, $noindex, $path);
-            if ($stmt->fetch()) {
+            // No page record at all — synthesize a minimal entry so OG/social
+            // and canonical can still be injected for sites without page rows.
+            if (empty($page)) {
                 $page = [
-                    'title'            => $title,
-                    'page_type'        => $page_type,
-                    'meta_title'       => $meta_title,
-                    'meta_description' => $meta_description,
-                    'noindex_page'     => (int) $noindex,
-                    'published_path'   => $path,
+                    'title'            => '',
+                    'page_type'        => 'homepage',
+                    'meta_title'       => '',
+                    'meta_description' => '',
+                    'noindex_page'     => 0,
+                    'published_path'   => '',
                 ];
             }
-            $stmt->close();
+        } else {
+            $stmt = $db->prepare(
+                "SELECT title, page_type, meta_title, meta_description, noindex_page, published_path
+                 FROM tblpitchsnap_pages
+                 WHERE site_id = ? AND status = 'published' AND published_path = ?
+                 ORDER BY id ASC LIMIT 1"
+            );
+            if ($stmt) {
+                $stmt->bind_param('is', $site_id, $published_path);
+                $stmt->execute();
+                $stmt->bind_result($title, $page_type, $meta_title, $meta_description, $noindex, $path);
+                if ($stmt->fetch()) {
+                    $page = [
+                        'title'            => $title,
+                        'page_type'        => $page_type,
+                        'meta_title'       => $meta_title,
+                        'meta_description' => $meta_description,
+                        'noindex_page'     => (int) $noindex,
+                        'published_path'   => $path,
+                    ];
+                }
+                $stmt->close();
+            }
         }
 
         if ($page && ($page['page_type'] ?? '') === 'homepage') {
@@ -91,8 +127,13 @@ class SeoRuntime
      */
     public static function apply($html, array $page, array $social, $host)
     {
-        if (!is_string($html) || $html === '' || empty($page)) {
+        if (!is_string($html) || $html === '') {
             return $html;
+        }
+        // page can be empty for inner pages with no DB record — still inject
+        // OG/social and canonical if we have them; skip only on truly empty HTML.
+        if (empty($page)) {
+            $page = [];
         }
         if (!preg_match('/<head\b[^>]*>[\s\S]*?<\/head>/i', $html, $head_match, PREG_OFFSET_CAPTURE)) {
             return $html;
