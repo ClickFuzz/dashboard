@@ -81,7 +81,7 @@
                 <a href="#tab-onboarding" role="tab" data-toggle="tab">Onboarding</a>
             </li>
             <li role="presentation">
-                <a href="#tab-schema" role="tab" data-toggle="tab">Schema</a>
+                <a href="#tab-schema" role="tab" data-toggle="tab">SEO &amp; Schema</a>
             </li>
             <li role="presentation">
                 <a href="#tab-settings" role="tab" data-toggle="tab">Settings</a>

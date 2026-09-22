@@ -826,6 +826,9 @@ function clickfuzz_web_publish_site($site_id)
         }
     }
 
+    require_once FCPATH . 'modules/pitchsnap/features/seo/SeoService.php';
+    clickfuzz_web_rebuild_seo_files($site_id);
+
     return ['success' => true, 'url' => $pub_url, 'error' => null];
 }
 

@@ -148,7 +148,7 @@ $_schema_keys = [
     'business.email', 'business.address.street', 'business.address.city',
     'business.address.state', 'business.address.postal_code',
     'business.address.country', 'business.service_areas', 'business.logo',
-    'website.about', 'business.hours_structured',
+    'website.about', 'business.hours_structured', 'business.hours',
     'schema.type', 'schema.image', 'schema.price_range',
 ];
 $_in_q    = implode(',', array_fill(0, count($_schema_keys), '?'));
@@ -192,6 +192,10 @@ if ($_stmt_dom) {
     }
     $_stmt_dom->close();
 }
+
+// SEO page metadata must be read before the DB connection is closed.
+require_once __DIR__ . '/SeoRuntime.php';
+list($seo_page, $seo_social) = SeoRuntime::loadPageMetadata($db, $site_id, $_SERVER['REQUEST_URI'] ?? '/');
 
 $db->close();
 
@@ -334,6 +338,13 @@ if ($ext === 'html' || $ext === 'htm') {
             $_s_dec = json_decode($_s_hrs, true);
             if (is_array($_s_dec)) { $_s_hours = $_s_dec; }
         }
+        if (empty(array_filter($_s_hours))) {
+            $_s_hrs = $schema_sd['business.hours'] ?? '';
+            if ($_s_hrs !== '') {
+                $_s_dec = json_decode($_s_hrs, true);
+                if (is_array($_s_dec)) { $_s_hours = $_s_dec; }
+            }
+        }
         // Resolve file-picker JSON blobs to absolute URLs
         $_ob_base = 'https://clickfuzz.com/dashboard/uploads/pitchsnap/onboarding/' . $site_id . '/';
         $_s_logo  = '';
@@ -383,6 +394,10 @@ if ($ext === 'html' || $ext === 'htm') {
             if ($_s_new !== $content) { $content = $_s_new; }
         }
     }
+
+    // SEO: inject authoritative title, description, canonical, OG, Twitter.
+    // Applied after Schema so JSON-LD is already present and preserved.
+    $content = SeoRuntime::apply($content, $seo_page, $seo_social, $host);
 
     header('Content-Type: text/html; charset=utf-8');
     header('Content-Length: ' . strlen($content));

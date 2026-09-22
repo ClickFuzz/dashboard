@@ -812,6 +812,8 @@ class Pitchsnap extends AdminController
 
         $result = $this->pitchsnap_model->save_custom_domain($site->id, $hostname, $cf_hostname_id, $cf_status, $apex_status);
         if ($result) {
+            require_once FCPATH . 'modules/pitchsnap/features/seo/SeoService.php';
+            clickfuzz_web_rebuild_seo_files($site->id);
             log_activity('ClickFuzz Web: Custom domain saved [Site ID: ' . $site->id . ', Hostname: ' . $hostname . ']');
             if ($cf_status === 'failed') {
                 set_alert('warning', 'Custom domain <strong>' . e($hostname) . '</strong> saved, but Cloudflare provisioning failed. Check API settings.');
@@ -883,6 +885,8 @@ class Pitchsnap extends AdminController
 
         $removed = $this->pitchsnap_model->remove_custom_domain($site->id);
         if ($removed) {
+            require_once FCPATH . 'modules/pitchsnap/features/seo/SeoService.php';
+            clickfuzz_web_rebuild_seo_files($site->id);
             log_activity('ClickFuzz Web: Custom domain removed [Site ID: ' . $site->id . ']');
             set_alert('success', 'Custom domain removed.');
         } else {
@@ -1696,6 +1700,69 @@ class Pitchsnap extends AdminController
         return $this->_json(['success' => true, 'message' => 'Schema configuration saved.']);
     }
 
+    public function seo_social_save($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'message' => 'Invalid request.']); }
+
+        $site_id = (int) $id;
+        if (!$site_id) { return $this->_json(['success' => false, 'message' => 'Invalid site ID.']); }
+
+        $site = $this->pitchsnap_model->get_site_by_id($site_id);
+        if (!$site) { return $this->_json(['success' => false, 'message' => 'Site not found.']); }
+
+        $og_title       = trim((string) $this->input->post('og_title', true));
+        $og_description = trim((string) $this->input->post('og_description', true));
+        $og_image       = trim((string) $this->input->post('og_image', true));
+        $og_type        = trim((string) $this->input->post('og_type', true));
+        $twitter_card   = trim((string) $this->input->post('twitter_card', true));
+
+        if ($og_image !== '' && !filter_var($og_image, FILTER_VALIDATE_URL)) {
+            return $this->_json(['success' => false, 'message' => 'Invalid OG image URL.']);
+        }
+        $allowed_cards = ['', 'summary', 'summary_large_image'];
+        if (!in_array($twitter_card, $allowed_cards, true)) {
+            return $this->_json(['success' => false, 'message' => 'Invalid Twitter card value.']);
+        }
+
+        $social = [];
+        if ($og_title !== '')       { $social['og_title']       = $og_title; }
+        if ($og_description !== '') { $social['og_description']  = $og_description; }
+        if ($og_image !== '')       { $social['og_image']        = $og_image; }
+        if ($og_type !== '')        { $social['og_type']         = $og_type; }
+        if ($twitter_card !== '')   { $social['twitter_card']    = $twitter_card; }
+
+        $this->pitchsnap_model->upsert_site_data(
+            $site_id,
+            'seo.homepage_social',
+            $social ? json_encode($social, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : ''
+        );
+
+        log_activity('ClickFuzz Web: SEO social configuration saved [Site ID: ' . $site_id . ']');
+        return $this->_json(['success' => true, 'message' => 'OG / Social configuration saved.']);
+    }
+
+    public function seo_rebuild($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'message' => 'Invalid request.']); }
+
+        $site_id = (int) $id;
+        if (!$site_id) { return $this->_json(['success' => false, 'message' => 'Invalid site ID.']); }
+
+        $site = $this->pitchsnap_model->get_site_by_id($site_id);
+        if (!$site) { return $this->_json(['success' => false, 'message' => 'Site not found.']); }
+
+        require_once FCPATH . 'modules/pitchsnap/features/seo/SeoService.php';
+        $ok = clickfuzz_web_rebuild_seo_files($site_id);
+
+        if ($ok === false) {
+            return $this->_json(['success' => false, 'message' => 'Rebuild skipped — site must be published (HTML) with a domain.']);
+        }
+        log_activity('ClickFuzz Web: SEO files rebuilt [Site ID: ' . $site_id . ']');
+        return $this->_json(['success' => true, 'message' => 'sitemap.xml and robots.txt rebuilt.']);
+    }
+
     // ─── Menu actions ─────────────────────────────────────────────────────────
 
     /**
@@ -1839,6 +1906,9 @@ class Pitchsnap extends AdminController
             }
         }
 
+        require_once FCPATH . 'modules/pitchsnap/features/seo/SeoService.php';
+        clickfuzz_web_rebuild_seo_files($site_id);
+
         log_activity('ClickFuzz Web: Menu saved [Site ID: ' . $site_id . ', Location: ' . $location . ']');
         $this->_json([
             'success' => true,
@@ -1906,6 +1976,9 @@ class Pitchsnap extends AdminController
         $pages_for_site = $this->pitchsnap_model->get_active_pages_for_site($site_id);
         $result = clickfuzz_web_import_menu_from_html($site_id, $html, $pages_for_site, $location);
 
+        require_once FCPATH . 'modules/pitchsnap/features/seo/SeoService.php';
+        clickfuzz_web_rebuild_seo_files($site_id);
+
         $this->_json([
             'success' => $result['created'] > 0,
             'created' => $result['created'],
@@ -1943,6 +2016,8 @@ class Pitchsnap extends AdminController
         }
 
         $this->pitchsnap_model->delete_menu_item($item_id);
+        require_once FCPATH . 'modules/pitchsnap/features/seo/SeoService.php';
+        clickfuzz_web_rebuild_seo_files((int) ($item->site_id ?? 0));
         $this->_json(['success' => true]);
     }
 
@@ -2331,6 +2406,8 @@ class Pitchsnap extends AdminController
         } else {
             set_alert('success', 'Page saved.');
         }
+        require_once FCPATH . 'modules/pitchsnap/features/seo/SeoService.php';
+        clickfuzz_web_rebuild_seo_files($site->id);
         redirect($edit_url);
     }
 
@@ -2348,6 +2425,8 @@ class Pitchsnap extends AdminController
         $detail_url = $site ? admin_url('pitchsnap/detail/' . (int) $site->source_website_id) . '#tab-pages' : admin_url('pitchsnap/websites');
 
         $this->pitchsnap_model->trash_page($page_id);
+        require_once FCPATH . 'modules/pitchsnap/features/seo/SeoService.php';
+        clickfuzz_web_rebuild_seo_files($page->site_id);
         log_activity('ClickFuzz Web: Page trashed [Page ID: ' . $page_id . ']');
         set_alert('success', 'Page moved to trash.');
         redirect($detail_url);
@@ -2670,6 +2749,9 @@ class Pitchsnap extends AdminController
         if ((int) $gen->id > 0) {
             $this->pitchsnap_model->prune_page_generations($page_id, (int) $gen->id, 10);
         }
+
+        require_once FCPATH . 'modules/pitchsnap/features/seo/SeoService.php';
+        clickfuzz_web_rebuild_seo_files($page->site_id);
 
         $live_url = $result['url'] ?? '';
         $url_html = $live_url ? ' <a href=\'' . e($live_url) . '\' target=\'_blank\'>' . e($live_url) . '</a>' : '';

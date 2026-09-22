@@ -32,4 +32,6 @@ Two feature worktrees must not independently deploy conflicting versions of the 
 
 New feature logic should favor internal feature packages (dedicated controllers, helpers, services, partials, or module files) instead of continuing to grow large shared ClickFuzz files.
 
-Before investigating or implementing any feature, read and follow `docs/feature-rules.md`. It defines the shared internal feature-package, runtime-composition, security, testing, and parallel-worktree contract.
+**Mandatory architecture reference:** Before implementing any feature or touching platform infrastructure, read `docs/architecture-rules.md`. It is the canonical source of truth for all ClickFuzz Web architectural patterns — runtime channels, feature registry, published-site hooks, deployment boundaries, security, and platform north star. Do not infer permanent architecture solely from the current worktree state.
+
+Before investigating or implementing any feature, also read and follow `docs/feature-rules.md`. It defines the shared internal feature-package, runtime-composition, security, testing, and parallel-worktree contract.
