@@ -122,14 +122,14 @@ function clickfuzz_web_cron_run()
                 $rendered = clickfuzz_web_assemble_nd_prompt($template, $prompt_data, $nd_media);
                 $CI->pitchsnap_model->save_generation_prompt($website->id, $rendered);
 
-                // Build image defs from intake uploads (logo, photos, inspiration).
-                if (!function_exists('clickfuzz_web_build_intake_image_defs')) {
+                // Build image defs from site media library (all categories) for ND generation.
+                if (!function_exists('clickfuzz_web_build_site_media_defs')) {
                     require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
                 }
                 $parts      = clickfuzz_web_split_nd_prompt($template, $prompt_data);
-                $image_defs = clickfuzz_web_build_intake_image_defs($website);
+                $image_defs = $ps_site_for_forms ? clickfuzz_web_build_site_media_defs($ps_site_for_forms->id) : [];
                 if (empty($image_defs)) {
-                    log_activity('ClickFuzz Web: ND generation has no intake images — output will be text-only [Website ID: ' . $website->id . ']');
+                    log_activity('ClickFuzz Web: ND generation has no site media — output will be text-only [Website ID: ' . $website->id . ']');
                 } else {
                     // Inject image URLs so Claude can reference them in <img src> tags
                     $url_lines = [];
@@ -144,10 +144,34 @@ function clickfuzz_web_cron_run()
                         }
                     }
                     if (!empty($url_lines)) {
-                        $parts['before'] .= "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-                            . "SOURCE IMAGE URLS — the attached images follow. Use these EXACT URLs in all <img src> attributes:\n"
-                            . implode("\n", $url_lines);
-                    }
+                    $parts['before'] .= "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                        . "SOURCE IMAGE URLS — the attached images follow. Use these EXACT URLs in all <img src> attributes:\n"
+                        . implode("\n", $url_lines);
+                }
+
+                // Conditional instruction blocks — only included when images of that type are present
+                $_copy_cnt = 0; $_insp_cnt = 0;
+                foreach ($image_defs as $_def) {
+                    if ($_def['image_type'] === 'Copy / Content')     { $_copy_cnt++; }
+                    if ($_def['image_type'] === 'Design Inspiration') { $_insp_cnt++; }
+                }
+                if ($_copy_cnt > 0) {
+                    $parts['before'] .= "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                        . "BUSINESS MATERIALS ({$_copy_cnt} image" . ($_copy_cnt > 1 ? 's' : '') . " attached):\n"
+                        . "Read every word visible in each image. Extract services, phone numbers, emails,\n"
+                        . "addresses, service areas, pricing, slogans, certifications, and any other factual\n"
+                        . "details. Use this extracted content to populate the website copy accurately.\n"
+                        . "Do NOT display these images on the site.";
+                }
+                if ($_insp_cnt > 0) {
+                    $parts['before'] .= "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                        . "DESIGN INSPIRATION ({$_insp_cnt} image" . ($_insp_cnt > 1 ? 's' : '') . " attached):\n"
+                        . "Carefully study the visual design of each inspiration image. Extract and apply:\n"
+                        . "color palette (dominant and accent colors), typography style and font character,\n"
+                        . "layout patterns, section structure, spacing, and overall visual tone.\n"
+                        . "The website should feel visually consistent with this material — same color family,\n"
+                        . "complementary font style, similar design energy and aesthetic.\n"
+                        . "Do NOT display these images on the website.";
                 }
 
                 $anthropic  = new Pitchsnap_anthropic();
@@ -182,6 +206,7 @@ function clickfuzz_web_cron_run()
 
                 // Skip the redesign path entirely
                 continue;
+            }
             }
 
             // ================================================================
@@ -278,7 +303,57 @@ function clickfuzz_web_cron_run()
                     $rendered .= "\n\n" . clickfuzz_web_manus_static_output_requirement();
                 }
             }
-            $CI->pitchsnap_model->save_generation_prompt($website->id, $rendered);
+
+            // Build site media defs for image-augmented Anthropic generation
+            if (!function_exists('clickfuzz_web_build_site_media_defs')) {
+                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
+            }
+            $redesign_image_defs  = $ps_site_for_forms ? clickfuzz_web_build_site_media_defs($ps_site_for_forms->id) : [];
+            $redesign_prompt_full = $rendered;
+            if (!empty($redesign_image_defs)) {
+                $url_lines = [];
+                $photo_n   = 1;
+                foreach ($redesign_image_defs as $_def) {
+                    if (empty($_def['public_url']) || ($_def['usage_type'] ?? '') === 'reference_only') { continue; }
+                    if ($_def['image_type'] === 'Logo') {
+                        $url_lines[] = '- Logo: ' . $_def['public_url'] . ' — use this exact URL in the site header <img src>.';
+                    } elseif ($_def['image_type'] === 'Company Photo') {
+                        $url_lines[] = '- Company Photo ' . $photo_n . ': ' . $_def['public_url'] . ' — use this exact URL when displaying this photo.';
+                        $photo_n++;
+                    }
+                }
+                if (!empty($url_lines)) {
+                    $redesign_prompt_full .= "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                        . "SOURCE IMAGE URLS — the attached images follow. Use these EXACT URLs in all <img src> attributes:\n"
+                        . implode("\n", $url_lines);
+                }
+                $_rcopy = 0; $_rinsp = 0;
+                foreach ($redesign_image_defs as $_def) {
+                    if ($_def['image_type'] === 'Copy / Content')     { $_rcopy++; }
+                    if ($_def['image_type'] === 'Design Inspiration') { $_rinsp++; }
+                }
+                if ($_rcopy > 0) {
+                    $redesign_prompt_full .= "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                        . "BUSINESS MATERIALS ({$_rcopy} image" . ($_rcopy > 1 ? 's' : '') . " attached):\n"
+                        . "Read every word visible in each image. Extract services, phone numbers, emails,\n"
+                        . "addresses, service areas, pricing, slogans, certifications, and any other factual\n"
+                        . "details. Use this extracted content to populate the website copy accurately.\n"
+                        . "Do NOT display these images on the site.";
+                }
+                if ($_rinsp > 0) {
+                    $redesign_prompt_full .= "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                        . "DESIGN INSPIRATION ({$_rinsp} image" . ($_rinsp > 1 ? 's' : '') . " attached):\n"
+                        . "Carefully study the visual design of each inspiration image. Extract and apply:\n"
+                        . "color palette (dominant and accent colors), typography style and font character,\n"
+                        . "layout patterns, section structure, spacing, and overall visual tone.\n"
+                        . "The website should feel visually consistent with this material — same color family,\n"
+                        . "complementary font style, similar design energy and aesthetic.\n"
+                        . "Do NOT display these images on the website.";
+                }
+                log_activity('ClickFuzz Web: Redesign has ' . count($redesign_image_defs) . ' site media image(s) [Website ID: ' . $website->id . ']');
+            }
+
+            $CI->pitchsnap_model->save_generation_prompt($website->id, $redesign_prompt_full);
 
             if ($generator->is_async()) {
                 // ----- Manus async path -----
@@ -346,7 +421,12 @@ function clickfuzz_web_cron_run()
                 }
             } else {
                 // ----- Anthropic sync path -----
-                $result = $generator->generate($rendered, $intake_img_paths);
+                if (!empty($redesign_image_defs)) {
+                    $_anthropic = new Pitchsnap_anthropic();
+                    $result     = $_anthropic->generate_with_images($redesign_prompt_full, $redesign_image_defs, '');
+                } else {
+                    $result = $generator->generate($rendered);
+                }
 
                 if ($result['success']) {
                     $html = $result['result'];

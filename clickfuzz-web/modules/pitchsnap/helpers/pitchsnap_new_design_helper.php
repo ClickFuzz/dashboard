@@ -796,6 +796,9 @@ Each image is classified by type. Follow these rules exactly:
   — Inspect for: business name, brand colors, fonts, slogan
   — The logo image itself may appear in the site header. Use its actual URL in an <img> tag.
   — Extract its dominant brand colors and apply them as the primary site palette.
+  — If the logo has a transparent background: choose a header background color that contrasts
+    clearly with the logo's visible elements so the logo remains legible. Do not use the same
+    color as the logo's dominant visible element as the header background color.
 
   Copy / Content  (brochure, business card, services sheet, flyer, etc.)
   — Inspect for: business name, phone, email, address, services, pricing, slogans, testimonials
@@ -803,9 +806,13 @@ Each image is classified by type. Follow these rules exactly:
   — NEVER display this image on the website. It is a reference document only.
 
   Design Inspiration
-  — Inspect for: color palette, typography style, layout patterns, visual tone
-  — Use the visual style, colors, and layout as creative direction for the website design.
-  — NEVER display this image on the website. It is a reference for style only.
+  — Inspect for: color palette, typography style, font choices, layout patterns, section structure,
+    spacing, and overall visual tone
+  — Treat this as the brand's design identity reference. The website should feel visually consistent
+    with this material — same color family, complementary font style, similar design energy.
+  — Extract and apply: dominant colors, accent colors, heading font character, body text feel,
+    section rhythm, and overall aesthetic tone.
+  — NEVER display this image on the website. It is a design direction reference only.
 
   Company Photo
   — This is an authentic photo of the company's work, premises, or team.
@@ -896,6 +903,7 @@ Responsive (CSS only — no frameworks):
 — Mobile-first: single column, large tap targets, tel: links on phone numbers
 — One media query at 768px for desktop multi-column layouts
 — Navigation collapses gracefully on mobile
+— All elements use box-sizing: border-box; body sets overflow-x: hidden; no fixed widths wider than 100vw; images and media use max-width: 100%
 
 What to AVOID:
 — Generic AI aesthetic: identical rounded cards, SaaS gradients, startup color palette
