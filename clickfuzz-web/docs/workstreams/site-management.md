@@ -92,6 +92,7 @@ Replaced the long single-column detail page with a compact header + 6-tab layout
 
 - All six tabs render correctly (verified via file upload; needs manual browser test)
 - Attention section logic (basic conditions, no rules engine)
+- Intake form asset uploads (logo, images, inspiration, custom prompt) — deployed; DB migration v51 runs on first module load; needs manual browser test
 
 ---
 
@@ -146,11 +147,12 @@ Partials are included via native PHP `include __DIR__ . '/admin_detail/tab_xxx.p
 
 ## Next
 
-1. Deploy partials to production: upload `admin_detail.php` + the new `admin_detail/` directory to the server
-2. Manual browser test on production: verify all six tabs render, all actions work, no PHP errors
-3. Merge `claude/site-management` into `main` after verification
-4. Future: `publishing-domains` worktree fills in Domain & Publishing tab with real DNS/SSL provisioning
-5. Future: `ghl-integration` worktree fills in the GHL tab
+1. Manual browser test on production: verify all six tabs render, all actions work, no PHP errors
+2. Test intake form upload flow: submit a new intake with logo + images + inspiration + custom prompt; verify files saved in uploads/ps_intake/{id}/ and columns populated in DB
+3. Verify DB migration v51 ran (check tbl_pitchsnap_redesigns has the 4 new columns)
+4. Merge `claude/site-management` into `main` after verification
+5. Future: `publishing-domains` worktree fills in Domain & Publishing tab with real DNS/SSL provisioning
+6. Future: `ghl-integration` worktree fills in the GHL tab
 
 ---
 
@@ -160,3 +162,4 @@ Partials are included via native PHP `include __DIR__ . '/admin_detail/tab_xxx.p
 - **2026-08-24** — Refinements: Edit HTML + AI Modify moved into Current Website card alongside Regenerate. Version History reworked with checkboxes, bulk delete, Primary pill in last column. Preview card removed. (`37176f9`)
 - **2026-08-24** — Bug fix: Delete All ClickFuzz Web Data was silently failing due to CI3 CSRF middleware emptying `$_POST`. Added `confirm_delete` hidden field to form, updated controller guard, added published site directory cleanup to model. Verified working on production.
 - **2026-08-25** — Structural extraction: split `admin_detail.php` into one partial per tab under `views/admin_detail/`. No UI or functional changes. Pure code isolation to support parallel worktree development.
+- **2026-09-18** — Intake asset uploads: added logo, business photos (up to 5), inspiration materials (up to 5, images + PDF), and custom prompt textarea to intake form. Uploads saved to `uploads/ps_intake/{id}/`. DB migration v51 adds 4 columns. Logo + images injected into source package via `$intake_overrides`; inspiration + custom prompt appended post-prompt via `clickfuzz_web_append_intake_assets()`. Branch synced from 223 commits behind main to current before deploy. Deployed. (`ad17397`)

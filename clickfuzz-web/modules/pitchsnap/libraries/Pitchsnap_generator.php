@@ -41,11 +41,12 @@ class Pitchsnap_generator
 
     /**
      * @param  string $prompt
+     * @param  array  $image_paths  Optional local file paths for multimodal content (Anthropic only).
      * @return array  ['success' => bool, 'result' => string|null, 'error' => string|null, 'model' => string|null]
      */
-    public function generate($prompt)
+    public function generate($prompt, array $image_paths = [])
     {
-        return $this->_anthropic()->generate($prompt);
+        return $this->_anthropic()->generate($prompt, $image_paths);
     }
 
     // -----------------------------------------------------------------------

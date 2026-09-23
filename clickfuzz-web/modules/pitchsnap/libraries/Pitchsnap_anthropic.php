@@ -19,18 +19,58 @@ class Pitchsnap_anthropic
      * Submit prompt to Anthropic Messages API.
      *
      * @param  string $prompt
+     * @param  array  $image_paths  Optional local file paths (JPG/PNG/GIF/WebP/PDF) to attach as multimodal content blocks.
      * @return array  ['success' => bool, 'result' => string|null, 'error' => string|null, 'model' => string|null]
      */
-    public function generate($prompt)
+    public function generate($prompt, array $image_paths = [])
     {
         if (!$this->api_key) {
             return $this->fail('Anthropic API key not configured.');
         }
 
+        if (empty($image_paths)) {
+            $content = $prompt;
+        } else {
+            $content  = [['type' => 'text', 'text' => $prompt]];
+            $mime_map = [
+                'jpg'  => 'image/jpeg',
+                'jpeg' => 'image/jpeg',
+                'png'  => 'image/png',
+                'gif'  => 'image/gif',
+                'webp' => 'image/webp',
+                'pdf'  => 'application/pdf',
+            ];
+            foreach ($image_paths as $path) {
+                if (!is_file($path) || !is_readable($path)) { continue; }
+                $ext  = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+                $mime = $mime_map[$ext] ?? null;
+                if (!$mime) { continue; }
+                $raw = file_get_contents($path);
+                // Skip unreadable or oversized files (4 MB cap per image)
+                if ($raw === false || strlen($raw) > 4 * 1024 * 1024) { continue; }
+                $data = base64_encode($raw);
+                if ($mime === 'application/pdf') {
+                    $content[] = [
+                        'type'   => 'document',
+                        'source' => ['type' => 'base64', 'media_type' => $mime, 'data' => $data],
+                    ];
+                } else {
+                    $content[] = [
+                        'type'   => 'image',
+                        'source' => ['type' => 'base64', 'media_type' => $mime, 'data' => $data],
+                    ];
+                }
+            }
+            // If every image failed to load, fall back to plain text
+            if (count($content) === 1) {
+                $content = $content[0]['text'];
+            }
+        }
+
         $body = json_encode([
             'model'      => $this->model,
             'max_tokens' => 32000,
-            'messages'   => [['role' => 'user', 'content' => $prompt]],
+            'messages'   => [['role' => 'user', 'content' => $content]],
         ]);
 
         $ch = curl_init(self::API_URL);
