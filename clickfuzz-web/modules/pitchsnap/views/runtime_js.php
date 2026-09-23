@@ -204,6 +204,7 @@
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'flex-end',
+        pointerEvents: 'none',
     }));
     document.body.appendChild(wrap);
 
@@ -330,6 +331,7 @@
         cursor: 'pointer',
         boxShadow: '0 4px 18px ' + brandShadow('.38'),
         flexShrink: '0',
+        pointerEvents: 'auto',
     }));
     fab.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M20 2H4C2.9 2 2 2.9 2 4v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z" fill="#fff"/></svg>';
     fab.addEventListener('click', togglePanel);
@@ -443,10 +445,11 @@
             background: 'rgba(10,15,40,.82)',
             zIndex: '2147483646',
             display: 'flex',
-            alignItems: 'center',
+            alignItems: 'flex-start',
             justifyContent: 'center',
-            padding: '16px',
+            padding: '24px 16px',
             boxSizing: 'border-box',
+            overflowY: 'auto',
         }));
 
         var modal = el('div', { id: 'ps-modal' });
@@ -457,8 +460,6 @@
             maxWidth: '540px',
             width: '100%',
             overflow: 'hidden',
-            maxHeight: '90vh',
-            overflowY: 'auto',
         }));
 
         // Modal header
@@ -495,44 +496,16 @@
                 height: '0', overflow: 'hidden',
                 borderRadius: '12px', marginBottom: '22px', background: '#000',
             }));
-
-            var _ytMatch = VIDEO_URL.match(/(?:youtube\.com\/embed\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-            var _ytThumb = _ytMatch ? 'https://img.youtube.com/vi/' + _ytMatch[1] + '/maxresdefault.jpg' : '';
-
-            var poster = el('div');
-            poster.setAttribute('style', css({
-                position: 'absolute', top: '0', left: '0', width: '100%', height: '100%',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                cursor: 'pointer',
-                backgroundImage: _ytThumb ? 'url(' + _ytThumb + ')' : 'none',
-                backgroundSize: 'cover', backgroundPosition: 'center',
+            var videoIframe = el('iframe');
+            videoIframe.setAttribute('src', VIDEO_URL + '?controls=1&modestbranding=1&rel=0&playsinline=1');
+            videoIframe.setAttribute('frameborder', '0');
+            videoIframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+            videoIframe.setAttribute('allowfullscreen', '');
+            videoIframe.setAttribute('style', css({
+                position: 'absolute', top: '0', left: '0',
+                width: '100%', height: '100%', border: '0',
             }));
-            var playBtn = el('div');
-            playBtn.setAttribute('style', css({
-                width: '72px', height: '72px', borderRadius: '50%',
-                background: 'rgba(255,255,255,0.92)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                boxShadow: '0 4px 24px rgba(0,0,0,0.45)',
-                transition: 'transform 0.15s ease, background 0.15s ease',
-            }));
-            playBtn.innerHTML = '<svg width="28" height="28" viewBox="0 0 24 24"><polygon points="6,3 20,12 6,21" fill="#111"/></svg>';
-            poster.appendChild(playBtn);
-            poster.addEventListener('mouseenter', function() { playBtn.style.transform = 'scale(1.1)'; playBtn.style.background = '#fff'; });
-            poster.addEventListener('mouseleave', function() { playBtn.style.transform = ''; playBtn.style.background = 'rgba(255,255,255,0.92)'; });
-            poster.addEventListener('click', function() {
-                var iframe = el('iframe');
-                iframe.setAttribute('src', VIDEO_URL + '?autoplay=1&controls=0&modestbranding=1&rel=0');
-                iframe.setAttribute('frameborder', '0');
-                iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
-                iframe.setAttribute('allowfullscreen', '');
-                iframe.setAttribute('style', css({
-                    position: 'absolute', top: '0', left: '0',
-                    width: '100%', height: '100%', border: '0',
-                }));
-                videoWrap.removeChild(poster);
-                videoWrap.appendChild(iframe);
-            });
-            videoWrap.appendChild(poster);
+            videoWrap.appendChild(videoIframe);
             mBody.appendChild(videoWrap);
         }
 

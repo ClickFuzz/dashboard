@@ -180,9 +180,15 @@
             </div>
 
             <div class="field">
-                <label for="ps_inspiration">Inspiration Materials <span class="optional">(up to 5)</span></label>
-                <input type="file" id="ps_inspiration" name="intake_inspiration[]" accept="image/jpeg,image/png,image/gif,image/webp,application/pdf" multiple>
-                <div class="file-hint">Brochures, flyers, design samples · JPG, PNG, WebP, GIF or PDF · Max 5 MB each</div>
+                <label for="ps_copy">Business Materials <span class="optional">(up to 5)</span></label>
+                <input type="file" id="ps_copy" name="intake_copy[]" accept="image/jpeg,image/png,image/gif,image/webp" multiple>
+                <div class="file-hint">Brochures, business cards, service menus — we'll read all the text and use it to build your site · JPG, PNG, GIF or WebP · Max 5 MB each</div>
+            </div>
+
+            <div class="field">
+                <label for="ps_inspiration">Design Inspiration <span class="optional">(up to 5)</span></label>
+                <input type="file" id="ps_inspiration" name="intake_inspiration[]" accept="image/jpeg,image/png,image/gif,image/webp" multiple>
+                <div class="file-hint">Websites, ads, or designs you love the look of — we'll match the colors, fonts, and visual style · JPG, PNG, GIF or WebP · Max 5 MB each</div>
             </div>
 
             <div class="field">

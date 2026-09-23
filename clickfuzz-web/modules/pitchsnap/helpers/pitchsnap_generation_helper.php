@@ -197,6 +197,38 @@ function clickfuzz_web_generate_site_slug($website_id)
 }
 
 /**
+ * Generate and persist a unique preview_slug for a site from the lead's business name.
+ * Safe to call when preview_slug is already set — returns existing slug immediately.
+ */
+function clickfuzz_web_assign_preview_slug($site_id, $lead_id = null)
+{
+    $CI    =& get_instance();
+    $table = db_prefix() . 'pitchsnap_sites';
+
+    $base = '';
+    if ($lead_id) {
+        $lead = $CI->db->select('company, name')->where('id', (int) $lead_id)->get(db_prefix() . 'leads')->row();
+        if ($lead) {
+            $bname = !empty($lead->company) ? $lead->company : ($lead->name ?? '');
+            $base  = clickfuzz_web_slugify_business_name($bname);
+        }
+    }
+    if (!$base) { $base = 'site-' . (int) $site_id; }
+
+    $cand  = $base;
+    $avail = ($CI->db->where('preview_slug', $cand)->count_all_results($table) === 0);
+    for ($n = 2; !$avail && $n <= 999; $n++) {
+        $cand  = $base . '-' . $n;
+        $avail = ($CI->db->where('preview_slug', $cand)->count_all_results($table) === 0);
+    }
+    if ($avail) {
+        $CI->db->where('id', (int) $site_id)->update($table, ['preview_slug' => $cand]);
+        return $cand;
+    }
+    return null;
+}
+
+/**
  * Get or create the permanent Site record for a website.
  * Idempotent — safe to call on every deploy.
  */
@@ -211,6 +243,10 @@ function clickfuzz_web_ensure_site($website_id, $lead_id = null)
     $site = $CI->pitchsnap_model->get_site_by_website_id($website_id);
     if ($site) {
         $CI->pitchsnap_model->seed_default_forms($site->id);
+        if (empty($site->preview_slug)) {
+            clickfuzz_web_assign_preview_slug($site->id, $lead_id ?? ($site->source_lead_id ?? null));
+            $site = $CI->pitchsnap_model->get_site_by_website_id($website_id);
+        }
         return $site;
     }
 
@@ -230,6 +266,8 @@ function clickfuzz_web_ensure_site($website_id, $lead_id = null)
     $site = $id ? $CI->pitchsnap_model->get_site_by_id($id) : false;
     if ($site) {
         $CI->pitchsnap_model->seed_default_forms($site->id);
+        clickfuzz_web_assign_preview_slug($site->id, $lead_id);
+        $site = $CI->pitchsnap_model->get_site_by_id($id);
     }
     return $site;
 }
@@ -1433,6 +1471,7 @@ Responsive (CSS only, no frameworks):
 — Mobile-first: single column, large tap targets, tel: links on phone numbers
 — One media query at 768px for desktop multi-column layouts
 — Navigation collapses gracefully on mobile
+— All elements use box-sizing: border-box; body sets overflow-x: hidden; no fixed widths wider than 100vw; images and media use max-width: 100%
 
 What to AVOID:
 — Generic AI aesthetic: identical rounded cards, SaaS gradients on every section, startup color palette
@@ -1757,6 +1796,17 @@ function clickfuzz_web_finalize_generated_html($html, $website, $primary_color =
         $html .= "\n" . $widget;
     }
 
+    // Inject mobile-safety baseline: prevents horizontal overflow on all generated sites.
+    // Uses a stable ID so re-finalization never double-injects.
+    $mobile_css = '<style id="cf-mobile-safety">*,*::before,*::after{box-sizing:border-box}body{overflow-x:hidden}img,video,table,iframe{max-width:100%;height:auto}</style>';
+    if (stripos($html, 'id="cf-mobile-safety"') === false) {
+        if (stripos($html, '</head>') !== false) {
+            $html = str_ireplace('</head>', $mobile_css . "\n</head>", $html);
+        } else {
+            $html = $mobile_css . "\n" . $html;
+        }
+    }
+
     $validation_error = clickfuzz_web_validate_html($html);
     if ($validation_error) {
         return ['success' => false, 'html' => null, 'url' => null, 'error' => $validation_error];
@@ -1775,7 +1825,7 @@ function clickfuzz_web_build_intake_image_defs($website)
     $defs      = [];
     $max_bytes = 5 * 1024 * 1024;
 
-    $add = function($path, $label, $usage, $public_url = null) use (&$defs, $max_bytes) {
+    $add = function($path, $label, $usage, $public_url = null, $instructions = '') use (&$defs, $max_bytes) {
         if (!$path || !is_file($path)) { return; }
         $ext      = strtolower(pathinfo($path, PATHINFO_EXTENSION));
         $mime_map = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'gif' => 'image/gif', 'webp' => 'image/webp'];
@@ -1788,7 +1838,7 @@ function clickfuzz_web_build_intake_image_defs($website)
             'image_type'   => $label,
             'usage_type'   => $usage,
             'usage_label'  => $usage === 'both' ? 'Use on site + extract design' : ($usage === 'website_image' ? 'Use on site' : 'Reference only'),
-            'instructions' => '',
+            'instructions' => $instructions,
             'public_url'   => $public_url,
         ];
     };
@@ -1801,7 +1851,7 @@ function clickfuzz_web_build_intake_image_defs($website)
         }
         $CI          = &get_instance();
         $media_rows  = $CI->pitchsnap_model->get_media_for_site($site->id);
-        $intake_tags = ['intake_logo', 'intake_photo', 'intake_inspiration'];
+        $intake_tags = ['intake_logo', 'intake_photo', 'intake_copy', 'intake_inspiration'];
         $intake_found = false;
         foreach ((array) $media_rows as $row) {
             $desc = $row->description ?? '';
@@ -1810,11 +1860,16 @@ function clickfuzz_web_build_intake_image_defs($website)
             $path       = clickfuzz_web_media_dir($site->id) . '/' . $row->filename;
             $public_url = clickfuzz_web_media_url($site->id, $row->filename);
             if ($desc === 'intake_logo') {
-                $add($path, 'Logo', 'both', $public_url);
+                $add($path, 'Logo', 'both', $public_url,
+                    'If this logo has a transparent background, choose a header background color that contrasts clearly with the logo\'s visible elements so the logo remains legible. Do not use the same color as the logo\'s dominant visible element as the header background.');
             } elseif ($desc === 'intake_photo') {
                 $add($path, 'Company Photo', 'website_image', $public_url);
+            } elseif ($desc === 'intake_copy') {
+                $add($path, 'Copy / Content', 'reference_only', $public_url,
+                    'Extract ALL readable text and business information from this image: services offered, phone numbers, email, address, service areas, pricing, slogans, certifications, and any other factual details. Use this information to populate the website content accurately. Do NOT display this image on the website.');
             } else {
-                $add($path, 'Design Inspiration', 'reference_only', $public_url);
+                $add($path, 'Design Inspiration', 'reference_only', $public_url,
+                    'Carefully study the visual design of this image. Extract and apply: the color palette (dominant and accent colors), typography style and font character, layout patterns, section structure, spacing, and overall visual tone. The website should feel visually consistent with this material — same color family, complementary font style, similar design energy. Do NOT display this image on the website.');
             }
         }
         if ($intake_found) {
@@ -1823,7 +1878,8 @@ function clickfuzz_web_build_intake_image_defs($website)
                 $insps = json_decode($website->intake_inspiration_paths, true);
                 if (is_array($insps)) {
                     foreach ($insps as $url) {
-                        $add(clickfuzz_web_intake_url_to_path($url), 'Design Inspiration', 'reference_only');
+                        $add(clickfuzz_web_intake_url_to_path($url), 'Design Inspiration', 'reference_only', null,
+                            'Extract color palette, typography, layout patterns, and visual tone. Apply this visual style to the website design. Do NOT display this image on the website.');
                     }
                 }
             }
@@ -1833,7 +1889,8 @@ function clickfuzz_web_build_intake_image_defs($website)
 
     // Fallback: legacy records stored in intake columns
     if (!empty($website->intake_logo_path)) {
-        $add(clickfuzz_web_intake_url_to_path($website->intake_logo_path), 'Logo', 'both');
+        $add(clickfuzz_web_intake_url_to_path($website->intake_logo_path), 'Logo', 'both', null,
+            'If this logo has a transparent background, choose a header background color that contrasts clearly with the logo\'s visible elements so the logo remains legible.');
     }
     if (!empty($website->intake_image_paths)) {
         $imgs = json_decode($website->intake_image_paths, true);
@@ -1847,8 +1904,61 @@ function clickfuzz_web_build_intake_image_defs($website)
         $insps = json_decode($website->intake_inspiration_paths, true);
         if (is_array($insps)) {
             foreach ($insps as $url) {
-                $add(clickfuzz_web_intake_url_to_path($url), 'Design Inspiration', 'reference_only');
+                $add(clickfuzz_web_intake_url_to_path($url), 'Design Inspiration', 'reference_only', null,
+                    'Extract color palette, typography, layout patterns, and visual tone. Apply this visual style to the website design. Do NOT display this image on the website.');
             }
+        }
+    }
+
+    return $defs;
+}
+
+function clickfuzz_web_build_site_media_defs($site_id)
+{
+    $site_id = (int) $site_id;
+    if (!$site_id) { return []; }
+
+    if (!function_exists('clickfuzz_web_media_dir')) {
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_media_helper.php';
+    }
+    $CI        = &get_instance();
+    $max_bytes = 10 * 1024 * 1024;
+    $defs      = [];
+
+    $add = function($path, $label, $usage, $public_url = null, $instructions = '') use (&$defs, $max_bytes) {
+        if (!$path || !is_file($path)) { return; }
+        $ext      = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        $mime_map = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'gif' => 'image/gif', 'webp' => 'image/webp'];
+        $mime     = $mime_map[$ext] ?? null;
+        if (!$mime) { return; }
+        if (filesize($path) > $max_bytes) { return; }
+        $defs[] = [
+            'path'         => $path,
+            'mime_type'    => $mime,
+            'image_type'   => $label,
+            'usage_type'   => $usage,
+            'usage_label'  => $usage === 'both' ? 'Use on site + extract design' : ($usage === 'website_image' ? 'Use on site' : 'Reference only'),
+            'instructions' => $instructions,
+            'public_url'   => $public_url,
+        ];
+    };
+
+    foreach ((array) $CI->pitchsnap_model->get_media_for_site($site_id) as $row) {
+        $category = $row->category ?? 'general';
+        $path     = clickfuzz_web_media_dir($site_id) . '/' . $row->filename;
+        $pub_url  = clickfuzz_web_media_url($site_id, $row->filename);
+
+        if ($category === 'logo') {
+            $add($path, 'Logo', 'both', $pub_url,
+                'If this logo has a transparent background, choose a header background color that contrasts clearly with the logo\'s visible elements so the logo remains legible. Do not use the same color as the logo\'s dominant visible element as the header background.');
+        } elseif ($category === 'business') {
+            $add($path, 'Copy / Content', 'reference_only', $pub_url,
+                'Extract ALL readable text and business information from this image: services offered, phone numbers, email, address, service areas, pricing, slogans, certifications, and any other factual details. Use this information to populate the website content accurately. Do NOT display this image on the website.');
+        } elseif ($category === 'inspiration') {
+            $add($path, 'Design Inspiration', 'reference_only', $pub_url,
+                'Carefully study the visual design of this image. Extract and apply: the color palette (dominant and accent colors), typography style and font character, layout patterns, section structure, spacing, and overall visual tone. The website should feel visually consistent with this material — same color family, complementary font style, similar design energy. Do NOT display this image on the website.');
+        } else {
+            $add($path, 'Company Photo', 'website_image', $pub_url);
         }
     }
 
