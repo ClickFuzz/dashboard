@@ -258,6 +258,20 @@ class Pitchsnap_intake extends CI_Controller
                 }
             }
 
+            // Business materials/copy (up to 5) → category: business, description: intake_copy
+            $copy_files = $_FILES['intake_copy'] ?? null;
+            if ($copy_files && is_array($copy_files['tmp_name'])) {
+                $n = min(count($copy_files['tmp_name']), 5);
+                for ($i = 0; $i < $n; $i++) {
+                    if ($copy_files['error'][$i] !== UPLOAD_ERR_OK) { continue; }
+                    $ext  = strtolower(pathinfo($copy_files['name'][$i], PATHINFO_EXTENSION));
+                    $mime = function_exists('mime_content_type') ? @mime_content_type($copy_files['tmp_name'][$i]) : '';
+                    if (!in_array($ext, $allowed_exts, true) || !in_array($mime, $allowed_mimes, true)) { continue; }
+                    if ($copy_files['size'][$i] > $max_bytes) { continue; }
+                    $save_to_media($copy_files['tmp_name'][$i], $copy_files['name'][$i], $ext, $mime, $copy_files['size'][$i], 'business', 'intake_copy');
+                }
+            }
+
             // Inspiration materials: images → site media (intake_inspiration); PDFs → ps_intake path column
             $inspiration_files = $_FILES['intake_inspiration'] ?? null;
             if ($inspiration_files && is_array($inspiration_files['tmp_name'])) {

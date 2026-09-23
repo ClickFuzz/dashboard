@@ -24,8 +24,21 @@
                     <?php if (!empty($redesign->is_primary)) { ?>
                     &nbsp;<span class="label label-default"><i class="fa fa-star"></i> Primary</span>
                     <?php } ?>
-                    <?php if (!empty($site) && !empty($site->domain)) { ?>
-                    &nbsp;<span class="text-muted"><i class="fa fa-globe"></i> <?php echo e($site->domain); ?></span>
+                    <?php
+                    // Assign preview_slug on-the-fly for sites that don't have one yet
+                    if (!empty($site) && empty($site->preview_slug)) {
+                        if (!function_exists('clickfuzz_web_assign_preview_slug')) {
+                            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
+                        }
+                        $_new_slug = clickfuzz_web_assign_preview_slug($site->id, $site->source_lead_id ?? null);
+                        if ($_new_slug) { $site->preview_slug = $_new_slug; }
+                    }
+                    ?>
+                    <?php $_live_host = !empty($custom_domain) ? $custom_domain->hostname : (!empty($platform_domain) ? $platform_domain->hostname : null); ?>
+                    <?php if ($_live_host) { ?>
+                    &nbsp;<span class="text-muted"><i class="fa fa-globe"></i> <a href="https://<?php echo e($_live_host); ?>/" target="_blank" rel="noopener noreferrer" class="text-muted"><?php echo e($_live_host); ?></a></span>
+                    <?php } elseif (!empty($site->preview_slug)) { ?>
+                    &nbsp;<span class="text-muted"><i class="fa fa-eye"></i> <a href="https://clickfuzz.com/preview/<?php echo e($site->preview_slug); ?>" target="_blank" rel="noopener noreferrer" class="text-muted">clickfuzz.com/preview/<?php echo e($site->preview_slug); ?></a></span>
                     <?php } ?>
                 </div>
             </div>
@@ -78,7 +91,7 @@
                 <a href="#tab-onboarding" role="tab" data-toggle="tab">Onboarding</a>
             </li>
             <li role="presentation">
-                <a href="#tab-schema" role="tab" data-toggle="tab">Schema</a>
+                <a href="#tab-schema" role="tab" data-toggle="tab">SEO &amp; Schema</a>
             </li>
             <li role="presentation">
                 <a href="#tab-settings" role="tab" data-toggle="tab">Settings</a>
