@@ -383,11 +383,11 @@
         panelBody.appendChild(messageBubble('Hey — what do you think of your new website?'));
 
         var choices = [
-            { reply: 'like',       label: '👍  I like it' },
-            { reply: 'cost',       label: '💰  How much does it cost?' },
-            { reply: 'change',     label: '✏️  I\'d change a few things' },
-            { reply: 'talk',       label: '💬  Something else, let\'s talk' },
-            { reply: 'not_for_me', label: '🙅  Not for me' },
+            { reply: 'jobs',        label: '💰  How does it get me more jobs?' },
+            { reply: 'automate',    label: '🤖  What does it automate for me?' },
+            { reply: 'missed_call', label: '📞  What happens when I miss a call?' },
+            { reply: 'reviews',     label: '⭐  How does it help me get reviews?' },
+            { reply: 'cost',        label: '💵  How much does it cost?' },
         ];
 
         var replyStack = el('div');
@@ -418,7 +418,7 @@
     }
 
     function handleReply(reply) {
-        if (reply === 'like' || reply === 'cost') {
+        if (reply === 'jobs' || reply === 'automate' || reply === 'missed_call' || reply === 'reviews' || reply === 'cost') {
             sendChatRequest(reply, '');
             ps_crispMirrorReply(reply, '');
             ps_showConversationArea();
@@ -859,7 +859,7 @@
     function ps_crispMirrorReply(reply, changeText) {
         if (!CRISP_WEBSITE_ID || !window.$crisp) { return; }
         try {
-            var labels = { like: '👍 I like it', cost: '💰 How much does it cost?', change: '✏️ I\'d change a few things', talk: '💬 Something else, let\'s talk', not_for_me: '🙅 Not for me' };
+            var labels = { jobs: '💰 How does it get me more jobs?', automate: '🤖 What does it automate for me?', missed_call: '📞 What happens when I miss a call?', reviews: '⭐ How does it help me get reviews?', cost: '💵 How much does it cost?' };
             var label  = labels[reply] || reply;
             var title  = (document.title || 'Website Preview').slice(0, 60);
             var lines  = [];

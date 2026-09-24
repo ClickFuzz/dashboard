@@ -18,9 +18,14 @@
                             <tbody>
                             <?php
                             $reply_labels = [
-                                'like'       => '<span class="label label-success">I like it</span>',
-                                'change'     => '<span class="label label-warning">I\'d change a few things</span>',
-                                'not_for_me' => '<span class="label label-default">Not for me</span>',
+                                'jobs'        => '<span class="label label-success">More jobs</span>',
+                                'automate'    => '<span class="label label-info">Automate</span>',
+                                'missed_call' => '<span class="label label-warning">Missed calls</span>',
+                                'reviews'     => '<span class="label label-primary">Reviews</span>',
+                                'cost'        => '<span class="label label-default">Cost</span>',
+                                'like'        => '<span class="label label-success">I like it</span>',
+                                'change'      => '<span class="label label-warning">I\'d change a few things</span>',
+                                'not_for_me'  => '<span class="label label-default">Not for me</span>',
                             ];
                             foreach ($conversations as $conv) { ?>
                             <tr>
