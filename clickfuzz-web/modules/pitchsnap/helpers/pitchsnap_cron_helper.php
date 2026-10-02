@@ -389,10 +389,7 @@ function clickfuzz_web_cron_run()
                         $fb_result = $fb_gen->generate($fb_rendered);
 
                         if ($fb_result['success']) {
-                            $html = $fb_result['result'];
-                            if (preg_match('/^```(?:html)?\s*([\s\S]+?)\s*```$/i', trim($html), $m)) {
-                                $html = $m[1];
-                            }
+                            $html = clickfuzz_web_extract_ai_html($fb_result['result']);
                             // Anthropic-specific: extract primary color before stripping all scripts
                             $_ps_color = '';
                             if (preg_match('/<script[^>]+pitchsnap\/runtime\.js[^>]*\bdata-primary-color=["\']([^"\']{1,20})["\'][^>]*>/i', $html, $_m)) {
@@ -430,10 +427,8 @@ function clickfuzz_web_cron_run()
 
                 if ($result['success']) {
                     $html = $result['result'];
-                    // Strip markdown fences if Claude wrapped the output (defensive)
-                    if (preg_match('/^```(?:html)?\s*([\s\S]+?)\s*```$/i', trim($html), $m)) {
-                        $html = $m[1];
-                    }
+                    // Strip markdown fences / stray code-block markers from AI output
+                    $html = clickfuzz_web_extract_ai_html($html);
                     // Strip any external <script src> tags that aren't the ClickFuzz Web runtime
                     // Anthropic-specific: extract primary color from AI-generated runtime tag before stripping all scripts
                     $_ps_color = '';
@@ -489,8 +484,7 @@ function clickfuzz_web_cron_run()
                 continue;
             }
 
-            $mod_html = $mod_result['result'];
-            if (preg_match('/^```(?:html)?\s*([\s\S]+?)\s*```$/i', trim($mod_html), $m)) { $mod_html = $m[1]; }
+            $mod_html = clickfuzz_web_extract_ai_html($mod_result['result']);
 
             // Extract primary color stored in generation_prompt prefix by modify_html
             $_mod_color = '';

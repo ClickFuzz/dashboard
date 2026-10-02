@@ -1244,6 +1244,25 @@ class Pitchsnap extends AdminController
         return $this->_json(['success' => true, 'message' => 'Website #' . $id . ' queued for generation.']);
     }
 
+    public function run_cron_now($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        $id = (int) $id;
+        if (!$id) { return $this->_json(['success' => false, 'message' => 'Invalid website ID.']); }
+
+        @set_time_limit(300);
+
+        if (!function_exists('clickfuzz_web_cron_run')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_cron_helper.php';
+        }
+        clickfuzz_web_cron_run();
+
+        $website    = $this->pitchsnap_model->get($id);
+        $new_status = $website ? $website->status : 'unknown';
+
+        return $this->_json(['success' => true, 'status' => $new_status]);
+    }
+
     public function regenerate($id = '')
     {
         if (!is_admin()) { access_denied('ClickFuzz Web'); }
@@ -1477,7 +1496,7 @@ class Pitchsnap extends AdminController
         $this->pitchsnap_model->unlock_modification($id);
 
         log_activity('ClickFuzz Web: AI modification queued [Website ID: ' . $new_id . ', from: ' . $id . '] ' . substr($modification_request, 0, 120));
-        return $this->_json(['success' => true, 'message' => 'Modification queued. The preview will be updated within a few minutes.']);
+        return $this->_json(['success' => true, 'message' => 'Modification queued. The preview will be updated within a few minutes.', 'new_id' => $new_id]);
     }
 
     public function ghl_link_location($id = '')
