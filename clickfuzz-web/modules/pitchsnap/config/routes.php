@@ -100,6 +100,9 @@ $route['pitchsnap/wp_pair_callback']             = 'pitchsnap_runtime/wp_pair_ca
 // WordPress Connector — signed one-time theme download (WP pulls ZIP from here)
 $route['pitchsnap/wp_theme_download/(:any)']     = 'pitchsnap_runtime/wp_theme_download/$1';
 
+// Generation — immediate cron trigger
+$route['pitchsnap/run_cron_now/(:num)'] = 'pitchsnap/run_cron_now/$1';
+
 // New Design — intake and media management
 $route['pitchsnap/nd_save/(:num)']              = 'pitchsnap/nd_save/$1';
 $route['pitchsnap/nd_set_redesign_mode/(:num)'] = 'pitchsnap/nd_set_redesign_mode/$1';
