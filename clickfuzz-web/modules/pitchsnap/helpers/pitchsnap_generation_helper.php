@@ -53,6 +53,27 @@ function clickfuzz_web_validate_html($html)
     return null;
 }
 
+/**
+ * Extract clean HTML from raw AI output.
+ * Strips a single wrapping code fence, then any stray fence markers that the AI
+ * accidentally inserted mid-output, then any preamble before <!DOCTYPE.
+ */
+function clickfuzz_web_extract_ai_html($raw)
+{
+    $html = trim($raw);
+    // Strip a single wrapping fence if the entire output is enclosed
+    if (preg_match('/^```(?:html)?\s*([\s\S]+)\s*```$/i', $html, $m)) {
+        $html = trim($m[1]);
+    }
+    // Strip stray fence-only lines (AI sometimes enters/exits code blocks mid-output)
+    $html = preg_replace('/^```(?:html|css|js|javascript)?\s*$/im', '', $html);
+    // Trim any preamble before <!DOCTYPE
+    if (($dp = stripos($html, '<!doctype')) !== false && $dp > 0) {
+        $html = substr($html, $dp);
+    }
+    return $html;
+}
+
 // ---------------------------------------------------------------------------
 // Preview deployment
 // ---------------------------------------------------------------------------

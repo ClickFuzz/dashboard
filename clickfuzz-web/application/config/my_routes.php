@@ -42,3 +42,4 @@ $route['pitchsnap/form_delete/(:num)']            = 'pitchsnap/pitchsnap/form_de
 $route['pitchsnap/form_placements_json/(:num)']   = 'pitchsnap/pitchsnap/form_placements_json/$1';
 $route['pitchsnap/form_placement_add/(:num)']     = 'pitchsnap/pitchsnap/form_placement_add/$1';
 $route['pitchsnap/form_placement_remove/(:num)']  = 'pitchsnap/pitchsnap/form_placement_remove/$1';
+$route['pitchsnap/run_cron_now/(:num)']           = 'pitchsnap/pitchsnap/run_cron_now/$1';

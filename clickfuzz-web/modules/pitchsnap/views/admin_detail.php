@@ -266,7 +266,13 @@ function ps_modify_html(id) {
         success: function(resp) {
             if (resp.success) {
                 alert_float('success', resp.message);
-                setTimeout(function() { window.location.reload(); }, 1500);
+                setTimeout(function() {
+                    if (resp.new_id) {
+                        window.location.href = admin_url + 'pitchsnap/detail/' + resp.new_id + '#tab-generation';
+                    } else {
+                        window.location.reload();
+                    }
+                }, 1500);
             } else {
                 alert_float('danger', resp.message);
                 btn.prop('disabled', false).html('<i class="fa fa-magic"></i> Apply Changes');
