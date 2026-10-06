@@ -128,6 +128,13 @@ if (!function_exists('ps_badge')) {
                         <button class="btn btn-primary mright5" onclick="ps_queue_generate(<?php echo (int) $redesign->id; ?>)">
                             <i class="fa fa-refresh"></i> Retry Generation
                         </button>
+                        <?php if (!empty($redesign->provider) && $redesign->provider === 'manus' && !empty($redesign->provider_project_id)) { ?>
+                        <a href="<?php echo admin_url('pitchsnap/retry_manus/' . (int) $redesign->id); ?>"
+                           class="btn btn-success mright5"
+                           onclick="return confirm('Resume the existing Manus task? No new credits will be used.');">
+                            <i class="fa fa-play"></i> Resume Manus Task
+                        </a>
+                        <?php } ?>
                         <a href="<?php echo admin_url('pitchsnap/retry_anthropic/' . (int) $redesign->id); ?>"
                            class="btn btn-default mright5">
                             <i class="fa fa-cloud"></i> Retry with Anthropic

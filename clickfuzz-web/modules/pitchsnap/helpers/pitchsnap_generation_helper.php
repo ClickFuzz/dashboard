@@ -1614,7 +1614,9 @@ DO NOT INCLUDE any chat widget, floating contact button, or pop-up widget in the
 Do NOT add any ClickFuzz, Drift, Intercom, or similar chat/contact widget. A ClickFuzz chat widget is injected automatically after generation.
 
 FINAL STEP:
-When the redesign is complete, publish it as a live public website.
+When the redesign is complete, publish the site using the Manus publish action to save it to Version History as a checkpoint.
+ClickFuzz will retrieve the published site via the API to handle all further deployment.
+Your job ends when the site is published and the checkpoint is saved.
 PROMPT;
     return $prompt . "\n\n" . clickfuzz_web_manus_static_output_requirement();
 }
@@ -2028,10 +2030,14 @@ function clickfuzz_web_append_intake_assets($rendered, $website)
             }
         }
         if ($has_photos) {
-            $lines[] = "- Business photos follow the logo. "
-                . "Use them to reflect the authentic look and feel of the business.";
+            $lines[] = "- Additional business photos are attached. "
+                . "These supplement the existing imagery — they do NOT replace it. "
+                . "If there is a source website, the 'IMAGES FROM SOURCE SITE' section earlier in this brief lists real business photos scraped from the live website. "
+                . "You MUST incorporate those source site images alongside these intake photos — both sets carry equal weight. "
+                . "Do not build the design using only these intake photos while ignoring the 'IMAGES FROM SOURCE SITE' imagery. "
+                . "If there is no source website, use these as the primary business imagery.";
             if (!empty($photo_urls)) {
-                $lines[] = "  PHOTO SRC URLS — use these exact URLs in your <img src> tags:";
+                $lines[] = "  INTAKE PHOTO URLS — incorporate these alongside images found on the source site:";
                 foreach ($photo_urls as $i => $url) {
                     $lines[] = "  " . ($i + 1) . ". " . $url;
                 }
@@ -2049,7 +2055,11 @@ function clickfuzz_web_append_intake_assets($rendered, $website)
     }
 
     if (!empty($website->intake_custom_prompt)) {
-        $sections[] = "ADDITIONAL DESIGN INSTRUCTIONS FROM CLIENT\n" . trim($website->intake_custom_prompt);
+        $sections[] = "SUPPLEMENTAL CLIENT NOTES — adds context, does NOT override source website content\n"
+            . "The following was provided by the client. If there is a source website, this information supplements it — it does not override or replace business information found on the live site, and if anything here conflicts with the source website, trust the source website. "
+            . "If there is no source website, use this as the primary business information. "
+            . "In either case, treat this as additional context to fill gaps or add nuance.\n\n"
+            . trim($website->intake_custom_prompt);
     }
 
     if (empty($sections)) {

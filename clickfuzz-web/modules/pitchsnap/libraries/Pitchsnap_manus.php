@@ -70,7 +70,17 @@ class Pitchsnap_manus
             return ['status' => 'error', 'error' => $resp['error']];
         }
 
-        $status = $resp['data']['task']['status'] ?? 'error';
+        $task   = $resp['data']['task'] ?? [];
+        $status = $task['status'] ?? 'error';
+        $bg     = !empty($task['has_running_background_jobs']) ? 'true' : 'false';
+
+        $this->_ps_log('poll_task', 'status=' . $status . ' bg_jobs=' . $bg, ['task_id' => $task_id]);
+
+        // Treat 'waiting' (task paused, no background jobs) as ready to publish.
+        if ($status === 'waiting' && empty($task['has_running_background_jobs'])) {
+            return ['status' => 'stopped', 'error' => null];
+        }
+
         return ['status' => $status, 'error' => null];
     }
 
@@ -95,6 +105,28 @@ class Pitchsnap_manus
         $resp = $this->_post('website.publish', $body);
 
         if (!$resp['ok']) {
+            // "no checkpoint to deploy" means Manus already self-published during task execution.
+            // Attempt to recover the existing website_id from task.detail.
+            if (stripos($resp['error'] ?? '', 'checkpoint') !== false) {
+                $detail     = $this->_get('task.detail', ['task_id' => $task_id]);
+                $website_id = null;
+                if ($detail['ok']) {
+                    $task_data  = $detail['data']['task'] ?? [];
+                    $website_id = $task_data['website_id']
+                        ?? ($task_data['websites'][0]['website_id'] ?? null)
+                        ?? ($task_data['websites'][0]['id']         ?? null)
+                        ?? ($detail['data']['website_id']           ?? null);
+                }
+                if ($website_id) {
+                    return ['success' => true, 'website_id' => $website_id, 'error' => null];
+                }
+                // Log the full task.detail data so we can identify the correct field name.
+                $this->_ps_log('publish', 'no-checkpoint recovery failed', [
+                    'task_id'     => $task_id,
+                    'task_detail' => $detail['ok'] ? ($detail['data'] ?? null) : ('task.detail failed: ' . ($detail['error'] ?? 'unknown')),
+                ]);
+                return $this->fail_publish($resp['error'] . ' [task.detail keys: ' . implode(', ', array_keys($detail['data']['task'] ?? [])) . ']');
+            }
             return $this->fail_publish($resp['error']);
         }
 
@@ -255,5 +287,20 @@ class Pitchsnap_manus
     private function fail_publish($msg)
     {
         return ['success' => false, 'website_id' => null, 'error' => $msg];
+    }
+
+    private function _ps_log($context, $message, $data = null)
+    {
+        try {
+            $CI = &get_instance();
+            if (isset($CI->pitchsnap_model)) {
+                $CI->pitchsnap_model->create_log($context, $message, $data);
+            } else {
+                $CI->load->model('pitchsnap/Pitchsnap_model', 'pitchsnap_model');
+                $CI->pitchsnap_model->create_log($context, $message, $data);
+            }
+        } catch (Exception $e) {
+            // Non-fatal: logging must never break generation
+        }
     }
 }

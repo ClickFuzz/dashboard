@@ -233,6 +233,24 @@ class Pitchsnap_model extends App_Model
             ]);
     }
 
+    public function reset_manus_for_retry($id)
+    {
+        $id  = (int) $id;
+        $row = $this->db->select('provider, provider_project_id')
+            ->where('id', $id)->get($this->table)->row();
+        if (!$row || $row->provider !== 'manus' || empty($row->provider_project_id)) {
+            return false;
+        }
+        $this->db
+            ->set('dateupdated', 'NOW()', false)
+            ->where('id', $id)
+            ->update($this->table, [
+                'status'           => 'generating',
+                'generation_error' => null,
+            ]);
+        return $this->db->affected_rows() > 0;
+    }
+
     // -----------------------------------------------------------------------
     // Generation lifecycle — Phase 2: Poll Manus task, then publish
     // -----------------------------------------------------------------------
