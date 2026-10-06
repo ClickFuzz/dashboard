@@ -105,6 +105,14 @@ class CF_Pages
             update_option('page_on_front', $post_id);
         }
 
+        // Site-level SEO options — updated on every publish so they stay current.
+        if (!empty($params['schema_json'])) {
+            update_option('cf_schema_json', $params['schema_json']);
+        }
+        if (!empty($params['og_image_url'])) {
+            update_option('cf_og_image_url', esc_url_raw($params['og_image_url']));
+        }
+
         return self::format_page(get_post($post_id));
     }
 
@@ -180,6 +188,14 @@ class CF_Pages
         if (!empty($params['set_as_front'])) {
             update_option('show_on_front', 'page');
             update_option('page_on_front', $id);
+        }
+
+        // Site-level SEO options — updated on every publish so they stay current.
+        if (!empty($params['schema_json'])) {
+            update_option('cf_schema_json', $params['schema_json']);
+        }
+        if (!empty($params['og_image_url'])) {
+            update_option('cf_og_image_url', esc_url_raw($params['og_image_url']));
         }
 
         return self::format_page(get_post($id));

@@ -196,6 +196,11 @@ class CF_Settings
         // Store the token — ClickFuzz sends it as X-CF-Key on all subsequent API calls.
         update_option('cf_connector_api_key', $token);
 
+        // Store runtime tokens so CF_Runtime can load the ClickFuzz runtime script on the frontend.
+        if (!empty($body['site_token']))     update_option('cf_site_token',    sanitize_text_field($body['site_token']));
+        if (!empty($body['redesign_token'])) update_option('cf_redesign_token', sanitize_text_field($body['redesign_token']));
+        if (!empty($body['customer_name']))  update_option('cf_customer_name',  sanitize_text_field($body['customer_name']));
+
         wp_redirect(add_query_arg([
             'page'      => 'clickfuzz-connector',
             'cf_status' => 'connected',
@@ -211,6 +216,9 @@ class CF_Settings
         check_admin_referer('cf_disconnect');
 
         delete_option('cf_connector_api_key');
+        delete_option('cf_site_token');
+        delete_option('cf_redesign_token');
+        delete_option('cf_customer_name');
 
         wp_redirect(add_query_arg([
             'page'      => 'clickfuzz-connector',

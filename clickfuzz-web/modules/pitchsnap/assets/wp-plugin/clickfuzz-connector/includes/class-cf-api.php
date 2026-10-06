@@ -78,6 +78,12 @@ class CF_API
             ],
         ]);
 
+        register_rest_route(self::NAMESPACE, '/theme/front-page', [
+            'methods'             => WP_REST_Server::CREATABLE,
+            'callback'            => [self::class, 'patch_front_page'],
+            'permission_callback' => [self::class, 'check_key'],
+        ]);
+
         // ── Full content import ───────────────────────────────────────────────
         register_rest_route(self::NAMESPACE, '/import', [
             'methods'             => WP_REST_Server::CREATABLE,
@@ -218,6 +224,13 @@ class CF_API
         return new WP_REST_Response($result, 200);
     }
 
+    public static function patch_front_page(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $result = CF_Theme::patch_front_page();
+        if (is_wp_error($result)) { return $result; }
+        return new WP_REST_Response($result, 200);
+    }
+
     public static function import_content(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
         $files = $request->get_file_params();
@@ -298,6 +311,8 @@ class CF_API
             'noindex'          => ['type' => 'boolean', 'required' => false, 'default' => false],
             'parent_wp_id'     => ['type' => 'integer', 'required' => false, 'default' => 0],
             'set_as_front'     => ['type' => 'boolean', 'required' => false, 'default' => false],
+            'schema_json'      => ['type' => 'string',  'required' => false],
+            'og_image_url'     => ['type' => 'string',  'required' => false, 'sanitize_callback' => 'esc_url_raw'],
         ];
     }
 }
