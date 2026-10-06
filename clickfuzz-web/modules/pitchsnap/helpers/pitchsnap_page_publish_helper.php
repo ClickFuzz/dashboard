@@ -1187,6 +1187,78 @@ function clickfuzz_web_publish_page_wp($page, $site, $gen, $parent_wp_page_id = 
         require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_wordpress_helper.php';
     }
 
+    // Build schema JSON-LD and OG image URL for connector wp_head injection.
+    // These are site-level and stored as WP options; updated on every page publish.
+    $schema_json  = '';
+    $og_image_url = '';
+    try {
+        $CI_inst = get_instance();
+        if (!isset($CI_inst->pitchsnap_model)) {
+            require_once FCPATH . 'modules/pitchsnap/models/Pitchsnap_model.php';
+            $CI_inst->pitchsnap_model = new Pitchsnap_model();
+        }
+        $site_data_rows = $CI_inst->pitchsnap_model->get_site_data((int) $site->id);
+        if ($site_data_rows) {
+            $sd = [];
+            foreach ($site_data_rows as $_sdr) { $sd[$_sdr->data_key] = $_sdr->data_value; }
+            if (!empty($sd['business.friendly_name'])) {
+                require_once FCPATH . 'modules/pitchsnap/features/schema/SchemaService.php';
+                // Resolve hours
+                $hours = [];
+                foreach (['business.hours_structured', 'business.hours'] as $_hkey) {
+                    if (!empty($sd[$_hkey])) {
+                        $_dec = json_decode($sd[$_hkey], true);
+                        if (is_array($_dec) && array_filter($_dec)) { $hours = $_dec; break; }
+                    }
+                }
+                // Resolve logo and schema image from file-picker JSON or plain URL
+                $ob_base = 'https://clickfuzz.com/dashboard/uploads/pitchsnap/onboarding/' . (int) $site->id . '/';
+                $logo_url = '';
+                if (!empty($sd['business.logo'])) {
+                    $_dec = json_decode($sd['business.logo'], true);
+                    if (is_array($_dec) && !empty($_dec['filename'])) {
+                        $logo_url = $ob_base . $_dec['filename'];
+                    } elseif (strncmp($sd['business.logo'], 'http', 4) === 0) {
+                        $logo_url = $sd['business.logo'];
+                    }
+                }
+                $image_url = '';
+                if (!empty($sd['schema.image'])) {
+                    $_dec = json_decode($sd['schema.image'], true);
+                    if (is_array($_dec) && !empty($_dec['filename'])) {
+                        $image_url = $ob_base . $_dec['filename'];
+                    } elseif (strncmp($sd['schema.image'], 'http', 4) === 0) {
+                        $image_url = $sd['schema.image'];
+                    }
+                }
+                $schema_json = SchemaService::toJsonLdTag(SchemaService::build([
+                    'name'        => $sd['business.friendly_name'],
+                    'legal_name'  => $sd['business.legal_name'] ?? '',
+                    'telephone'   => $sd['business.phone'] ?? '',
+                    'email'       => $sd['business.email'] ?? '',
+                    'url'         => rtrim($site->wp_site_url, '/') . '/',
+                    'logo'        => $logo_url,
+                    'image'       => $image_url,
+                    'description' => $sd['website.about'] ?? '',
+                    'address'     => [
+                        'street'      => $sd['business.address.street'] ?? '',
+                        'city'        => $sd['business.address.city'] ?? '',
+                        'state'       => $sd['business.address.state'] ?? '',
+                        'postal_code' => $sd['business.address.postal_code'] ?? '',
+                        'country'     => $sd['business.address.country'] ?? 'US',
+                    ],
+                    'area_served' => $sd['business.service_areas'] ?? '',
+                    'hours'       => $hours,
+                    'schema_type' => $sd['schema.type'] ?? '',
+                    'price_range' => $sd['schema.price_range'] ?? '',
+                ]));
+                $og_image_url = $logo_url ?: $image_url;
+            }
+        }
+    } catch (\Throwable $_e) {
+        // Non-fatal — schema and og_image will remain empty; page publish continues
+    }
+
     $payload = [
         'title'            => $meta_title,
         'slug'             => $page->slug,
@@ -1198,6 +1270,8 @@ function clickfuzz_web_publish_page_wp($page, $site, $gen, $parent_wp_page_id = 
         'meta_description' => $meta_desc,
         'noindex'          => (bool) ($page->noindex_page ?? 0),
         'set_as_front'     => ($page->page_type === 'homepage'),
+        'schema_json'      => $schema_json,
+        'og_image_url'     => $og_image_url,
     ];
     if ($parent_wp_page_id) {
         $payload['parent_wp_id'] = (int) $parent_wp_page_id;
@@ -1236,6 +1310,22 @@ function clickfuzz_web_publish_page_wp($page, $site, $gen, $parent_wp_page_id = 
     // Write a local preview file so page_preview() Priority 0 can serve it directly.
     // Fails silently — WP push already succeeded; a missing preview file is non-fatal.
     clickfuzz_web_write_page_preview_file($page, $site, $gen);
+
+    // For homepages, patch front-page.php in the deployed theme to the dynamic template
+    // so future publishes take effect immediately without redeploying the theme.
+    // Non-fatal — the page data was already updated successfully.
+    if ($page->page_type === 'homepage') {
+        clickfuzz_web_wordpress_connector_request($website_id, 'POST', '/clickfuzz/v1/theme/front-page', []);
+    }
+
+    // Sync WP nav menus with current ClickFuzz menu structure.
+    // Non-fatal — page data was already updated successfully.
+    try {
+        $menus_payload = _cfw_wp_build_menus_sync_payload((int) $site->id);
+        clickfuzz_web_wordpress_connector_request($website_id, 'POST', '/clickfuzz/v1/menus/sync', $menus_payload);
+    } catch (\Throwable $_e) {
+        // Non-fatal
+    }
 
     return [
         'success'                 => true,
@@ -1329,6 +1419,77 @@ function clickfuzz_web_write_page_preview_file($page, $site, $gen)
     }
 
     return @file_put_contents($page_dir . '/index.html', $html) !== false;
+}
+
+// ---------------------------------------------------------------------------
+// WordPress menus sync helper
+// ---------------------------------------------------------------------------
+
+/**
+ * Builds the payload for /clickfuzz/v1/menus/sync from the ClickFuzz site's
+ * current menu items and published page WP IDs.
+ *
+ * @param  int   $site_id  tblpitchsnap_sites.id
+ * @return array ['primary'=>[], 'footer'=>[], 'page_wp_ids'=>[]]
+ */
+function _cfw_wp_build_menus_sync_payload($site_id)
+{
+    $CI_inst = get_instance();
+    if (!isset($CI_inst->pitchsnap_model)) {
+        require_once FCPATH . 'modules/pitchsnap/models/Pitchsnap_model.php';
+        $CI_inst->pitchsnap_model = new Pitchsnap_model();
+    }
+
+    $pages = $CI_inst->pitchsnap_model->get_pages_for_site((int) $site_id);
+    $page_wp_ids = [];
+    foreach ($pages as $p) {
+        if (!empty($p->wp_page_id)) {
+            $page_wp_ids[(int) $p->id] = (int) $p->wp_page_id;
+        }
+    }
+
+    $menu_items = $CI_inst->pitchsnap_model->get_menu_items_for_site((int) $site_id);
+
+    // Build id → cf_item_id map for parent resolution
+    $id_to_cf = [];
+    foreach ($menu_items as $mi) {
+        if (!empty($mi->cf_item_id)) {
+            $id_to_cf[(int) $mi->id] = $mi->cf_item_id;
+        }
+    }
+
+    $primary_items = [];
+    $footer_items  = [];
+
+    foreach ($menu_items as $mi) {
+        $entry = [
+            'cf_item_id'  => $mi->cf_item_id,
+            'type'        => $mi->type ?? 'page',
+            'page_id'     => !empty($mi->page_id) ? (int) $mi->page_id : 0,
+            'label'       => $mi->label ?? '',
+            'url'         => $mi->url ?? '',
+            'sort_order'  => (int) ($mi->sort_order ?? 0),
+            'target_blank' => !empty($mi->target_blank),
+        ];
+        if (!empty($mi->parent_id) && isset($id_to_cf[(int) $mi->parent_id])) {
+            $entry['parent_cf_id'] = $id_to_cf[(int) $mi->parent_id];
+        }
+        if (!empty($mi->wp_menu_item_id)) {
+            $entry['wp_menu_item_id'] = (int) $mi->wp_menu_item_id;
+        }
+
+        if (($mi->location ?? 'primary') === 'footer') {
+            $footer_items[] = $entry;
+        } else {
+            $primary_items[] = $entry;
+        }
+    }
+
+    return [
+        'primary'     => $primary_items,
+        'footer'      => $footer_items,
+        'page_wp_ids' => $page_wp_ids,
+    ];
 }
 
 // ---------------------------------------------------------------------------

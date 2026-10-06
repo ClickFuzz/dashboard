@@ -2790,16 +2790,38 @@ class Pitchsnap extends AdminController
         $page    = $this->pitchsnap_model->get_page($page_id);
         if (!$page) { echo json_encode(['success' => false, 'error' => 'Page not found']); return; }
 
-        $html = $this->input->post('html') ?? '';
+        $html = $this->input->post('html', false) ?? '';
         if (trim($html) === '') {
             echo json_encode(['success' => false, 'error' => 'HTML content cannot be empty']);
             return;
         }
 
+        // If a full HTML document is pasted, extract CSS from <head> and normalize to body-only content.
+        // Body-only pastes fall through and preserve CSS/JS from the current generation.
+        $css = '';
+        $js  = '';
+        if (stripos($html, '<head') !== false) {
+            if (preg_match('/<head[^>]*>([\s\S]*?)<\/head>/i', $html, $_head_m)) {
+                $_style_parts = [];
+                if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $_head_m[1], $_sm)) {
+                    $_style_parts = $_sm[1];
+                }
+                $css = implode("\n", $_style_parts);
+            }
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_generation_helper.php';
+            $html = clickfuzz_web_normalize_page_body_html($html);
+        } else {
+            $current_gen = $this->pitchsnap_model->get_current_page_generation($page_id);
+            if ($current_gen) {
+                $css = $current_gen->css_content ?? '';
+                $js  = $current_gen->js_content  ?? '';
+            }
+        }
+
         $gen_id = $this->pitchsnap_model->create_page_generation($page_id, $page->site_id, [
             'html_content' => $html,
-            'css_content'  => '',
-            'js_content'   => '',
+            'css_content'  => $css,
+            'js_content'   => $js,
             'source'       => 'manual_edit',
         ]);
 

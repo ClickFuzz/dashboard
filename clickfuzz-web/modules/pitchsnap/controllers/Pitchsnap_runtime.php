@@ -1698,8 +1698,31 @@ class Pitchsnap_runtime extends CI_Controller
             $encrypted
         );
 
+        // Resolve runtime tokens so the connector can load the ClickFuzz runtime script.
+        $redesign_token = '';
+        $customer_name  = '';
+        if (!empty($site->source_website_id)) {
+            $website = $this->pitchsnap_model->get((int) $site->source_website_id);
+            if ($website) {
+                $redesign_token = $website->preview_token ?? '';
+                if (!empty($website->lead_id)) {
+                    $lead = $this->db->select('name')->where('id', (int) $website->lead_id)
+                                     ->get(db_prefix() . 'leads')->row();
+                    if ($lead && !empty($lead->name)) {
+                        $customer_name = $lead->name;
+                    }
+                }
+            }
+        }
+
         log_activity('ClickFuzz Web: WordPress connector connected [Site ID: ' . $site->id . ', URL: ' . $site_url . ']');
-        $this->_json(['success' => true, 'message' => 'Connected to ClickFuzz Web.'], 200);
+        $this->_json([
+            'success'        => true,
+            'message'        => 'Connected to ClickFuzz Web.',
+            'site_token'     => $site->site_token ?? '',
+            'redesign_token' => $redesign_token,
+            'customer_name'  => $customer_name,
+        ], 200);
     }
 
     /**

@@ -156,7 +156,8 @@ function clickfuzz_web_export_wordpress_site($website_id)
     $wxr_result = _cfw_wp_generate_wxr(
         $site_slug, $theme_name,
         $pkg_content . '/clickfuzz-content.xml',
-        $nav_items, $footer_nav_items
+        $nav_items, $footer_nav_items,
+        $parts['main_html'] ?? ''
     );
     if (!$wxr_result['success']) {
         _cfw_wp_rm_dir($workspace);
@@ -1218,8 +1219,8 @@ CSS;
 
     // ── front-page.php ───────────────────────────────────────────────────────
     // WordPress uses front-page.php in preference to page.php for the static front page.
-    // Baking main_html in here is the only way to render homepage body content without
-    // requiring the WP plugin to set post meta after import.
+    // Uses the same dynamic meta-reading template as page.php; the WXR now includes
+    // _clickfuzz_generated_html post meta so initial import sets the content correctly.
     if (!_cfw_wp_write_file($theme_dir . '/front-page.php', _cfw_wp_tpl_front_page($parts['main_html'] ?? ''))) {
         return _cfw_wp_err('Could not write front-page.php.');
     }
@@ -1469,22 +1470,18 @@ PHP;
 }
 
 /**
- * Build front-page.php with the homepage main content baked in.
+ * Build front-page.php — dynamic template that reads _clickfuzz_generated_html meta.
  *
- * WordPress uses front-page.php over page.php for the static front page, so this
- * is the only reliable way to render the homepage body content from the generated HTML.
- * The shared header/footer come from get_header() / get_footer() as usual.
+ * WordPress uses front-page.php over page.php for the static front page. By reading
+ * from post meta (same as page.php), per-page publishes via the connector API take
+ * effect immediately without redeploying the theme.
+ *
+ * $main_html is accepted for call-site compatibility but is no longer baked in;
+ * the WXR now includes the HTML as _clickfuzz_generated_html post meta instead.
  */
-function _cfw_wp_tpl_front_page($main_html)
+function _cfw_wp_tpl_front_page($main_html = '')
 {
-    $safe = str_replace(['<?php', '<?=', '<?', '?>'], '', (string) $main_html);
-    return '<?php' . "\n"
-         . 'defined(\'ABSPATH\') or exit;' . "\n"
-         . 'get_header();' . "\n"
-         . '?>' . "\n"
-         . $safe . "\n"
-         . '<?php' . "\n"
-         . 'get_footer();' . "\n";
+    return _cfw_wp_tpl_page();
 }
 
 // ---------------------------------------------------------------------------
@@ -1500,7 +1497,7 @@ function _cfw_wp_tpl_front_page($main_html)
  * @param array  $nav_items         Items from _cfw_wp_extract_nav_items() — primary header nav
  * @param array  $footer_nav_items  Items from footer nav, or []
  */
-function _cfw_wp_generate_wxr($site_slug, $theme_name, $out_path, array $nav_items = [], array $footer_nav_items = [])
+function _cfw_wp_generate_wxr($site_slug, $theme_name, $out_path, array $nav_items = [], array $footer_nav_items = [], $home_html = '')
 {
     $now      = date('D, d M Y H:i:s +0000');
     $pub_date = date('Y-m-d H:i:s');
@@ -1563,7 +1560,7 @@ function _cfw_wp_generate_wxr($site_slug, $theme_name, $out_path, array $nav_ite
     }
 
     // ── Home Page item ───────────────────────────────────────────────────────
-    $xml .= _cfw_wp_wxr_page_item($home_id, 'Home', 'home', $now, $pub_date, $cd);
+    $xml .= _cfw_wp_wxr_page_item($home_id, 'Home', 'home', $now, $pub_date, $cd, $home_html);
 
     // ── Primary menu items ───────────────────────────────────────────────────
     $item_id = $menu_item_start;
@@ -1603,8 +1600,11 @@ function _cfw_wp_generate_wxr($site_slug, $theme_name, $out_path, array $nav_ite
 
 /**
  * Build a WXR <item> block for a WordPress Page.
+ *
+ * $main_html is included as _clickfuzz_generated_html post meta so front-page.php
+ * (now dynamic) can render it immediately after import without a separate push.
  */
-function _cfw_wp_wxr_page_item($post_id, $title, $slug, $now, $pub_date, callable $cd)
+function _cfw_wp_wxr_page_item($post_id, $title, $slug, $now, $pub_date, callable $cd, $main_html = '')
 {
     $s  = '    <item>' . "\n";
     $s .= '      <title>' . $cd($title) . '</title>' . "\n";
@@ -1613,7 +1613,7 @@ function _cfw_wp_wxr_page_item($post_id, $title, $slug, $now, $pub_date, callabl
     $s .= '      <dc:creator>' . $cd('admin') . '</dc:creator>' . "\n";
     $s .= '      <guid isPermaLink="false">http://example.com/?page_id=' . (int) $post_id . '</guid>' . "\n";
     $s .= '      <description></description>' . "\n";
-    $s .= '      <content:encoded>' . $cd('<!-- Homepage content is managed by the theme front-page.php -->') . '</content:encoded>' . "\n";
+    $s .= '      <content:encoded>' . $cd((string) $main_html) . '</content:encoded>' . "\n";
     $s .= '      <excerpt:encoded><![CDATA[]]></excerpt:encoded>' . "\n";
     $s .= '      <wp:post_id>' . (int) $post_id . '</wp:post_id>' . "\n";
     $s .= '      <wp:post_date>' . $cd($pub_date) . '</wp:post_date>' . "\n";
@@ -1629,6 +1629,16 @@ function _cfw_wp_wxr_page_item($post_id, $title, $slug, $now, $pub_date, callabl
     $s .= '      <wp:post_type>' . $cd('page') . '</wp:post_type>' . "\n";
     $s .= '      <wp:post_password><![CDATA[]]></wp:post_password>' . "\n";
     $s .= '      <wp:is_sticky>0</wp:is_sticky>' . "\n";
+    if ($main_html !== '') {
+        $s .= '      <wp:postmeta>' . "\n";
+        $s .= '        <wp:meta_key>' . $cd('_clickfuzz_generated_page') . '</wp:meta_key>' . "\n";
+        $s .= '        <wp:meta_value>' . $cd('1') . '</wp:meta_value>' . "\n";
+        $s .= '      </wp:postmeta>' . "\n";
+        $s .= '      <wp:postmeta>' . "\n";
+        $s .= '        <wp:meta_key>' . $cd('_clickfuzz_generated_html') . '</wp:meta_key>' . "\n";
+        $s .= '        <wp:meta_value>' . $cd((string) $main_html) . '</wp:meta_value>' . "\n";
+        $s .= '      </wp:postmeta>' . "\n";
+    }
     $s .= '    </item>' . "\n";
     return $s;
 }
@@ -2009,7 +2019,7 @@ ADDING AI-GENERATED PAGES (future workflow)
   g. Publish. The page inherits the shared header, navigation, and footer automatically.
 
 NOTES
-  - Homepage HTML is managed by the theme (front-page.php). Edit the theme to change it.
+  - Homepage HTML is stored in _clickfuzz_generated_html meta and rendered dynamically by front-page.php.
   - Normal WordPress Pages (no _clickfuzz_generated_page meta) use the Gutenberg editor.
   - ClickFuzz Generated Pages store HTML in post meta — Gutenberg is bypassed for them.
   - Elementor works normally on any page not marked with _clickfuzz_generated_page.
