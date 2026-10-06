@@ -239,6 +239,14 @@ Full "Deploy to WordPress" flow confirmed end-to-end on `https://homesincda.com`
 
 ---
 
+## Open TODOs
+
+- **Mirror source website images to ClickFuzz media on scrape** — currently `clickfuzz_web_fetch_source` passes original source URLs into the brief. If the old site goes offline those image refs break. Fix: add optional `$site_id` param to `clickfuzz_web_fetch_source`; before calling `clickfuzz_web_build_source_package`, download each scraped image, save to `uploads/pitchsnap/media/{site_id}/`, insert into `tblpitchsnap_site_media` (add `source_url VARCHAR(1000)` column for dedup — needs v18 migration), replace source URL with ClickFuzz-hosted URL. Fallback to original URL on failure. Also add `get_media_by_source_url($site_id, $url)` model method. Update cron to pass `$site_id` to `clickfuzz_web_fetch_source`. (~90 min)
+
+- **Manus "no checkpoint to deploy" — fix field lookup** — `website.publish` returns "no checkpoint" when Manus self-publishes during task execution. Recovery fallback in `Pitchsnap_manus::publish()` calls `task.detail` but we don't know the correct field name for the existing `website_id`. Logging added (2026-10-06) — check activity log for `[DEBUG]: Manus no-checkpoint recovery` on next failure to see exact `task.detail` shape, then fix the field lookup.
+
+---
+
 ## Global Blockers
 
 - Production deployment of 2026-08-23 recovery changes (lead tab + conversation empty state)

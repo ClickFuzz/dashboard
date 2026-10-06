@@ -1333,6 +1333,102 @@ class Pitchsnap extends AdminController
         redirect($lead_url);
     }
 
+    public function retry_manus($id = '')
+    {
+        if (!is_admin()) { access_denied('ClickFuzz Web'); }
+        $id = (int) $id;
+        if (!$id) { redirect(admin_url('pitchsnap/websites')); }
+        $website  = $this->pitchsnap_model->get($id);
+        if (!$website) { show_404(); }
+        $lead_url = admin_url('pitchsnap/lead/' . (int) $website->lead_id);
+        if ($website->status !== 'failed') {
+            set_alert('warning', 'Manus resume is only available for failed websites.');
+            redirect($lead_url);
+        }
+        if ($website->provider !== 'manus' || empty($website->provider_project_id)) {
+            set_alert('danger', 'This website has no Manus task to resume. Use a full retry instead.');
+            redirect($lead_url);
+        }
+        if (!get_option('pitchsnap_manus_api_key')) {
+            set_alert('danger', 'Manus API key not configured.');
+            redirect($lead_url);
+        }
+        $reset = $this->pitchsnap_model->reset_manus_for_retry($id);
+        if (!$reset) {
+            set_alert('danger', 'Could not reset website for Manus resume. Please try again.');
+            redirect($lead_url);
+        }
+        log_activity('ClickFuzz Web: Manus task resumed (no new credits used) [Website ID: ' . $id . ']');
+        set_alert('success', 'Website #' . $id . ' resumed — click "Check for Completion" on the Generation tab to poll Manus.');
+        redirect(admin_url('pitchsnap/detail/' . $id) . '#tab-generation');
+    }
+
+    /**
+     * Fetch HTML from a caller-supplied Manus-hosted URL and finalize the website.
+     * Bypasses website.publish / website.status when Manus already published the site
+     * but the checkpoint was consumed before ClickFuzz could call the API.
+     */
+    public function inject_manus_url($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'message' => 'POST required.']); }
+
+        $id = (int) $id;
+        if (!$id) { return $this->_json(['success' => false, 'message' => 'Invalid website ID.']); }
+
+        $website = $this->pitchsnap_model->get($id);
+        if (!$website) { return $this->_json(['success' => false, 'message' => 'Website not found.']); }
+
+        $manus_url = trim($this->input->post('manus_url') ?? '');
+        if (!$manus_url || !filter_var($manus_url, FILTER_VALIDATE_URL)) {
+            return $this->_json(['success' => false, 'message' => 'A valid Manus URL is required.']);
+        }
+
+        if (!function_exists('clickfuzz_web_fetch_manus_html')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_cron_helper.php';
+        }
+
+        $fetch = clickfuzz_web_fetch_manus_html($manus_url);
+        if (!$fetch['success']) {
+            return $this->_json(['success' => false, 'message' => 'Fetch failed: ' . $fetch['error']]);
+        }
+
+        $html = $fetch['html'];
+        if (($pos = stripos($html, '<!doctype')) !== false && $pos > 0) {
+            $html = substr($html, $pos);
+        }
+
+        $static_error = clickfuzz_web_validate_manus_static($html);
+        if ($static_error) {
+            return $this->_json(['success' => false, 'message' => 'Not valid static HTML: ' . $static_error]);
+        }
+
+        $_color = '';
+        if (!empty($website->generation_prompt) &&
+            preg_match('/^Primary:\s*(#[0-9A-Fa-f]{3,6})\s*$/im', $website->generation_prompt, $_mc)) {
+            $_color = trim($_mc[1]);
+        }
+
+        $html      = clickfuzz_web_normalize_manus_html($html, $manus_url);
+        $finalized = clickfuzz_web_finalize_generated_html($html, $website, $_color);
+
+        if (!$finalized['success']) {
+            return $this->_json(['success' => false, 'message' => 'Finalize failed: ' . $finalized['error']]);
+        }
+
+        $this->pitchsnap_model->mark_generation_success(
+            $website->id,
+            ['result' => $finalized['html'], 'model' => null],
+            'manus',
+            $finalized['url'],
+            'manus:' . ($website->provider_project_id ?? '')
+        );
+        log_activity('ClickFuzz Web: Manus HTML injected from URL [Website ID: ' . $id . ', URL: ' . $manus_url . ']');
+        clickfuzz_web_notify_pending_admin_approvals($this);
+
+        return $this->_json(['success' => true, 'message' => 'Site imported successfully.']);
+    }
+
     public function delete_preview($id = '')
     {
         if (!is_admin()) { access_denied('ClickFuzz Web'); }

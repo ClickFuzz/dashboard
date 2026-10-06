@@ -92,6 +92,13 @@
                            onclick="return confirm('Create a new version for this lead?');">
                             <i class="fa fa-copy"></i> New Version
                         </a>
+                        <?php if (!empty($latest->provider) && $latest->provider === 'manus' && !empty($latest->provider_project_id)) { ?>
+                        <a href="<?php echo admin_url('pitchsnap/retry_manus/' . (int) $latest->id); ?>"
+                           class="btn btn-success mright5"
+                           onclick="return confirm('Resume the existing Manus task? No new credits will be used.');">
+                            <i class="fa fa-play"></i> Resume Manus Task
+                        </a>
+                        <?php } ?>
                         <?php if (!empty($latest->provider) && $latest->provider === 'manus' && get_option('pitchsnap_anthropic_api_key')) { ?>
                         <a href="<?php echo admin_url('pitchsnap/retry_anthropic/' . (int) $latest->id); ?>"
                            class="btn btn-warning"
@@ -101,7 +108,7 @@
                         <?php } ?>
 
                         <?php } elseif (in_array($s, ['pending_generation', 'generating', 'publishing'])) { ?>
-                        <p class="text-muted">
+                        <p class="text-muted" style="margin-bottom:8px;">
                             <i class="fa fa-spinner fa-spin"></i>
                             <?php
                             $msgs = [
@@ -112,6 +119,12 @@
                             echo $msgs[$s] ?? 'Processing...';
                             ?>
                         </p>
+                        <?php if (in_array($s, ['generating', 'publishing'])) { ?>
+                        <button class="btn btn-info btn-sm"
+                                onclick="ps_check_completion(<?php echo (int) $latest->id; ?>)">
+                            <i class="fa fa-refresh"></i> Check for Completion
+                        </button>
+                        <?php } ?>
 
                         <?php } elseif (in_array($s, ['review_required', 'approved', 'sent', 'viewed'])) { ?>
                         <a href="<?php echo admin_url('pitchsnap/regenerate/' . (int) $latest->id); ?>"
@@ -270,6 +283,52 @@
 </div>
 <?php init_tail(); ?>
 <script>
+function ps_check_completion(id) {
+    var btn = event.target;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Checking...';
+
+    $.ajax({
+        url: admin_url + 'pitchsnap/run_cron_now/' + id,
+        type: 'POST',
+        dataType: 'json',
+        timeout: 300000,
+        data: {<?php echo $this->security->get_csrf_token_name(); ?>: '<?php echo $this->security->get_csrf_hash(); ?>'},
+        success: function(resp) {
+            if (!resp.success) {
+                alert_float('danger', resp.message || 'Request failed.');
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fa fa-refresh"></i> Check for Completion';
+                return;
+            }
+            var s = resp.status;
+            if (s === 'review_required' || s === 'approved' || s === 'sent' || s === 'viewed') {
+                alert_float('success', 'Complete — ready for review!');
+            } else if (s === 'failed') {
+                alert_float('danger', 'Failed. Check the Activity log for details.');
+            } else if (s === 'generating' || s === 'publishing') {
+                alert_float('info', 'Still building — try again in a moment.');
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fa fa-refresh"></i> Check for Completion';
+                return;
+            } else {
+                alert_float('success', 'Done.');
+            }
+            setTimeout(function() { window.location.reload(); }, 1200);
+        },
+        error: function(xhr, status) {
+            if (status === 'timeout') {
+                alert_float('info', 'Still running — reloading to check status.');
+                setTimeout(function() { window.location.reload(); }, 1200);
+            } else {
+                alert_float('danger', 'Request failed. Please try again.');
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fa fa-refresh"></i> Check for Completion';
+            }
+        }
+    });
+}
+
 function ps_queue_generate(id) {
     var btn = event.target;
     btn.disabled = true;

@@ -298,6 +298,38 @@ $_types = [
            onclick="return confirm('Queue this site for generation now?');">
             <i class="fa fa-magic"></i> Generate Site
         </a>
+        <?php if (($redesign->status ?? '') === 'failed'): ?>
+        <?php if (!empty($redesign->provider) && $redesign->provider === 'manus' && !empty($redesign->provider_project_id)): ?>
+        &nbsp;
+        <a href="<?php echo admin_url('pitchsnap/retry_manus/' . $_rid); ?>"
+           class="btn btn-success btn-lg"
+           onclick="return confirm('Resume the existing Manus task? No new credits will be used.');">
+            <i class="fa fa-play"></i> Resume Manus Task
+        </a>
+        <?php endif; ?>
+        <?php if (!empty($redesign->provider) && $redesign->provider === 'manus' && get_option('pitchsnap_anthropic_api_key')): ?>
+        &nbsp;
+        <a href="<?php echo admin_url('pitchsnap/retry_anthropic/' . $_rid); ?>"
+           class="btn btn-warning btn-lg"
+           onclick="return confirm('Retry using Anthropic instead of Manus?');">
+            <i class="fa fa-refresh"></i> Retry with Anthropic
+        </a>
+        <?php endif; ?>
+        <?php if (!empty($redesign->provider) && $redesign->provider === 'manus'): ?>
+        <div style="margin-top:12px; max-width:520px;">
+            <div class="input-group">
+                <input type="url" id="ps-manus-inject-url-<?php echo $_rid; ?>"
+                       class="form-control" placeholder="Paste Manus published URL (e.g. https://…manus.space/…)">
+                <span class="input-group-btn">
+                    <button class="btn btn-default"
+                            onclick="psInjectManusUrl(<?php echo $_rid; ?>, '<?php echo addslashes(admin_url('pitchsnap/inject_manus_url/' . $_rid)); ?>')">
+                        <i class="fa fa-download"></i> Fetch HTML
+                    </button>
+                </span>
+            </div>
+        </div>
+        <?php endif; ?>
+        <?php endif; ?>
         <?php endif; ?>
         <?php if (!empty($_nd_media)): ?>
         <span class="text-muted" style="margin-left:12px;font-size:12px;">
@@ -358,9 +390,42 @@ $_types = [
             <i class="fa fa-refresh"></i> Check for Completion
         </button>
         <?php else: ?>
-        <button class="btn btn-success btn-lg" onclick="ps_queue_generate(<?php echo $_rid; ?>)">
+        <a href="<?php echo $_queue_url; ?>" class="btn btn-success btn-lg"
+           onclick="return confirm('Queue this site for generation now?');">
             <i class="fa fa-magic"></i> Generate Site
-        </button>
+        </a>
+        <?php if (($redesign->status ?? '') === 'failed'): ?>
+        <?php if (!empty($redesign->provider) && $redesign->provider === 'manus' && !empty($redesign->provider_project_id)): ?>
+        &nbsp;
+        <a href="<?php echo admin_url('pitchsnap/retry_manus/' . $_rid); ?>"
+           class="btn btn-success btn-lg"
+           onclick="return confirm('Resume the existing Manus task? No new credits will be used.');">
+            <i class="fa fa-play"></i> Resume Manus Task
+        </a>
+        <?php endif; ?>
+        <?php if (!empty($redesign->provider) && $redesign->provider === 'manus' && get_option('pitchsnap_anthropic_api_key')): ?>
+        &nbsp;
+        <a href="<?php echo admin_url('pitchsnap/retry_anthropic/' . $_rid); ?>"
+           class="btn btn-warning btn-lg"
+           onclick="return confirm('Retry using Anthropic instead of Manus?');">
+            <i class="fa fa-refresh"></i> Retry with Anthropic
+        </a>
+        <?php endif; ?>
+        <?php if (!empty($redesign->provider) && $redesign->provider === 'manus'): ?>
+        <div style="margin-top:12px; max-width:520px;">
+            <div class="input-group">
+                <input type="url" id="ps-manus-inject-url-<?php echo $_rid; ?>"
+                       class="form-control" placeholder="Paste Manus published URL (e.g. https://…manus.space/…)">
+                <span class="input-group-btn">
+                    <button class="btn btn-default"
+                            onclick="psInjectManusUrl(<?php echo $_rid; ?>, '<?php echo addslashes(admin_url('pitchsnap/inject_manus_url/' . $_rid)); ?>')">
+                        <i class="fa fa-download"></i> Fetch HTML
+                    </button>
+                </span>
+            </div>
+        </div>
+        <?php endif; ?>
+        <?php endif; ?>
         <?php endif; ?>
     </div>
 
@@ -662,6 +727,36 @@ $_types = [
                     btn.disabled  = false;
                     btn.innerHTML = orig;
                 }
+            }
+        });
+    };
+    // ── Inject HTML from a Manus-published URL (no-checkpoint recovery) ─────
+    window.psInjectManusUrl = function(id, endpoint) {
+        var input = document.getElementById('ps-manus-inject-url-' + id);
+        var url   = input ? input.value.trim() : '';
+        if (!url) { alert_float('danger', 'Paste the Manus published URL first.'); return; }
+
+        var btn = event.target;
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Fetching…';
+
+        var d = {}; d[csrfN] = csrf; d['manus_url'] = url;
+        $.ajax({
+            url: endpoint, type: 'POST', dataType: 'json', data: d, timeout: 120000,
+            success: function(r) {
+                if (r.success) {
+                    alert_float('success', 'Site imported — reloading.');
+                    setTimeout(function() { location.hash = '#tab-generation'; location.reload(); }, 1200);
+                } else {
+                    alert_float('danger', r.message || 'Import failed.');
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="fa fa-download"></i> Fetch HTML';
+                }
+            },
+            error: function() {
+                alert_float('danger', 'Request failed. Please try again.');
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fa fa-download"></i> Fetch HTML';
             }
         });
     };
