@@ -165,7 +165,7 @@ The Phase 5B DNS helper (`pitchsnap_dns_helper.php`) and verification UI are dep
 
 ## Current Production / Main Baseline
 
-As of 2026-09-10, `main` contains merge `37e4ea6` for the completed pages-publish/mobile-nav work. Main has local commits not yet pushed; `origin/main` remains at `23900a3`. No schema change was required for mobile navigation.
+As of 2026-10-13, `main` is at `69d8d93` (self-heal use_ai_images column fix). Recent additions: intake char-limit removal, AI-generated images checkbox + conditional prompt permission. Main has local commits not yet pushed to origin.
 
 Production is fully deployed from main. All workstream features are live:
 - **Forms system** (v25): GHL forms, field builder, form placements, submissions
@@ -332,6 +332,31 @@ The client-site managed-form implementation is deployed and manually validated f
 - Admin websites route: HTTP 200 with no PHP error signature.
 - Existing suites: Phase 1 42/42, Phase 2 51/51, Phase 3 76/76, Publish Foundation 67/67, Publishing Domains 103/103. Phase 4 currently reports one unrelated media-prompt failure; Phase 5 reports six unrelated page-publishing expectation failures. Neither failing suite exercises the new form code.
 - Manual browser validation passed on 2026-09-11, including modal presentation and fade behavior. The tested implementation was committed as `852b1ce` and merged into canonical `main`.
+
+---
+
+## Session History — 2026-10-13
+
+**Branch:** `claude/generation` | **Merged to main:** yes
+
+Three intake form / generation prompt changes, all committed and merged to main:
+
+### 1. Remove 2000-char limit on Additional Notes (intake form)
+- Removed `maxlength="2000"` from the `intake_custom_prompt` textarea in `views/intake_form.php`
+- Removed `substr($custom_prompt, 0, 2000)` truncation in `Pitchsnap_intake.php`
+- DB column is `TEXT` — already unlimited; no migration needed
+- Commit: `6dbb6cf`
+
+### 2. Allow AI-generated images — intake checkbox + conditional prompt permission
+- Added "Allow AI-generated images" checkbox (`use_ai_images`) to intake form
+- `Pitchsnap_intake.php` stores the flag; `pitchsnap.php` migration adds `use_ai_images TINYINT(1) DEFAULT 0`
+- When enabled, both the redesign path (`clickfuzz_web_append_intake_assets`) and the new-design path (`clickfuzz_web_build_nd_source_content`) append an AI imagery permission block to the prompt, overriding the default CSS-only fallback
+- Commit: `8cf4dc7`
+
+### 3. Fix: self-heal `use_ai_images` column on first intake submission
+- The DB migration in `pitchsnap.php` only fires on admin page loads; the intake form is a public endpoint so the column was never created on first use
+- Fixed by adding an inline `field_exists` + `ALTER TABLE` guard in `Pitchsnap_intake.php` — column is auto-created on first submission, skipped thereafter
+- Commit: `69d8d93`
 
 ---
 
