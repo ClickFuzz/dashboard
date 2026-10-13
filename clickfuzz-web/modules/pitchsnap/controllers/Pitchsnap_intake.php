@@ -310,7 +310,7 @@ class Pitchsnap_intake extends CI_Controller
         // Custom prompt (always stored in column)
         $custom_prompt = trim($post['intake_custom_prompt'] ?? '');
         if ($custom_prompt !== '') {
-            $upload_update['intake_custom_prompt'] = substr($custom_prompt, 0, 2000);
+            $upload_update['intake_custom_prompt'] = $custom_prompt;
         }
 
         if (!empty($upload_update)) {

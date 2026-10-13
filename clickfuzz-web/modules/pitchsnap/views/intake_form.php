@@ -193,7 +193,7 @@
 
             <div class="field">
                 <label for="ps_custom_prompt">Additional Notes <span class="optional">(optional)</span></label>
-                <textarea id="ps_custom_prompt" name="intake_custom_prompt" maxlength="2000" placeholder="Anything specific you'd like — color preferences, sections to include, things to avoid…"></textarea>
+                <textarea id="ps_custom_prompt" name="intake_custom_prompt" placeholder="Anything specific you'd like — color preferences, sections to include, things to avoid…"></textarea>
             </div>
 
             <input type="hidden" name="source" value="Meta / Free HVAC Redesign">
