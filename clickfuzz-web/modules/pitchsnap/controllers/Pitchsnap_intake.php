@@ -313,6 +313,8 @@ class Pitchsnap_intake extends CI_Controller
             $upload_update['intake_custom_prompt'] = $custom_prompt;
         }
 
+        $upload_update['use_ai_images'] = !empty($post['use_ai_images']) ? 1 : 0;
+
         if (!empty($upload_update)) {
             $this->pitchsnap_model->update($website_id, $upload_update);
         }

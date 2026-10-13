@@ -2062,6 +2062,15 @@ function clickfuzz_web_append_intake_assets($rendered, $website)
             . trim($website->intake_custom_prompt);
     }
 
+    if (!empty($website->use_ai_images)) {
+        $sections[] = "AI IMAGERY — CLIENT OPTED IN\n"
+            . "The client has opted to allow AI-generated images. This overrides the default 'CSS-only' fallback for image slots.\n"
+            . "Where supplied business imagery does not cover a section's image needs, you may use contextually appropriate image URLs from a reliable CDN "
+            . "(e.g. https://images.unsplash.com with a relevant search term for the business type and vertical).\n"
+            . "Prefer real supplied images first. Use AI/stock imagery only to supplement gaps — never to replace authentic business photos that are already provided.\n"
+            . "Do not fabricate people, specific team members, or identifiable business premises.";
+    }
+
     if (empty($sections)) {
         return $rendered;
     }
