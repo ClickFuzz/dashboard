@@ -313,6 +313,10 @@ class Pitchsnap_intake extends CI_Controller
             $upload_update['intake_custom_prompt'] = $custom_prompt;
         }
 
+        $_t = db_prefix() . 'pitchsnap_redesigns';
+        if (!$this->db->field_exists('use_ai_images', $_t)) {
+            $this->db->query("ALTER TABLE `{$_t}` ADD COLUMN `use_ai_images` TINYINT(1) NOT NULL DEFAULT 0");
+        }
         $upload_update['use_ai_images'] = !empty($post['use_ai_images']) ? 1 : 0;
 
         if (!empty($upload_update)) {
