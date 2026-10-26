@@ -218,6 +218,34 @@ Custom domains come later.
 - Apex requires BOTH `A @ → 104.152.168.38` AND `CNAME www → sites.clickfuzz.com` — both are required, not optional
 - Existing MX/TXT/email records must remain untouched
 
+### Worker-to-Origin Security Hardening (complete 2026-10-26, merged to main)
+
+**Cloudflare Worker** (`cloudflare/workers/clickfuzz-site-router.js`):
+- Versioned Worker source now in git (was dashboard-only)
+- Fail-closed: returns 503 if `CFZ_ORIGIN_SECRET` binding is absent or empty
+- Strips any client-supplied `X-CFZ-Origin-Secret` before setting Worker-controlled value
+- Rollback copy: `clickfuzz-site-router-v0.js`
+
+**PHP Runtime** (`modules/pitchsnap/hosted-runtime/index.php`):
+- `APP_SECRETS_PATH` — out-of-webroot secrets file (`/home/xqsfhrlj/runtime-secrets.php`)
+- Direct-origin bypass guard: non-`sites.clickfuzz.com` Host headers rejected with 403 before any DB lookup
+- `hash_equals()` secret validation against `X-CFZ-Origin-Secret` Worker header
+- `mysqli_report(MYSQLI_REPORT_OFF)` — defensive fix for PHP 8.1+ strict mysqli exception mode
+- `runtime-config.php` HTTP access blocked via `.htaccess` `<Files>` deny rule
+- Rollback copy: `index-v0.php`
+
+**Server-side secrets** (not in git):
+- `CFZ_ORIGIN_SECRET` binding configured in Cloudflare Worker settings
+- `/home/xqsfhrlj/runtime-secrets.php` — outside `public_html`, not web-accessible
+
+**Verification tests passed** (2026-10-26):
+- `www.eddmautofill.com/` → 200 (legitimate customer site via Worker)
+- `labelstudio.clickfuzz.com/` → 404 (unknown hostname)
+- Direct origin, no secret → 403
+- Direct origin, wrong secret → 403
+
+---
+
 ## In Progress
 
 Nothing — Phase 5C apex API integration complete. Ready for deploy + test.
@@ -264,3 +292,4 @@ Nothing — Phase 5C apex API integration complete. Ready for deploy + test.
 - 2026-08-28: Website Details UI Phase 1 (957c37a): tab_website.php removed; tab_pages.php and tab_media.php extracted; admin_detail.php restructured to Overview/Pages/Media/Customer/Settings; canonical $is_published propagated from controller.
 - 2026-08-28: Website Details UI Phase 2 (bb6fbff): Settings top-level tab with Publishing/Integrations/Activity sub-sections. Phase 3 Overview cleanup deferred. Global ClickFuzz Web Settings redesign out of scope.
 - 2026-08-29: Phase 5C apex API integration: new pitchsnap_apex_helper.php (HTTPS API, no SSH); DB v19 (apex_status column + pitchsnap_apex_api_token option); apex provision in save_custom_domain, best-effort removal in remove_custom_domain; cron Phase 6 polls pending apex domains; DNS helper IP updated to 164.90.255.122; Publishing tab status table expanded to DNS/SSL/Cloudflare with combined-state vocabulary; apex API token field added to Settings.
+- 2026-10-26: Worker-to-origin security hardening (Phase 1): Worker source versioned in git, CFZ_ORIGIN_SECRET shared secret, direct-origin bypass guard, runtime-config.php HTTP access denied, mysqli_report REPORT_OFF defensive fix. All 4 verification tests pass. Rollback copies: index-v0.php, clickfuzz-site-router-v0.js, .htaccess-v0.

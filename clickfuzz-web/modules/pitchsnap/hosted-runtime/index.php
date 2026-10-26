@@ -11,6 +11,7 @@ error_reporting(0);
 
 define('SITES_BASE_DIR',   '/home/xqsfhrlj/domains/sites.clickfuzz.com/public_html/sites/');
 define('APP_CONFIG_PATH',  '/home/xqsfhrlj/domains/sites.clickfuzz.com/public_html/runtime-config.php');
+define('APP_SECRETS_PATH', '/home/xqsfhrlj/runtime-secrets.php');
 define('DB_DOMAINS_TABLE', 'tblpitchsnap_site_domains');
 define('DB_SITES_TABLE',   'tblpitchsnap_sites');
 define('RUNTIME_OWN_HOST', 'sites.clickfuzz.com');
@@ -36,6 +37,18 @@ function abort(int $code): void
     exit;
 }
 
+// ── Config ────────────────────────────────────────────────────────────────────
+
+$cfg     = @file_get_contents(APP_CONFIG_PATH);
+$secrets = @file_get_contents(APP_SECRETS_PATH);
+if ($cfg === false || $secrets === false) { abort(500); }
+
+function cfg_const(string $raw, string $name): ?string
+{
+    preg_match("/define\('" . preg_quote($name, '/') . "',\s*'([^']*)'\)/", $raw, $m);
+    return isset($m[1]) ? $m[1] : null;
+}
+
 // ── 1. Hostname normalization and validation ───────────────────────────────────
 
 $raw_host = $_SERVER['HTTP_HOST'] ?? '';
@@ -45,9 +58,23 @@ $host     = rtrim($host, '.');                             // strip trailing dot
 
 if ($host === '') { abort(400); }
 
+// All traffic must arrive through the Cloudflare Worker.
+// Direct origin requests with any non-runtime Host header bypass the Worker entirely
+// and are rejected here before any DB lookup or content access.
+if ($host !== RUNTIME_OWN_HOST) { abort(403); }
+
 // The runtime's own infrastructure hostname has no customer mapping unless the
 // Cloudflare Worker is proxying a custom-domain request through it.
 if ($host === RUNTIME_OWN_HOST) {
+    // Reject requests that lack a valid Worker-to-origin secret.
+    // Prevents direct origin access and forged X-ClickFuzz-Host routing headers.
+    $expected = cfg_const($secrets, 'CFZ_ORIGIN_SECRET') ?? '';
+    $provided = (string) ($_SERVER['HTTP_X_CFZ_ORIGIN_SECRET'] ?? '');
+    if ($expected === '' || !hash_equals($expected, $provided)) {
+        abort(403);
+    }
+    unset($expected, $provided);
+
     // Only trust X-ClickFuzz-Host when the actual incoming host is sites.clickfuzz.com
     // (i.e. the Worker path). Apply identical normalization to the override value.
     $override = strtolower($_SERVER['HTTP_X_CLICKFUZZ_HOST'] ?? '');
@@ -65,15 +92,6 @@ if (!preg_match('/^(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/', $ho
 
 // ── 2. DB connection ──────────────────────────────────────────────────────────
 
-$cfg = @file_get_contents(APP_CONFIG_PATH);
-if ($cfg === false) { abort(500); }
-
-function cfg_const(string $raw, string $name): ?string
-{
-    preg_match("/define\('" . preg_quote($name, '/') . "',\s*'([^']*)'\)/", $raw, $m);
-    return isset($m[1]) ? $m[1] : null;
-}
-
 $db_host = cfg_const($cfg, 'APP_DB_HOSTNAME');
 $db_user = cfg_const($cfg, 'APP_DB_USERNAME');
 $db_pass = cfg_const($cfg, 'APP_DB_PASSWORD') ?? '';
@@ -81,6 +99,9 @@ $db_name = cfg_const($cfg, 'APP_DB_NAME');
 
 if (!$db_host || !$db_user || !$db_name) { abort(500); }
 
+// PHP 8.1+ defaults mysqli to REPORT_ERROR|REPORT_STRICT, causing uncaught exceptions
+// instead of returning false. REPORT_OFF restores the old behavior so existing checks work.
+mysqli_report(MYSQLI_REPORT_OFF);
 $db = @new mysqli($db_host, $db_user, $db_pass, $db_name);
 if ($db->connect_error) { abort(500); }
 $db->set_charset('utf8mb4');
