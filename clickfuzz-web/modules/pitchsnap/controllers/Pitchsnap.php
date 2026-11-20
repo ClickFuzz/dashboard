@@ -282,36 +282,25 @@ class Pitchsnap extends AdminController
             set_alert('danger', 'Invalid lead ID.');
             redirect(admin_url('pitchsnap/websites'));
         }
-        // Remove custom domains (Cloudflare + VPS) before deleting DB records
-        $lead_sites = $this->pitchsnap_model->get_sites_for_lead($lead_id);
-        foreach ($lead_sites as $ls) {
-            $domain = $this->pitchsnap_model->get_custom_domain_for_site((int) $ls->id);
-            if (!$domain) { continue; }
-            if (!empty($domain->cf_hostname_id)) {
-                if (!function_exists('clickfuzz_web_cf_delete_hostname')) {
-                    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_cloudflare_helper.php';
-                }
-                clickfuzz_web_cf_delete_hostname($domain->cf_hostname_id);
-            }
-            if (!empty($domain->hostname)) {
-                if (!function_exists('clickfuzz_web_hostname_is_apex')) {
-                    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_dns_helper.php';
-                }
-                if (clickfuzz_web_hostname_is_apex($domain->hostname)) {
-                    if (!function_exists('clickfuzz_web_apex_remove')) {
-                        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_apex_helper.php';
-                    }
-                    clickfuzz_web_apex_remove($domain->hostname);
-                }
-            }
+
+        $result = $this->pitchsnap_model->delete_lead_profile($lead_id);
+
+        if (!$result['deleted']) {
+            set_alert('warning', 'No website profile found for this lead, or it was already removed.');
+            redirect(admin_url('pitchsnap/websites'));
         }
 
-        $deleted = $this->pitchsnap_model->delete_lead_profile($lead_id);
-        if ($deleted) {
-            set_alert('success', 'Website profile deleted. The lead remains in Perfex.');
+        if (!empty($result['ftp_warnings'])) {
+            $paths = implode(', ', $result['ftp_warnings']);
+            set_alert('warning',
+                'Website data deleted, but the published site could not be removed from the remote server automatically. ' .
+                'Please log in to the hosting server and manually delete the following director' .
+                (count($result['ftp_warnings']) === 1 ? 'y' : 'ies') . ': ' . $paths
+            );
         } else {
-            set_alert('warning', 'No website profile found for this lead, or it was already removed.');
+            set_alert('success', 'All ClickFuzz Web data deleted. The lead record remains in Perfex.');
         }
+
         redirect(admin_url('pitchsnap/websites'));
     }
 

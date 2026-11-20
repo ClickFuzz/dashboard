@@ -1108,17 +1108,20 @@ class Pitchsnap_model extends App_Model
     {
         $lead_id = (int) $lead_id;
         if (!$lead_id) {
-            return false;
+            return ['deleted' => false, 'ftp_warnings' => []];
         }
 
         $redesigns = $this->db->where('lead_id', $lead_id)->get($this->table)->result();
         if (empty($redesigns)) {
-            return false;
+            return ['deleted' => false, 'ftp_warnings' => []];
         }
 
         $redesign_ids = array_map(function ($r) { return (int) $r->id; }, $redesigns);
+        $ftp_warnings = [];
 
-        // Remove preview files from disk
+        // ----------------------------------------------------------------
+        // Preview files from disk
+        // ----------------------------------------------------------------
         $base_dir  = dirname(FCPATH) . '/previews';
         $real_base = realpath($base_dir);
         foreach ($redesigns as $r) {
@@ -1126,74 +1129,185 @@ class Pitchsnap_model extends App_Model
                 continue;
             }
             $preview_dir = $base_dir . '/' . $r->preview_token;
-            if (!is_dir($preview_dir)) {
-                continue;
-            }
+            if (!is_dir($preview_dir)) { continue; }
             $real_dir = realpath($preview_dir);
             if ($real_base && $real_dir && strpos($real_dir . '/', $real_base . '/') === 0) {
-                foreach (@scandir($preview_dir) ?: [] as $entry) {
-                    if ($entry === '.' || $entry === '..') continue;
-                    @unlink($preview_dir . '/' . $entry);
-                }
-                @rmdir($preview_dir);
+                $this->_rmdir_recursive($preview_dir);
             }
         }
 
-        // Delete conversations
+        // ----------------------------------------------------------------
+        // Conversations
+        // ----------------------------------------------------------------
         $conv_table = db_prefix() . 'pitchsnap_conversations';
         if ($this->db->table_exists($conv_table)) {
             $this->db->where_in('redesign_id', $redesign_ids)->delete($conv_table);
         }
 
-        // Collect site records for this lead's redesigns
+        // ----------------------------------------------------------------
+        // New Design media: delete physical files for originals, then all records
+        // ----------------------------------------------------------------
+        if ($this->db->table_exists($this->nd_media_table)) {
+            $nd_originals = $this->db
+                ->where_in('redesign_id', $redesign_ids)
+                ->where('source_media_id IS NULL', null, false)
+                ->get($this->nd_media_table)->result();
+            if (!empty($nd_originals)) {
+                if (!function_exists('clickfuzz_web_nd_delete_files')) {
+                    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_new_design_helper.php';
+                }
+                foreach ($nd_originals as $ndm) {
+                    clickfuzz_web_nd_delete_files($ndm);
+                }
+            }
+            $this->db->where_in('redesign_id', $redesign_ids)->delete($this->nd_media_table);
+        }
+
+        // ----------------------------------------------------------------
+        // Site-scoped data
+        // ----------------------------------------------------------------
         $sites    = $this->db->where_in('source_website_id', $redesign_ids)->get($this->site_table)->result();
         $site_ids = array_map(function ($s) { return (int) $s->id; }, $sites);
 
-        // Remove published site directories from disk
-        $sites_base      = dirname(FCPATH) . '/sites';
-        $real_sites_base = realpath($sites_base);
-        foreach ($sites as $s) {
-            $domain = $s->domain ?? '';
-            $after  = strstr($domain, '/sites/');
-            if (!$after) { continue; }
-            $slug = ltrim($after, '/sites/');
-            if (!$slug || !preg_match('/^[a-z0-9\-]+$/', $slug)) { continue; }
-            $site_dir = $sites_base . '/' . $slug;
-            if (!is_dir($site_dir)) { continue; }
-            $real_dir = realpath($site_dir);
-            if ($real_sites_base && $real_dir && strpos($real_dir . '/', $real_sites_base . '/') === 0) {
-                foreach (@scandir($site_dir) ?: [] as $entry) {
-                    if ($entry === '.' || $entry === '..') { continue; }
-                    @unlink($site_dir . '/' . $entry);
-                }
-                @rmdir($site_dir);
-            }
-        }
-
-        // Delete agreements
-        if (!empty($site_ids) && $this->db->table_exists($this->agreement_table)) {
-            $this->db->where_in('site_id', $site_ids)->delete($this->agreement_table);
-        }
-
-        // Clean up external services (CF, apex DNS) then delete domain records
-        if (!empty($site_ids) && $this->db->table_exists($this->domain_table)) {
-            $domains = $this->db->where_in('site_id', $site_ids)->get($this->domain_table)->result();
-            foreach ($domains as $d) {
-                $this->_cleanup_domain_external($d);
-            }
-            $this->db->where_in('site_id', $site_ids)->delete($this->domain_table);
-        }
-
-        // Delete sites
         if (!empty($site_ids)) {
+
+            // Pages: collect IDs first (page_media junction needs them)
+            $page_ids = [];
+            if ($this->db->table_exists($this->pages_table)) {
+                $pages    = $this->db->select('id')->where_in('site_id', $site_ids)->get($this->pages_table)->result();
+                $page_ids = array_map(function ($p) { return (int) $p->id; }, $pages);
+            }
+
+            if (!empty($page_ids) && $this->db->table_exists($this->page_media_table)) {
+                $this->db->where_in('page_id', $page_ids)->delete($this->page_media_table);
+            }
+
+            if ($this->db->table_exists($this->page_generations_table)) {
+                $this->db->where_in('site_id', $site_ids)->delete($this->page_generations_table);
+            }
+
+            if ($this->db->table_exists($this->pages_table)) {
+                $this->db->where_in('site_id', $site_ids)->delete($this->pages_table);
+            }
+
+            // Site media: delete physical files, then DB records, then dir
+            if ($this->db->table_exists($this->media_table)) {
+                if (!function_exists('clickfuzz_web_delete_media_file')) {
+                    require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_media_helper.php';
+                }
+                $media_rows = $this->db->where_in('site_id', $site_ids)->get($this->media_table)->result();
+                foreach ($media_rows as $mr) {
+                    clickfuzz_web_delete_media_file($mr->site_id, $mr->filename);
+                }
+                $this->db->where_in('site_id', $site_ids)->delete($this->media_table);
+            }
+            foreach ($site_ids as $sid) {
+                $media_dir = FCPATH . 'uploads/pitchsnap/media/' . (int) $sid;
+                if (is_dir($media_dir)) { $this->_rmdir_recursive($media_dir); }
+            }
+
+            // Onboarding documents
+            foreach ($site_ids as $sid) {
+                $ob_dir = FCPATH . 'uploads/pitchsnap/onboarding/' . (int) $sid;
+                if (is_dir($ob_dir)) { $this->_rmdir_recursive($ob_dir); }
+            }
+
+            // Forms: collect form IDs before deleting placements
+            $form_ids = [];
+            if ($this->db->table_exists($this->forms_table)) {
+                $forms    = $this->db->select('id')->where_in('site_id', $site_ids)->get($this->forms_table)->result();
+                $form_ids = array_map(function ($f) { return (int) $f->id; }, $forms);
+            }
+            if (!empty($form_ids) && $this->db->table_exists($this->placements_table)) {
+                $this->db->where_in('form_id', $form_ids)->delete($this->placements_table);
+            }
+            if ($this->db->table_exists($this->submissions_table)) {
+                $this->db->where_in('site_id', $site_ids)->delete($this->submissions_table);
+            }
+            if ($this->db->table_exists($this->forms_table)) {
+                $this->db->where_in('site_id', $site_ids)->delete($this->forms_table);
+            }
+
+            // GHL destinations, locations, sync log
+            if ($this->db->table_exists($this->destinations_table)) {
+                $this->db->where_in('site_id', $site_ids)->delete($this->destinations_table);
+            }
+            $ghl_locations_table = db_prefix() . 'pitchsnap_ghl_locations';
+            if ($this->db->table_exists($ghl_locations_table)) {
+                $this->db->where_in('site_id', $site_ids)->delete($ghl_locations_table);
+            }
+            $ghl_sync_table = db_prefix() . 'pitchsnap_ghl_account_sync_log';
+            if ($this->db->table_exists($ghl_sync_table)) {
+                $this->db->where_in('site_id', $site_ids)->delete($ghl_sync_table);
+            }
+
+            // Site data, onboarding links, menus
+            if ($this->db->table_exists($this->site_data_table)) {
+                $this->db->where_in('site_id', $site_ids)->delete($this->site_data_table);
+            }
+            if ($this->db->table_exists($this->onboarding_links_table)) {
+                $this->db->where_in('site_id', $site_ids)->delete($this->onboarding_links_table);
+            }
+            $menus_table = db_prefix() . 'pitchsnap_menus';
+            if ($this->db->table_exists($menus_table)) {
+                $this->db->where_in('site_id', $site_ids)->delete($menus_table);
+            }
+
+            // Agreements
+            if ($this->db->table_exists($this->agreement_table)) {
+                $this->db->where_in('site_id', $site_ids)->delete($this->agreement_table);
+            }
+
+            // Custom domains: external cleanup (Cloudflare + apex DNS), then DB rows
+            if ($this->db->table_exists($this->domain_table)) {
+                $domains = $this->db->where_in('site_id', $site_ids)->get($this->domain_table)->result();
+                foreach ($domains as $d) {
+                    $this->_cleanup_domain_external($d);
+                }
+                $this->db->where_in('site_id', $site_ids)->delete($this->domain_table);
+            }
+
+            // Published site directories: local then remote (FTP)
+            $sites_base      = dirname(FCPATH) . '/sites';
+            $real_sites_base = realpath($sites_base);
+
+            if (!function_exists('clickfuzz_web_remote_delete_site')) {
+                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
+            }
+
+            foreach ($sites as $s) {
+                $domain = $s->domain ?? '';
+                $after  = strstr($domain, '/sites/');
+                $slug   = $after ? ltrim(substr($after, strlen('/sites/')), '/') : '';
+                if (!$slug || !preg_match('/^[a-z0-9\-]+$/', $slug)) { continue; }
+
+                // Local site directory
+                $site_dir = $sites_base . '/' . $slug;
+                if (is_dir($site_dir)) {
+                    $real_dir = realpath($site_dir);
+                    if ($real_sites_base && $real_dir && strpos($real_dir . '/', $real_sites_base . '/') === 0) {
+                        $this->_rmdir_recursive($site_dir);
+                    }
+                }
+
+                // Remote site directory via FTP
+                $ftp_result = clickfuzz_web_remote_delete_site($slug);
+                if (!$ftp_result['success'] && !empty($ftp_result['remote_path'])) {
+                    $ftp_warnings[] = $ftp_result['remote_path'];
+                }
+            }
+
+            // Sites table
             $this->db->where_in('id', $site_ids)->delete($this->site_table);
         }
 
-        // Delete all redesign records for this lead
+        // ----------------------------------------------------------------
+        // Redesign records
+        // ----------------------------------------------------------------
         $this->db->where('lead_id', $lead_id)->delete($this->table);
 
         log_activity('PitchSnap: Website profile deleted [Lead ID: ' . $lead_id . ', Versions: ' . count($redesign_ids) . ']');
-        return true;
+        return ['deleted' => true, 'ftp_warnings' => $ftp_warnings];
     }
 
     private function _cleanup_domain_external($domain)
@@ -1215,6 +1329,26 @@ class Pitchsnap_model extends App_Model
                 clickfuzz_web_apex_remove($domain->hostname);
             }
         }
+    }
+
+    /**
+     * Recursively delete a local directory and all its contents.
+     * Performs a realpath safety check before removing anything.
+     */
+    private function _rmdir_recursive(string $dir): void
+    {
+        $real = realpath($dir);
+        if (!$real || !is_dir($real)) { return; }
+        foreach (@scandir($real) ?: [] as $entry) {
+            if ($entry === '.' || $entry === '..') { continue; }
+            $path = $real . DIRECTORY_SEPARATOR . $entry;
+            if (is_dir($path)) {
+                $this->_rmdir_recursive($path);
+            } else {
+                @unlink($path);
+            }
+        }
+        @rmdir($real);
     }
 
     public function get_sites_for_lead($lead_id)
