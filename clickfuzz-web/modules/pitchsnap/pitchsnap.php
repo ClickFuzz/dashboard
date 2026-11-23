@@ -1834,6 +1834,7 @@ function clickfuzz_web_db_upgrade()
             'intake_image_paths'       => "ALTER TABLE `{$t51}` ADD COLUMN `intake_image_paths` TEXT DEFAULT NULL",
             'intake_inspiration_paths' => "ALTER TABLE `{$t51}` ADD COLUMN `intake_inspiration_paths` TEXT DEFAULT NULL",
             'intake_custom_prompt'     => "ALTER TABLE `{$t51}` ADD COLUMN `intake_custom_prompt` TEXT DEFAULT NULL",
+            'use_ai_images'            => "ALTER TABLE `{$t51}` ADD COLUMN `use_ai_images` TINYINT(1) NOT NULL DEFAULT 0",
         ];
         foreach ($v51_legacy_cols as $col => $sql) {
             if (!$CI->db->field_exists($col, $t51)) {

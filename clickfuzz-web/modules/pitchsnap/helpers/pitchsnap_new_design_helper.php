@@ -477,6 +477,18 @@ function clickfuzz_web_build_nd_source_content($website, array $media, $lead = n
         }
     }
 
+    if (!empty($website->use_ai_images)) {
+        $lines[] = '';
+        $lines[] = '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━';
+        $lines[] = 'AI IMAGERY — CLIENT OPTED IN';
+        $lines[] = '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━';
+        $lines[] = 'The client has opted to allow AI-generated images. This overrides the default \'CSS-only\' fallback for image slots.';
+        $lines[] = 'Where supplied imagery does not cover a section\'s image needs, you may use contextually appropriate image URLs from a reliable CDN';
+        $lines[] = '(e.g. https://images.unsplash.com with a relevant search term for the business type and vertical).';
+        $lines[] = 'Prefer real supplied images first. Use AI/stock imagery only to supplement gaps — never to replace authentic business photos already provided.';
+        $lines[] = 'Do not fabricate people, specific team members, or identifiable business premises.';
+    }
+
     return implode("\n", $lines);
 }
 

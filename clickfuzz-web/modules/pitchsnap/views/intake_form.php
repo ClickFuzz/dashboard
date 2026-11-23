@@ -193,7 +193,15 @@
 
             <div class="field">
                 <label for="ps_custom_prompt">Additional Notes <span class="optional">(optional)</span></label>
-                <textarea id="ps_custom_prompt" name="intake_custom_prompt" maxlength="2000" placeholder="Anything specific you'd like — color preferences, sections to include, things to avoid…"></textarea>
+                <textarea id="ps_custom_prompt" name="intake_custom_prompt" placeholder="Anything specific you'd like — color preferences, sections to include, things to avoid…"></textarea>
+            </div>
+
+            <div class="field field-checkbox">
+                <label class="checkbox-label">
+                    <input type="checkbox" name="use_ai_images" value="1">
+                    <span>Allow AI-generated images</span>
+                </label>
+                <div class="file-hint">When checked, the AI may supplement your supplied photos with AI-generated imagery where needed</div>
             </div>
 
             <input type="hidden" name="source" value="Meta / Free HVAC Redesign">
