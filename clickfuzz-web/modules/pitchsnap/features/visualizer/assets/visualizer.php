@@ -269,7 +269,7 @@ defined('BASEPATH') or exit('No direct script access allowed');
 
         if (uploadCount >= MAX_UPLOADS) {
             var lim = el('p', { id: 'cf-viz-limit-msg' });
-            lim.textContent = 'You've reached the 4-photo limit for this session.';
+            lim.textContent = "You've reached the 4-photo limit for this session.";
             overlay.appendChild(lim);
             return;
         }
