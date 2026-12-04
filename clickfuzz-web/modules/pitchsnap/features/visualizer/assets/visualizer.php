@@ -24,21 +24,10 @@ defined('BASEPATH') or exit('No direct script access allowed');
     var uploadCount = 0;
     try { uploadCount = parseInt(localStorage.getItem('cf_viz_uploads') || '0', 10) || 0; } catch (e) {}
 
-    // ─── Magenta-mask test state ───────────────────────────────────────────
-    var magentaMode   = false;
-    var mgOrigData    = null;   // ImageData of original photo
-    var mgMaskData    = null;   // Float32Array [0..1] magenta-derived mask
-    var mgShadingData = null;   // Float32Array shading factors
-    var mgW = 0, mgH = 0;
-    var mgOrigOk = false, mgMarkOk = false;
-    var mgMarkImg = null;       // Image element for the marked photo
-
     // ─── DOM refs ─────────────────────────────────────────────────────────
     var rootEl, canvas, ctx;
     var hSlider, sSlider, vSlider, hexInput, swatchEl;
     var photoInner, uploadOverlay, statusOverlay, retryBtn, newPhotoBtn;
-    var magentaToggle, mgPanel, mgOrigStatus, mgMarkStatus, mgErrorMsg;
-    var mgOrigInput, mgMarkInput;
 
     // ─── Init ─────────────────────────────────────────────────────────────
     function init() {
@@ -106,12 +95,6 @@ defined('BASEPATH') or exit('No direct script access allowed');
             '#cf-viz-photo-inner canvas{position:absolute;inset:0;width:100%;height:100%;',
             'object-fit:contain;display:none;}',
 
-            /* ── New image row (below photo) ── */
-            '#cf-viz-actions{display:none;padding:8px 12px;border-top:1px solid #e2e8f0;}',
-            '#cf-viz-new-photo-btn{background:none;border:none;padding:0;color:#0062cc;',
-            'font-size:13px;cursor:pointer;text-decoration:underline;text-underline-offset:2px;}',
-            '#cf-viz-new-photo-btn:hover{color:#0050a8;}',
-
             /* ── Color swatch ── */
             '#cf-viz-swatch-row{display:flex;align-items:center;gap:10px;margin-bottom:16px;}',
             '#cf-viz-swatch{width:36px;height:36px;border-radius:6px;border:1px solid rgba(0,0,0,.12);',
@@ -154,30 +137,11 @@ defined('BASEPATH') or exit('No direct script access allowed');
             /* ── Disclaimer ── */
             '#cf-viz-disclaimer{margin-top:12px;font-size:11px;color:#718096;line-height:1.5;}',
 
-            /* ── Debug panels ── */
-            '#cf-viz-debug{margin-top:16px;border-top:1px solid #e2e8f0;padding-top:12px;}',
-            '#cf-viz-debug-title{font-size:11px;font-weight:700;color:#718096;text-transform:uppercase;',
-            'letter-spacing:.5px;margin-bottom:8px;}',
-            '#cf-viz-debug-panels{display:flex;gap:8px;flex-wrap:wrap;}',
-            '.cf-viz-debug-panel{flex:1 1 200px;min-width:0;}',
-            '.cf-viz-debug-label{font-size:10px;font-weight:600;color:#718096;text-transform:uppercase;',
-            'letter-spacing:.4px;margin-bottom:4px;}',
-            '.cf-viz-debug-panel img{width:100%;height:auto;display:block;border-radius:4px;',
-            'border:1px solid #e2e8f0;}',
-
-            /* ── Magenta test mode ── */
-            '#cf-viz-mg-toggle-row{margin-top:10px;display:flex;align-items:center;gap:7px;cursor:pointer;user-select:none;}',
-            '#cf-viz-mg-toggle-row input[type=checkbox]{margin:0;cursor:pointer;width:14px;height:14px;}',
-            '#cf-viz-mg-toggle-row label{font-size:11px;font-weight:600;color:#4a5568;text-transform:uppercase;letter-spacing:.5px;cursor:pointer;}',
-            '#cf-viz-mg-panel{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;background:#f9fafb;z-index:2;}',
-            '#cf-viz-mg-panel .cf-viz-mg-slots{display:flex;gap:16px;flex-wrap:wrap;justify-content:center;width:100%;}',
-            '.cf-viz-mg-slot{flex:1 1 180px;min-width:160px;max-width:240px;display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px 12px;border:2px dashed #c0c8d0;border-radius:10px;background:#fff;}',
-            '.cf-viz-mg-slot-label{font-size:12px;font-weight:600;color:#4a5568;text-align:center;line-height:1.4;}',
-            '.cf-viz-mg-btn{padding:8px 18px;border-radius:7px;border:1px solid #c0c8d0;background:#fff;color:#2d3748;font-size:13px;font-weight:600;cursor:pointer;transition:background .15s;}',
-            '.cf-viz-mg-btn:hover{background:#f0f4ff;}',
-            '.cf-viz-mg-status{font-size:11px;color:#38a169;font-weight:600;min-height:16px;text-align:center;}',
-            '.cf-viz-mg-status.error{color:#c0392b;}',
-            '#cf-viz-mg-error{font-size:12px;color:#c0392b;text-align:center;min-height:16px;line-height:1.4;max-width:360px;}',
+            /* ── Upload new image button (sidebar) ── */
+            '#cf-viz-new-photo-btn{display:none;width:100%;margin-top:14px;padding:9px 16px;',
+            'background:#fff;color:#2d3748;border:1px solid #c0c8d0;border-radius:8px;',
+            'font-size:13px;font-weight:600;cursor:pointer;transition:background .15s;}',
+            '#cf-viz-new-photo-btn:hover{background:#f5f7fa;}',
         ].join('');
         (document.head || document.body).appendChild(s);
     }
@@ -242,15 +206,10 @@ defined('BASEPATH') or exit('No direct script access allowed');
         disc.textContent = "Preview colors are approximate. We'll help you match your favorite shade to an available paint color.";
         pickerPanel.appendChild(disc);
 
-        // Magenta test mode toggle
-        var mgToggleRow = el('div', { id: 'cf-viz-mg-toggle-row' });
-        magentaToggle = el('input', { type: 'checkbox', id: 'cf-viz-mg-checkbox' });
-        magentaToggle.addEventListener('change', function () { toggleMagentaMode(magentaToggle.checked); });
-        var mgLabel = el('label', { 'for': 'cf-viz-mg-checkbox' });
-        mgLabel.textContent = 'Test with magenta mask';
-        mgToggleRow.appendChild(magentaToggle);
-        mgToggleRow.appendChild(mgLabel);
-        pickerPanel.appendChild(mgToggleRow);
+        newPhotoBtn = el('button', { id: 'cf-viz-new-photo-btn', type: 'button' });
+        newPhotoBtn.textContent = 'Upload new image';
+        newPhotoBtn.addEventListener('click', function () { resetToIdle(); });
+        pickerPanel.appendChild(newPhotoBtn);
 
         // ── Photo panel (always visible, always tall) ─────────────────────
         var photoPanel = el('div', { id: 'cf-viz-photo' });
@@ -284,51 +243,6 @@ defined('BASEPATH') or exit('No direct script access allowed');
         statusOverlay.appendChild(retryRow);
         photoInner.appendChild(statusOverlay);
 
-        // Magenta test panel (shown when magenta mode is active, before both files are loaded)
-        mgPanel = el('div', { id: 'cf-viz-mg-panel' });
-        var mgSlotsRow = el('div', { className: 'cf-viz-mg-slots' });
-
-        // Original photo slot
-        var mgOrigSlot = el('div', { className: 'cf-viz-mg-slot' });
-        var mgOrigLbl = el('div', { className: 'cf-viz-mg-slot-label' });
-        mgOrigLbl.textContent = 'Upload original photo';
-        mgOrigInput = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', style: 'display:none' });
-        mgOrigInput.addEventListener('change', function () {
-            if (mgOrigInput.files && mgOrigInput.files[0]) { handleMgFile('orig', mgOrigInput.files[0]); }
-        });
-        var mgOrigBtn = el('button', { type: 'button', className: 'cf-viz-mg-btn' });
-        mgOrigBtn.textContent = 'Choose photo';
-        mgOrigBtn.addEventListener('click', function () { mgOrigInput.click(); });
-        mgOrigStatus = el('div', { className: 'cf-viz-mg-status' });
-        mgOrigSlot.appendChild(mgOrigLbl);
-        mgOrigSlot.appendChild(mgOrigInput);
-        mgOrigSlot.appendChild(mgOrigBtn);
-        mgOrigSlot.appendChild(mgOrigStatus);
-
-        // Marked photo slot
-        var mgMarkSlot = el('div', { className: 'cf-viz-mg-slot' });
-        var mgMarkLbl = el('div', { className: 'cf-viz-mg-slot-label' });
-        mgMarkLbl.textContent = 'Upload magenta-marked photo';
-        mgMarkInput = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', style: 'display:none' });
-        mgMarkInput.addEventListener('change', function () {
-            if (mgMarkInput.files && mgMarkInput.files[0]) { handleMgFile('mark', mgMarkInput.files[0]); }
-        });
-        var mgMarkBtn = el('button', { type: 'button', className: 'cf-viz-mg-btn' });
-        mgMarkBtn.textContent = 'Choose photo';
-        mgMarkBtn.addEventListener('click', function () { mgMarkInput.click(); });
-        mgMarkStatus = el('div', { className: 'cf-viz-mg-status' });
-        mgMarkSlot.appendChild(mgMarkLbl);
-        mgMarkSlot.appendChild(mgMarkInput);
-        mgMarkSlot.appendChild(mgMarkBtn);
-        mgMarkSlot.appendChild(mgMarkStatus);
-
-        mgSlotsRow.appendChild(mgOrigSlot);
-        mgSlotsRow.appendChild(mgMarkSlot);
-        mgErrorMsg = el('div', { id: 'cf-viz-mg-error' });
-        mgPanel.appendChild(mgSlotsRow);
-        mgPanel.appendChild(mgErrorMsg);
-        photoInner.appendChild(mgPanel);
-
         // Canvas (ready state)
         canvas = el('canvas');
         ctx = canvas.getContext('2d');
@@ -336,28 +250,9 @@ defined('BASEPATH') or exit('No direct script access allowed');
 
         photoPanel.appendChild(photoInner);
 
-        // Actions row (new image button, below photo)
-        var actionsRow = el('div', { id: 'cf-viz-actions' });
-        newPhotoBtn = el('button', { id: 'cf-viz-new-photo-btn', type: 'button' });
-        newPhotoBtn.textContent = 'Upload new image';
-        newPhotoBtn.addEventListener('click', function () {
-            if (magentaMode) { resetToMagentaIdle(); } else { resetToIdle(); }
-        });
-        actionsRow.appendChild(newPhotoBtn);
-        photoPanel.appendChild(actionsRow);
-
-        // Debug section (shown below the main panels)
-        var debugSection = el('div', { id: 'cf-viz-debug', style: 'display:none' });
-        var debugTitle = el('div', { id: 'cf-viz-debug-title' });
-        debugTitle.textContent = 'Mask diagnostic — polygon alignment';
-        var debugPanels = el('div', { id: 'cf-viz-debug-panels' });
-        debugSection.appendChild(debugTitle);
-        debugSection.appendChild(debugPanels);
-
         panels.appendChild(pickerPanel);
         panels.appendChild(photoPanel);
         wrap.appendChild(panels);
-        wrap.appendChild(debugSection);
         rootEl.appendChild(wrap);
 
         syncControlsFromHSV();
@@ -374,7 +269,7 @@ defined('BASEPATH') or exit('No direct script access allowed');
 
         if (uploadCount >= MAX_UPLOADS) {
             var lim = el('p', { id: 'cf-viz-limit-msg' });
-            lim.textContent = 'You’ve reached the 4-photo limit for this session.';
+            lim.textContent = 'You've reached the 4-photo limit for this session.';
             overlay.appendChild(lim);
             return;
         }
@@ -514,7 +409,7 @@ defined('BASEPATH') or exit('No direct script access allowed');
             originalImageData = ctx.getImageData(0, 0, imgW, imgH);
 
             if (data.magenta_b64) {
-                // OpenAI edit path: extract mask from AI-painted magenta image, same as test mode
+                // OpenAI edit path: extract mask from AI-painted magenta image
                 var mgImg = new Image();
                 mgImg.onload = function () {
                     var mc = document.createElement('canvas');
@@ -526,7 +421,6 @@ defined('BASEPATH') or exit('No direct script access allowed');
                     prepareShading();
                     applyColor(currentHSV.h, currentHSV.s, currentHSV.v);
                     setReadyState();
-                    buildDebugPanels(data.photo_url, null, data.magenta_b64, null, '2 — Magenta edit');
                 };
                 mgImg.onerror = function () { showError('Could not load AI-generated mask image.'); };
                 mgImg.src = _b64ToDataUri(data.magenta_b64);
@@ -536,7 +430,6 @@ defined('BASEPATH') or exit('No direct script access allowed');
                     prepareShading();
                     applyColor(currentHSV.h, currentHSV.s, currentHSV.v);
                     setReadyState();
-                    buildDebugPanels(data.photo_url, data.mask_b64, data.debug_b64, data.debug_error);
                 });
             }
         };
@@ -550,68 +443,6 @@ defined('BASEPATH') or exit('No direct script access allowed');
         return b64.substring(0, 6) === 'iVBORw'
             ? 'data:image/png;base64,' + b64
             : 'data:image/jpeg;base64,' + b64;
-    }
-
-    function buildDebugPanels(photoUrl, maskB64, debugB64, debugErr, panel2Label) {
-        var section = document.getElementById('cf-viz-debug');
-        var container = document.getElementById('cf-viz-debug-panels');
-        if (!section || !container) { return; }
-
-        container.innerHTML = '';
-
-        var panels = [
-            { label: '1 — Original photo', src: photoUrl, isUrl: true },
-            { label: panel2Label || '2 — Polygon overlay', src: _b64ToDataUri(debugB64), isUrl: false, err: debugErr || null },
-            { label: '3 — Navy repaint (#1a3a6b)', src: null, isUrl: false, navyCanvas: true },
-        ];
-
-        panels.forEach(function (p, i) {
-            var panel = el('div', { className: 'cf-viz-debug-panel' });
-            var lbl = el('div', { className: 'cf-viz-debug-label' });
-            lbl.textContent = p.label;
-            panel.appendChild(lbl);
-
-            if (p.navyCanvas) {
-                // Render navy (#1a3a6b = H225 S80 V42) repaint onto a small canvas
-                var dc = document.createElement('canvas');
-                dc.width = imgW; dc.height = imgH;
-                dc.style.width = '100%'; dc.style.height = 'auto';
-                dc.style.display = 'block'; dc.style.borderRadius = '4px';
-                dc.style.border = '1px solid #e2e8f0';
-                var dctx = dc.getContext('2d');
-                var navy = hsvToRgb(225, 80, 42);
-                var nr = navy.r, ng = navy.g, nb = navy.b;
-                var n = imgW * imgH, orig = originalImageData.data;
-                var out = new Uint8ClampedArray(orig.length);
-                out.set(orig);
-                for (var k = 0; k < n; k++) {
-                    var ma = maskData[k];
-                    if (ma < 0.001) { continue; }
-                    var pi = k * 4, sf = shadingData[k];
-                    out[pi]     = Math.round(orig[pi]     * (1 - ma) + nr * sf * ma);
-                    out[pi + 1] = Math.round(orig[pi + 1] * (1 - ma) + ng * sf * ma);
-                    out[pi + 2] = Math.round(orig[pi + 2] * (1 - ma) + nb * sf * ma);
-                }
-                dctx.putImageData(new ImageData(out, imgW, imgH), 0, 0);
-                panel.appendChild(dc);
-            } else if (p.src) {
-                var img = new Image();
-                img.src = p.src;
-                img.style.width = '100%'; img.style.height = 'auto';
-                img.style.display = 'block'; img.style.borderRadius = '4px';
-                img.style.border = '1px solid #e2e8f0';
-                panel.appendChild(img);
-            } else {
-                var na = el('p');
-                na.textContent = p.err ? 'Error: ' + p.err : 'Not available';
-                na.style.cssText = 'font-size:11px;color:' + (p.err ? '#c0392b' : '#aaa') + ';margin:0;padding:8px;word-break:break-all;';
-                panel.appendChild(na);
-            }
-
-            container.appendChild(panel);
-        });
-
-        section.style.display = 'block';
     }
 
     function loadMask(b64, cb) {
@@ -750,11 +581,7 @@ defined('BASEPATH') or exit('No direct script access allowed');
 
     // ─── Control synchronization ──────────────────────────────────────────
     function onColorChanged() {
-        if (magentaMode && mgMaskData) {
-            applyMagentaColor(currentHSV.h, currentHSV.s, currentHSV.v);
-        } else {
-            applyColor(currentHSV.h, currentHSV.s, currentHSV.v);
-        }
+        applyColor(currentHSV.h, currentHSV.s, currentHSV.v);
         syncControlsFromHSV();
     }
 
@@ -762,11 +589,7 @@ defined('BASEPATH') or exit('No direct script access allowed');
         var rgb = hexToRgb(hex6);
         if (isNaN(rgb.r) || isNaN(rgb.g) || isNaN(rgb.b)) { return; }
         currentHSV = rgbToHsv(rgb.r, rgb.g, rgb.b);
-        if (magentaMode && mgMaskData) {
-            applyMagentaColor(currentHSV.h, currentHSV.s, currentHSV.v);
-        } else {
-            applyColor(currentHSV.h, currentHSV.s, currentHSV.v);
-        }
+        applyColor(currentHSV.h, currentHSV.s, currentHSV.v);
         setSlider(hSlider, currentHSV.h);
         setSlider(sSlider, currentHSV.s);
         setSlider(vSlider, currentHSV.v);
@@ -814,7 +637,7 @@ defined('BASEPATH') or exit('No direct script access allowed');
         uploadOverlay.style.display = 'flex';
         statusOverlay.style.display = 'none';
         canvas.style.display = 'none';
-        document.getElementById('cf-viz-actions').style.display = 'none';
+        newPhotoBtn.style.display = 'none';
     }
 
     function setUploadingState(msg) {
@@ -827,16 +650,15 @@ defined('BASEPATH') or exit('No direct script access allowed');
         var msgEl = document.getElementById('cf-viz-status-msg');
         msgEl.textContent = msg;
         msgEl.className = '';
-        document.getElementById('cf-viz-actions').style.display = 'flex';
+        newPhotoBtn.style.display = 'none';
     }
 
     function setReadyState() {
         state = 'ready';
         uploadOverlay.style.display = 'none';
         statusOverlay.style.display = 'none';
-        if (mgPanel) { mgPanel.style.display = 'none'; }
         canvas.style.display = 'block';
-        document.getElementById('cf-viz-actions').style.display = 'flex';
+        newPhotoBtn.style.display = 'block';
     }
 
     function showError(msg) {
@@ -849,7 +671,7 @@ defined('BASEPATH') or exit('No direct script access allowed');
         var msgEl = document.getElementById('cf-viz-status-msg');
         msgEl.textContent = msg;
         msgEl.className = 'error';
-        document.getElementById('cf-viz-actions').style.display = 'flex';
+        newPhotoBtn.style.display = 'none';
     }
 
     function resetToIdle() {
@@ -857,8 +679,6 @@ defined('BASEPATH') or exit('No direct script access allowed');
         uploadToken = '';
         originalImageData = null; maskData = null; shadingData = null;
         debugB64 = null; photoUrl = null;
-        var dbg = document.getElementById('cf-viz-debug');
-        if (dbg) { dbg.style.display = 'none'; }
         // Re-render upload overlay content in case limit changed
         var fileInput = uploadOverlay.querySelector('input[type=file]');
         if (!fileInput) {
@@ -883,102 +703,7 @@ defined('BASEPATH') or exit('No direct script access allowed');
         return e;
     }
 
-    // ─── Magenta test mode ───────────────────────────────────────────────
-    function toggleMagentaMode(on) {
-        magentaMode = on;
-        if (on) {
-            resetToMagentaIdle();
-        } else {
-            mgOrigOk = false; mgMarkOk = false; mgOrigData = null;
-            mgMaskData = null; mgShadingData = null; mgW = 0; mgH = 0; mgMarkImg = null;
-            if (mgPanel) { mgPanel.style.display = 'none'; }
-            if (state === 'ready' && originalImageData) {
-                canvas.style.display = 'block';
-            } else {
-                resetToIdle();
-            }
-        }
-    }
-
-    function resetToMagentaIdle() {
-        mgOrigOk = false; mgMarkOk = false;
-        mgOrigData = null; mgMaskData = null; mgShadingData = null;
-        mgW = 0; mgH = 0; mgMarkImg = null;
-        if (mgOrigStatus) { mgOrigStatus.textContent = ''; mgOrigStatus.className = 'cf-viz-mg-status'; }
-        if (mgMarkStatus) { mgMarkStatus.textContent = ''; mgMarkStatus.className = 'cf-viz-mg-status'; }
-        if (mgErrorMsg)   { mgErrorMsg.textContent = ''; }
-        canvas.style.display = 'none';
-        uploadOverlay.style.display = 'none';
-        statusOverlay.style.display = 'none';
-        if (mgPanel) { mgPanel.style.display = 'flex'; }
-        document.getElementById('cf-viz-actions').style.display = 'flex';
-    }
-
-    function handleMgFile(role, file) {
-        var url = URL.createObjectURL(file);
-        var img = new Image();
-        img.onload = function () {
-            if (role === 'orig') {
-                var oc = document.createElement('canvas');
-                oc.width = img.naturalWidth; oc.height = img.naturalHeight;
-                var octx = oc.getContext('2d');
-                octx.drawImage(img, 0, 0);
-                mgOrigData = octx.getImageData(0, 0, img.naturalWidth, img.naturalHeight);
-                mgW = img.naturalWidth; mgH = img.naturalHeight;
-                mgOrigOk = true;
-                if (mgOrigStatus) { mgOrigStatus.textContent = 'Loaded ✓'; }
-            } else {
-                mgMarkImg = img;
-                mgMarkOk = true;
-                if (mgMarkStatus) { mgMarkStatus.textContent = 'Loaded ✓'; }
-            }
-            URL.revokeObjectURL(url);
-            tryInitMagenta();
-        };
-        img.onerror = function () {
-            URL.revokeObjectURL(url);
-            if (role === 'orig') {
-                mgOrigOk = false;
-                if (mgOrigStatus) { mgOrigStatus.textContent = 'Failed to load'; mgOrigStatus.className = 'cf-viz-mg-status error'; }
-            } else {
-                mgMarkOk = false;
-                if (mgMarkStatus) { mgMarkStatus.textContent = 'Failed to load'; mgMarkStatus.className = 'cf-viz-mg-status error'; }
-            }
-        };
-        img.src = url;
-    }
-
-    function tryInitMagenta() {
-        if (!mgOrigOk || !mgMarkOk) { return; }
-        if (mgErrorMsg) { mgErrorMsg.textContent = ''; }
-
-        // Reject if aspect ratios differ by more than 2%
-        var origAR = mgW / mgH;
-        var markAR = mgMarkImg.naturalWidth / mgMarkImg.naturalHeight;
-        if (Math.abs(origAR - markAR) / origAR > 0.02) {
-            if (mgErrorMsg) {
-                mgErrorMsg.textContent = 'The two photos have different proportions. Use the same crop and framing for both photos.';
-            }
-            return;
-        }
-
-        imgW = mgW; imgH = mgH;
-        canvas.width = imgW; canvas.height = imgH;
-        originalImageData = mgOrigData;
-
-        // Draw marked photo into offscreen canvas at original dimensions to extract mask
-        var mc = document.createElement('canvas');
-        mc.width = imgW; mc.height = imgH;
-        var mctx = mc.getContext('2d');
-        mctx.drawImage(mgMarkImg, 0, 0, imgW, imgH);
-        var markData = mctx.getImageData(0, 0, imgW, imgH);
-
-        mgMaskData = extractMagentaMask(markData, imgW, imgH);
-        prepareMagentaShading();
-        applyMagentaColor(currentHSV.h, currentHSV.s, currentHSV.v);
-        setReadyState();
-    }
-
+    // ─── Magenta mask extraction (used by OpenAI edit path) ───────────────
     function extractMagentaMask(imgData, w, h) {
         var d = imgData.data, n = w * h;
         var mask = new Float32Array(n);
@@ -991,47 +716,6 @@ defined('BASEPATH') or exit('No direct script access allowed');
             mask[i] = score < 0.4 ? 0 : score > 0.75 ? 1 : (score - 0.4) / 0.35;
         }
         return mask;
-    }
-
-    function prepareMagentaShading() {
-        var n = imgW * imgH, d = mgOrigData.data;
-        var total = 0, count = 0;
-        for (var i = 0; i < n; i++) {
-            if (mgMaskData[i] > 0.05) {
-                var pi = i * 4;
-                total += 0.299 * d[pi] + 0.587 * d[pi + 1] + 0.114 * d[pi + 2];
-                count++;
-            }
-        }
-        var avgLuma = count > 0 ? total / count : 128;
-        mgShadingData = new Float32Array(n);
-        for (var i = 0; i < n; i++) {
-            if (mgMaskData[i] > 0.05) {
-                var pi = i * 4;
-                var luma = 0.299 * d[pi] + 0.587 * d[pi + 1] + 0.114 * d[pi + 2];
-                mgShadingData[i] = luma / avgLuma;
-            }
-        }
-    }
-
-    function applyMagentaColor(h, s, v) {
-        if (!mgOrigData || !mgMaskData || !mgShadingData) { return; }
-        var rgb = hsvToRgb(h, s, v);
-        var br = rgb.r, bg = rgb.g, bb = rgb.b;
-        var n = imgW * imgH, orig = mgOrigData.data;
-        var out = new Uint8ClampedArray(orig.length);
-        out.set(orig);
-        for (var i = 0; i < n; i++) {
-            var ma = mgMaskData[i];
-            if (ma < 0.001) { continue; }
-            var pi = i * 4, sf = mgShadingData[i];
-            out[pi]     = Math.round(orig[pi]     * (1 - ma) + br * sf * ma);
-            out[pi + 1] = Math.round(orig[pi + 1] * (1 - ma) + bg * sf * ma);
-            out[pi + 2] = Math.round(orig[pi + 2] * (1 - ma) + bb * sf * ma);
-        }
-        ctx.putImageData(new ImageData(out, imgW, imgH), 0, 0);
-        updateSwatch(h, s, v);
-        root.CF_PAINT_HEX = hsvToHex(h, s, v);
     }
 
     // ─── Boot ─────────────────────────────────────────────────────────────
