@@ -9,7 +9,7 @@
                         <h4 class="tw-font-semibold tw-mb-4">ClickFuzz Web Settings</h4>
 
                         <ul class="nav nav-tabs mbot20" id="settings-tabs">
-                            <li class="<?php echo ($active_tab !== 'logs' && $active_tab !== 'ghl-destinations' && $active_tab !== 'legal') ? 'active' : ''; ?>">
+                            <li class="<?php echo ($active_tab !== 'logs' && $active_tab !== 'ghl-destinations' && $active_tab !== 'legal' && $active_tab !== 'apps') ? 'active' : ''; ?>">
                                 <a href="#tab-general" data-toggle="tab">General</a>
                             </li>
                             <li class="<?php echo $active_tab === 'ghl-destinations' ? 'active' : ''; ?>">
@@ -17,6 +17,9 @@
                             </li>
                             <li class="<?php echo $active_tab === 'legal' ? 'active' : ''; ?>">
                                 <a href="#tab-legal" data-toggle="tab">Legal Pages</a>
+                            </li>
+                            <li class="<?php echo $active_tab === 'apps' ? 'active' : ''; ?>">
+                                <a href="#tab-apps" data-toggle="tab">Apps</a>
                             </li>
                             <li class="<?php echo $active_tab === 'logs' ? 'active' : ''; ?>">
                                 <a href="#tab-logs" data-toggle="tab">Logs</a>
@@ -28,7 +31,7 @@
                         <!-- ══════════════════════════════════
                              TAB: General
                              ══════════════════════════════════ -->
-                        <div class="tab-pane <?php echo ($active_tab !== 'logs' && $active_tab !== 'ghl-destinations' && $active_tab !== 'legal') ? 'active' : ''; ?>" id="tab-general">
+                        <div class="tab-pane <?php echo ($active_tab !== 'logs' && $active_tab !== 'ghl-destinations' && $active_tab !== 'legal' && $active_tab !== 'apps') ? 'active' : ''; ?>" id="tab-general">
 
                         <?php echo form_open(admin_url('pitchsnap/settings')); ?>
                         <input type="hidden" name="pitchsnap_general_submitted" value="1">
@@ -193,6 +196,22 @@
                                 <code>ND_CORE_RULES_PLACEHOLDER</code> <code>ND_IMAGES_PLACEHOLDER</code>
                                 (images are injected at <code>ND_IMAGES_PLACEHOLDER</code> for multimodal generation).
                                 Leave blank to use the built-in default.
+                            </p>
+                        </div>
+
+                        <h5 class="tw-font-semibold mtop20 mbot10">OpenAI</h5>
+
+                        <div class="form-group">
+                            <label for="pitchsnap_openai_api_key">OpenAI API Key</label>
+                            <input type="password"
+                                   name="pitchsnap_openai_api_key"
+                                   id="pitchsnap_openai_api_key"
+                                   class="form-control"
+                                   autocomplete="new-password"
+                                   style="max-width:480px;"
+                                   placeholder="<?php echo get_option('pitchsnap_openai_api_key') ? '●●●●●●●●●● (saved — leave blank to keep)' : 'sk-...'; ?>">
+                            <p class="text-muted" style="margin-top:4px;font-size:12px;">
+                                Used for the paint visualizer mask generation. Leave blank to keep the existing key.
                             </p>
                         </div>
 
@@ -1023,6 +1042,120 @@
                                 _ghlCsrfHash = res.csrf_hash || _ghlCsrfHash;
                             }, 'json').fail(function() { alert('Request failed.'); });
                         }
+                        </script>
+
+                        <!-- ══════════════════════════════════
+                             TAB: Apps
+                             ══════════════════════════════════ -->
+                        <div class="tab-pane <?php echo $active_tab === 'apps' ? 'active' : ''; ?>" id="tab-apps">
+
+                        <?php echo form_open(admin_url('pitchsnap/settings')); ?>
+                        <input type="hidden" name="pitchsnap_apps_submitted" value="1">
+                        <input type="hidden" name="active_tab" value="apps">
+
+                        <!-- ── Paint Visualizer ── -->
+                        <h5 class="tw-font-semibold mtop20 mbot10">Paint Visualizer</h5>
+                        <p class="text-muted" style="font-size:12px;margin-bottom:16px;">
+                            Model used for all homeowner photo mask generation across every painter site.
+                            The OpenAI API key is set in the General tab.
+                        </p>
+
+                        <div class="form-group">
+                            <label for="viz-model-select">Image Edit Model</label>
+                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                <select name="pitchsnap_visualizer_openai_model"
+                                        id="viz-model-select"
+                                        class="form-control"
+                                        style="max-width:400px;">
+                                    <?php
+                                    $viz_model_saved = $viz_active_model;
+                                    $viz_option_ids  = array_column($viz_known_models, 'id');
+                                    // Always include the currently active model even if not in discovered list
+                                    if (!in_array($viz_model_saved, $viz_option_ids, true)) {
+                                        array_unshift($viz_known_models, ['id' => $viz_model_saved, 'created' => 0, 'snapshot' => (bool) preg_match('/\d{4}-\d{2}-\d{2}/', $viz_model_saved)]);
+                                    }
+                                    foreach ($viz_known_models as $vm):
+                                        $sel = ($vm['id'] === $viz_model_saved) ? ' selected' : '';
+                                    ?>
+                                    <option value="<?php echo e($vm['id']); ?>"<?php echo $sel; ?>><?php echo e($vm['id']); ?></option>
+                                    <?php endforeach; ?>
+                                    <?php if (empty($viz_known_models)): ?>
+                                    <option value="<?php echo e($viz_model_saved); ?>" selected><?php echo e($viz_model_saved); ?></option>
+                                    <?php endif; ?>
+                                </select>
+                                <button type="button" class="btn btn-default btn-sm" id="viz-discover-btn" onclick="vizDiscoverModels()">
+                                    Discover Models
+                                </button>
+                                <span id="viz-discover-status" style="font-size:12px;color:#888;"></span>
+                            </div>
+                            <p class="text-muted" style="margin-top:6px;font-size:12px;">
+                                Shows models from your OpenAI account that support image edits (<code>gpt-image-*</code> family).
+                                Select a model and click <strong>Save</strong> to apply it to future uploads.
+                            </p>
+                        </div>
+
+                        <div class="mbot20">
+                            <button type="submit" class="btn btn-primary">Save</button>
+                            <a href="<?php echo admin_url('pitchsnap/redesigns'); ?>" class="btn btn-default mls">Cancel</a>
+                        </div>
+
+                        <?php echo form_close(); ?>
+
+                        </div><!-- #tab-apps -->
+
+                        <script>
+                        (function () {
+                            var _vizBase      = '<?php echo admin_url('pitchsnap'); ?>';
+                            var _vizCsrfName  = '<?php echo $this->security->get_csrf_token_name(); ?>';
+                            var _vizCsrfHash  = '<?php echo $this->security->get_csrf_hash(); ?>';
+
+                            window.vizDiscoverModels = function () {
+                                var btn    = document.getElementById('viz-discover-btn');
+                                var status = document.getElementById('viz-discover-status');
+                                var select = document.getElementById('viz-model-select');
+                                btn.disabled = true;
+                                status.textContent = 'Discovering…';
+
+                                var fd = new FormData();
+                                fd.append(_vizCsrfName, _vizCsrfHash);
+
+                                fetch(_vizBase + '/viz_discover_models', { method: 'POST', body: fd })
+                                    .then(function (r) { return r.json(); })
+                                    .then(function (res) {
+                                        if (!res.success) {
+                                            status.textContent = res.error || 'Discovery failed.';
+                                            btn.disabled = false;
+                                            return;
+                                        }
+                                        _vizCsrfHash = res.csrf_hash || _vizCsrfHash;
+
+                                        var current = select.value;
+                                        var models  = res.models || [];
+
+                                        // Always keep current selection even if not in list
+                                        var ids = models.map(function (m) { return m.id; });
+                                        if (current && ids.indexOf(current) === -1) {
+                                            models.unshift({ id: current });
+                                        }
+
+                                        select.innerHTML = '';
+                                        models.forEach(function (m) {
+                                            var opt = document.createElement('option');
+                                            opt.value       = m.id;
+                                            opt.textContent = m.id;
+                                            if (m.id === current) { opt.selected = true; }
+                                            select.appendChild(opt);
+                                        });
+
+                                        status.textContent = models.length + ' model' + (models.length === 1 ? '' : 's') + ' found.';
+                                        btn.disabled = false;
+                                    })
+                                    .catch(function () {
+                                        status.textContent = 'Request failed — selection preserved.';
+                                        btn.disabled = false;
+                                    });
+                            };
+                        })();
                         </script>
 
                         <!-- ══════════════════════════════════
