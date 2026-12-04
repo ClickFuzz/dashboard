@@ -39,6 +39,12 @@ function clickfuzz_web_feature_registry()
                 'ghl' => FCPATH . 'modules/pitchsnap/features/sms_consent/views/admin.php',
             ],
         ],
+        'visualizer' => [
+            'published_runtime' => [
+                'script_id' => 'cf-feature-visualizer',
+                'route'     => 'pitchsnap/visualizer',
+            ],
+        ],
     ];
 }
 

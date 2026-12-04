@@ -1922,6 +1922,9 @@ class Pitchsnap_runtime extends CI_Controller
         $site_token = trim((string) ($body['site_token'] ?? ''));
         $fields     = is_array($body['fields'] ?? null) ? $body['fields'] : [];
 
+        $raw_hex   = trim((string) ($body['paint_color_hex'] ?? ''));
+        $paint_hex = preg_match('/^[0-9a-fA-F]{6}$/', $raw_hex) ? strtolower($raw_hex) : '';
+
         if (!$form_id) {
             return $this->_json(['success' => false, 'error' => 'Missing form_id.'], 400);
         }
@@ -1970,22 +1973,28 @@ class Pitchsnap_runtime extends CI_Controller
         if ($site) {
             $webhook_url = get_option('pitchsnap_ghl_form_webhook_url');
             if ($webhook_url) {
-                $this->_post_webhook($webhook_url, [
+                $webhook_body = [
                     'form_id'      => $form_id,
                     'form_name'    => $form->name,
                     'site_id'      => $site_id,
                     'fields'       => $clean,
                     'submitted_at' => date('c'),
-                ]);
+                ];
+                if ($paint_hex !== '') {
+                    $webhook_body['paint_color_hex'] = $paint_hex;
+                }
+                $this->_post_webhook($webhook_url, $webhook_body);
             }
         }
 
-        $this->pitchsnap_model->log_form_submission([
-            'form_id'        => $form_id,
-            'site_id'        => $site_id,
-            'ghl_contact_id' => $ghl_contact_id,
-            'submitted_at'   => date('Y-m-d H:i:s'),
-        ]);
+        $submission_data = [
+            'form_id'          => $form_id,
+            'site_id'          => $site_id,
+            'ghl_contact_id'   => $ghl_contact_id,
+            'paint_color_hex'  => $paint_hex ?: null,
+            'submitted_at'     => date('Y-m-d H:i:s'),
+        ];
+        $this->pitchsnap_model->log_form_submission($submission_data);
 
         $settings        = json_decode($form->settings ?? '{}', true) ?: [];
         $success_message = $settings['success_message'] ?? 'Thank you! We\'ll be in touch soon.';
