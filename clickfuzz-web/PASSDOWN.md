@@ -214,7 +214,7 @@ See `docs/workstreams/` for detailed subsystem history and status.
 | `claude/sales-flow` | `worktrees/dashboard/sales-flow` | Ready — from `032b466`, no feature changes yet |
 | `claude/site-management` | `worktrees/dashboard/site-management` | **Clean** — 6-tab detail page work merged into main. No uncommitted changes. |
 | `claude/convert-to-wp` | `worktrees/dashboard/convert-to-wp` | **Parked** — Reset to main (2026-08-30). Old auth-model code wiped. Clean baseline. |
-| `claude/wp-connector` | `worktrees/dashboard/wp-connector` | **Merged** — v2 fast-forward merged to main (2026-08-30). WP connector confirmed working end-to-end. |
+| `claude/wp-connector` | `worktrees/dashboard/wp-connector` | **Merged** — v2 merged 2026-08-30; CSS rendering fix (`cf-pg` class + template) in main as of `3e576fe` (2026-12-08). Theme `page.php`/`front-page.php` deployed to production. |
 | `claude/pages-publish` | `worktrees/dashboard/pages-publish` | **Merged & deployed** — canonical SSI chrome, menu lifecycle, Home reconciliation, footer/actions, and mobile primary-nav mirror. Mobile behavior operationally verified on `ps-60-6068` (2026-09-10). |
 | `feature/phone-replacement` | `worktrees/dashboard/clickfuzz-features-cdx` | **Active Codex feature lane** — Phone Replacement and source-number matching fixes deployed; final browser opcheck pending. |
 | `claude/visualizer` | `worktrees/dashboard/visualizer` | **Merged & deployed** — Paint Visualizer complete (v55). All changes in main as of `be2873d`. |
@@ -230,13 +230,23 @@ Full "Deploy to WordPress" flow confirmed end-to-end on `https://homesincda.com`
 
 **Plugin source:** `wp-plugin/clickfuzz-connector/` (wp-connector worktree) + copy in `modules/pitchsnap/assets/wp-plugin/` (bundled with Perfex module for ZIP download/self-update).
 
-**Key fixes landed (uncommitted in wp-connector worktree):**
+**All fixes committed and in main as of `3e576fe` (2026-12-08):**
 - `wp_tempnam` guard — `deploy_theme()` + `update_plugin()` now `require_once` `wp-admin/includes/file.php` before calling `wp_tempnam()` (fatal in REST API context otherwise)
 - `import_content()` — was passing `get_file_params()` array directly as `$xml_content`; now reads `$_FILES['xml']['tmp_name']` via `file_get_contents()` and extracts body params correctly
+- CSS injection fix in `class-cf-head.php` — injects `_clickfuzz_generated_css` meta into `wp_head`
+- Plugin source path fix in `pitchsnap_wordpress_helper.php` — now points to `modules/pitchsnap/assets/wp-plugin/` (v2.6.0)
+- `class-cf-plugin.php` — recovered from production, added to git
+
+**CSS rendering fix (2026-12-08):** `page.php`/`front-page.php` in generated WP themes had `class="cfw-generated-page"` but all AI-generated CSS is scoped to `.cf-pg` — no rules matched. Fixed in `pitchsnap_wordpress_helper.php` → `_cfw_wp_tpl_page()` and `class-cf-theme.php` → `dynamic_front_page_tpl()`: `<main>` class is now `"cfw-generated-page cf-pg"`. Production theme files deployed directly via DA MCP. No re-publish needed — template reads post meta at render time; hard-refresh or LiteSpeed Cache purge required.
+
+**Three-location sync rule:** `page.php`/`front-page.php` template is defined in THREE places that must stay in sync:
+1. `pitchsnap_wordpress_helper.php` → `_cfw_wp_tpl_page()` (generates on theme-deploy)
+2. `class-cf-theme.php` → `dynamic_front_page_tpl()` (used by `patch_front_page` REST endpoint)
+3. Production theme files at `domains/clickfuzz.com/public_html/wp-content/themes/clickfuzz-generated-*/`
 
 **Deploy method:** User downloads plugin ZIP from ClickFuzz dashboard and installs via WP Admin → Upload Plugin. Do NOT try to locate the installed plugin via DA MCP — it's not findable that way.
 
-**Uncommitted changes in `claude/wp-connector`:** routes, Pitchsnap controller, model, wordpress helper, pitchsnap.php, plugin source files, assets copy. Must commit + merge to main.
+**Future architecture (decision only, no code — 2026-12-08):** Push ClickFuzz site design INTO the WP theme (header.php, footer.php, global CSS). Landing pages publish only page-specific content into the theme shell. Requires: AI prompt changes for "theme-aware" pages, CSS split (global → theme files, page-specific → meta), "Sync theme" action.
 
 ---
 
@@ -253,11 +263,11 @@ Full "Deploy to WordPress" flow confirmed end-to-end on `https://homesincda.com`
 - Production deployment of 2026-08-23 recovery changes (lead tab + conversation empty state)
 - End-to-end purchase path not confirmed tested
 - Broader Lead Connect communications are not started (gating Reviews and full Reporting); Phone Replacement awaits final manual opcheck
-- `claude/wp-connector` has significant uncommitted changes — needs commit + merge to main
+- ~~`claude/wp-connector`~~ — RESOLVED (2026-12-08): bug fixes + CSS rendering fix deployed and in main
 
 ---
 
-## In-Progress: WP Connector CSS Fix + DA MCP Upload Repair (2026-12-08)
+## ~~In-Progress~~ COMPLETE: WP Connector CSS Fix + DA MCP Upload Repair (2026-12-08)
 
 ### Context
 
@@ -267,7 +277,7 @@ A user attempted to publish a WordPress page from the ClickFuzz dashboard and hi
 
 2. **PHP Warning "Undefined array key 'data_value'"** same line — DB column is named `value` not `data_value`. **Fixed and manually applied to production.**
 
-3. **Published page has no CSS** — `CF_Head::render()` in the WordPress connector plugin never injected the CSS stored in `_clickfuzz_generated_css` post meta. **Fixed locally, NOT yet deployed.**
+3. **Published page has no CSS** — `CF_Head::render()` in the WordPress connector plugin never injected the CSS stored in `_clickfuzz_generated_css` post meta. **Fixed and deployed.** ✓
 
 ### Files changed locally (not yet deployed to production)
 
@@ -302,21 +312,9 @@ Paths are relative to the home directory (e.g., `domains/clickfuzz.com/public_ht
 
 **Server restart required** after the rewrite — MCP must be reloaded in Claude Code for the new server.py to take effect.
 
-### Next steps (after MCP reload)
+### Resolution summary
 
-1. Deploy `pitchsnap_wordpress_helper.php` to production:
-   - Remote: `domains/clickfuzz.com/public_html/dashboard/modules/pitchsnap/helpers/pitchsnap_wordpress_helper.php`
-
-2. Deploy `class-cf-head.php` to production:
-   - Remote: `domains/clickfuzz.com/public_html/dashboard/modules/pitchsnap/assets/wp-plugin/clickfuzz-connector/includes/class-cf-head.php`
-
-3. In ClickFuzz dashboard, click **"Update Connector"** for the affected WordPress site — this pushes the updated plugin (now with CSS injection) to the client's WordPress.
-
-4. The WordPress page CSS should then display correctly (data already in post meta).
-
-### Git state
-
-Both changed local files are in worktree `worktrees/dashboard` (branch unknown — not a git repo at that path per session start). No commits made. Changes are local only.
+All fixes deployed and committed to main as of `3e576fe`. See WordPress Connector section above for full details including CSS rendering fix and three-location sync rule.
 
 ---
 
