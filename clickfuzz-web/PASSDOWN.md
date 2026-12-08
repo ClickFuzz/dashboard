@@ -9,7 +9,7 @@ ClickFuzz Web is a custom Perfex CRM module. It handles website generation, pros
 **DB:** `clgorman_clickfuzzdashboard` (table prefix: `tbl`)
 **Stack:** Perfex CRM 3.1.4 / CodeIgniter 3.1.11 / PHP 8.3.33
 **Module:** `pitchsnap` (slug), active (tblmodules id=23, active=1)
-**DB schema version:** 17 (production, as of 2026-08-26)
+**DB schema version:** 55 (production, as of 2026-12-08 — v55 adds visualizer uploads table, model_id/prompt_version columns, and seeds pitchsnap_visualizer_openai_model option)
 
 ---
 
@@ -165,19 +165,18 @@ The Phase 5B DNS helper (`pitchsnap_dns_helper.php`) and verification UI are dep
 
 ## Current Production / Main Baseline
 
-As of 2026-10-13, `main` is at `69d8d93` (self-heal use_ai_images column fix). Recent additions: intake char-limit removal, AI-generated images checkbox + conditional prompt permission. Main has local commits not yet pushed to origin.
+As of 2026-12-08, `main` is at `be2873d` (visualizer JS fix). Main has local commits not yet pushed to origin.
 
 Production is fully deployed from main. All workstream features are live:
 - **Forms system** (v25): GHL forms, field builder, form placements, submissions
 - **GHL Destinations** (v26): global + per-site destination registry
 - **Onboarding subsystem** (v27–v41): flows, sections, questions, wizard, phone fields, usage tags, auto-link after payment, site data
 - **Pages system** + WP Connector v2.2.0: page editor, homepage publish, WordPress theme deploy + content import
-- **Canonical mobile navigation**: generated mobile nav mirrors the primary menu DB rows through publish and Menu Editor saves; operationally verified on `ps-60-6068` including Home, updates, ordering, and CTA placement
+- **Canonical mobile navigation**: generated mobile nav mirrors the primary menu DB rows through publish and Menu Editor saves; operationally verified on `ps-60-6068`
 - **Sales Flow**: Stripe checkout, subscription, agreement
+- **Paint Visualizer** (v55): homeowner photo upload → OpenAI mask → HSV canvas recolor. Apps tab in Settings for global model selection. Deployed and merged to main 2026-12-08.
 
 FTPS publishing and hosted-site serving (`www.eddmautofill.com`) remain live.
-
-The three mobile-nav helper files are deployed and hash-verified on production. The user confirmed the regenerated `ps-60-6068` menu works flawlessly. No push was requested.
 
 ---
 
@@ -191,6 +190,7 @@ The three mobile-nav helper files are deployed and hash-verified on production. 
 | Onboarding | **Merged & deployed** — Phases 1A–1J, wizard, phone field, usage tags, auto-link, site data (v41) live (2026-09-03) | `claude/onboarding` |
 | Sales Flow | **Merged & deployed** — Stripe checkout, subscription, agreement live | `claude/sales-flow` |
 | Lead Connect | Phone Replacement, canonical-only admin/save reconciliation, and published-homepage phone matching deployed; final browser opcheck pending | `feature/phone-replacement` in reusable Codex lane |
+| Paint Visualizer | **Merged & deployed** — v55 schema, upload/mask/recolor pipeline, Apps tab model selector, all deployed 2026-12-08 | `claude/visualizer` |
 | Reviews | Not started | no worktree yet |
 | Reporting | View tracking only, no dashboard | no worktree yet |
 
@@ -202,7 +202,7 @@ See `docs/workstreams/` for detailed subsystem history and status.
 
 | Branch | Worktree | Status |
 |---|---|---|
-| `main` | `/Users/mymac/Desktop/Projects/software/Clickfuzz/dashboard` | Canonical — contains `37e4ea6` mobile-nav merge; local commits not pushed |
+| `main` | `/Users/mymac/Desktop/Projects/software/Clickfuzz/dashboard` | Canonical — HEAD `be2873d` (visualizer JS fix); local commits not pushed |
 | detached `f5c4b00` | `worktrees/dashboard/clickfuzz-features-cld` | External Tracking canonical + Phone Replacement registry — deployed, 2 files uncommitted, not merged to main |
 | `claude/generation` | `worktrees/dashboard/generation` | **Merged** — closed via ours-strategy merge 2026-09-03 (content was already in main via lead-capture/onboarding) |
 | `claude/ghl-integration` | `worktrees/dashboard/ghl-integration` | **Merged & deployed** — Phase 1 live at `ef02893`. Awaiting live connection test. |
@@ -214,9 +214,10 @@ See `docs/workstreams/` for detailed subsystem history and status.
 | `claude/sales-flow` | `worktrees/dashboard/sales-flow` | Ready — from `032b466`, no feature changes yet |
 | `claude/site-management` | `worktrees/dashboard/site-management` | **Clean** — 6-tab detail page work merged into main. No uncommitted changes. |
 | `claude/convert-to-wp` | `worktrees/dashboard/convert-to-wp` | **Parked** — Reset to main (2026-08-30). Old auth-model code wiped. Clean baseline. |
-| `claude/wp-connector` | `worktrees/dashboard/wp-connector` | **Merged** — v2 fast-forward merged to main (2026-08-30). WP connector confirmed working end-to-end. |
+| `claude/wp-connector` | `worktrees/dashboard/wp-connector` | **Merged** — v2 merged 2026-08-30; CSS rendering fix (`cf-pg` class + template) in main as of `3e576fe` (2026-12-08). Theme `page.php`/`front-page.php` deployed to production. |
 | `claude/pages-publish` | `worktrees/dashboard/pages-publish` | **Merged & deployed** — canonical SSI chrome, menu lifecycle, Home reconciliation, footer/actions, and mobile primary-nav mirror. Mobile behavior operationally verified on `ps-60-6068` (2026-09-10). |
 | `feature/phone-replacement` | `worktrees/dashboard/clickfuzz-features-cdx` | **Active Codex feature lane** — Phone Replacement and source-number matching fixes deployed; final browser opcheck pending. |
+| `claude/visualizer` | `worktrees/dashboard/visualizer` | **Merged & deployed** — Paint Visualizer complete (v55). All changes in main as of `be2873d`. |
 
 ---
 
@@ -229,13 +230,23 @@ Full "Deploy to WordPress" flow confirmed end-to-end on `https://homesincda.com`
 
 **Plugin source:** `wp-plugin/clickfuzz-connector/` (wp-connector worktree) + copy in `modules/pitchsnap/assets/wp-plugin/` (bundled with Perfex module for ZIP download/self-update).
 
-**Key fixes landed (uncommitted in wp-connector worktree):**
+**All fixes committed and in main as of `3e576fe` (2026-12-08):**
 - `wp_tempnam` guard — `deploy_theme()` + `update_plugin()` now `require_once` `wp-admin/includes/file.php` before calling `wp_tempnam()` (fatal in REST API context otherwise)
 - `import_content()` — was passing `get_file_params()` array directly as `$xml_content`; now reads `$_FILES['xml']['tmp_name']` via `file_get_contents()` and extracts body params correctly
+- CSS injection fix in `class-cf-head.php` — injects `_clickfuzz_generated_css` meta into `wp_head`
+- Plugin source path fix in `pitchsnap_wordpress_helper.php` — now points to `modules/pitchsnap/assets/wp-plugin/` (v2.6.0)
+- `class-cf-plugin.php` — recovered from production, added to git
+
+**CSS rendering fix (2026-12-08):** `page.php`/`front-page.php` in generated WP themes had `class="cfw-generated-page"` but all AI-generated CSS is scoped to `.cf-pg` — no rules matched. Fixed in `pitchsnap_wordpress_helper.php` → `_cfw_wp_tpl_page()` and `class-cf-theme.php` → `dynamic_front_page_tpl()`: `<main>` class is now `"cfw-generated-page cf-pg"`. Production theme files deployed directly via DA MCP. No re-publish needed — template reads post meta at render time; hard-refresh or LiteSpeed Cache purge required.
+
+**Three-location sync rule:** `page.php`/`front-page.php` template is defined in THREE places that must stay in sync:
+1. `pitchsnap_wordpress_helper.php` → `_cfw_wp_tpl_page()` (generates on theme-deploy)
+2. `class-cf-theme.php` → `dynamic_front_page_tpl()` (used by `patch_front_page` REST endpoint)
+3. Production theme files at `domains/clickfuzz.com/public_html/wp-content/themes/clickfuzz-generated-*/`
 
 **Deploy method:** User downloads plugin ZIP from ClickFuzz dashboard and installs via WP Admin → Upload Plugin. Do NOT try to locate the installed plugin via DA MCP — it's not findable that way.
 
-**Uncommitted changes in `claude/wp-connector`:** routes, Pitchsnap controller, model, wordpress helper, pitchsnap.php, plugin source files, assets copy. Must commit + merge to main.
+**Future architecture (decision only, no code — 2026-12-08):** Push ClickFuzz site design INTO the WP theme (header.php, footer.php, global CSS). Landing pages publish only page-specific content into the theme shell. Requires: AI prompt changes for "theme-aware" pages, CSS split (global → theme files, page-specific → meta), "Sync theme" action.
 
 ---
 
@@ -252,7 +263,58 @@ Full "Deploy to WordPress" flow confirmed end-to-end on `https://homesincda.com`
 - Production deployment of 2026-08-23 recovery changes (lead tab + conversation empty state)
 - End-to-end purchase path not confirmed tested
 - Broader Lead Connect communications are not started (gating Reviews and full Reporting); Phone Replacement awaits final manual opcheck
-- `claude/wp-connector` has significant uncommitted changes — needs commit + merge to main
+- ~~`claude/wp-connector`~~ — RESOLVED (2026-12-08): bug fixes + CSS rendering fix deployed and in main
+
+---
+
+## ~~In-Progress~~ COMPLETE: WP Connector CSS Fix + DA MCP Upload Repair (2026-12-08)
+
+### Context
+
+A user attempted to publish a WordPress page from the ClickFuzz dashboard and hit three sequential bugs:
+
+1. **PHP Warning "Attempt to read property 'data_key' on array"** at `pitchsnap_page_publish_helper.php:1203` — `get_site_data()` returns `result_array()` (associative arrays) but code used `->data_key` object syntax. **Fixed and manually applied to production.**
+
+2. **PHP Warning "Undefined array key 'data_value'"** same line — DB column is named `value` not `data_value`. **Fixed and manually applied to production.**
+
+3. **Published page has no CSS** — `CF_Head::render()` in the WordPress connector plugin never injected the CSS stored in `_clickfuzz_generated_css` post meta. **Fixed and deployed.** ✓
+
+### Files changed locally (not yet deployed to production)
+
+**`modules/pitchsnap/helpers/pitchsnap_wordpress_helper.php`**
+- `clickfuzz_web_update_wp_plugin()` was using wrong plugin source path (old v2.3.0):
+  - Was: `$plugin_src = FCPATH . 'wp-plugin/clickfuzz-connector/';`
+  - Now: `$plugin_src = FCPATH . 'modules/pitchsnap/assets/wp-plugin/clickfuzz-connector/';`
+- **Purpose:** Fixes "Update Connector" to push v2.6.0 (current) instead of v2.3.0 (old, missing class-cf-head.php)
+
+**`modules/pitchsnap/assets/wp-plugin/clickfuzz-connector/includes/class-cf-head.php`**
+- Added CSS injection at end of `CF_Head::render()`:
+  ```php
+  $page_css = (string) get_post_meta($post_id, CF_Pages::META_CSS, true);
+  if ($page_css !== '') {
+      echo '<style id="cf-page-css">' . $page_css . '</style>' . "\n";
+  }
+  ```
+- **Purpose:** Injects stored page CSS into `wp_head`. CSS data already in WordPress post meta from previous publish attempts.
+
+### DA MCP server.py — REWRITTEN (2026-12-08)
+
+**File:** `/Users/mymac/Desktop/Projects/HomesinCDA.com/claude_mcp/directadmin-mcp/server.py`
+
+**Problem:** `CMD_FILE_MANAGER` is now scoped to the primary domain `clgorman.com` only. Reads return 404 and uploads return 500 for `domains/clickfuzz.com/` paths.
+
+**Fix:** Rewrote `server.py` to use the DA Evolution API:
+- Reads: `GET /api/filemanager/download?path=<relative>` (confirmed working)
+- Directory listing: `GET /api/filemanager/list?path=<relative>` (confirmed working)
+- Upload: `POST /api/filemanager-actions/upload?path=<relative_dir>` with `files[]=@file` multipart — **confirmed working, 204 response**
+
+Paths are relative to the home directory (e.g., `domains/clickfuzz.com/public_html/...`). `_to_evo_path()` strips `/home/clgorman/` prefix automatically.
+
+**Server restart required** after the rewrite — MCP must be reloaded in Claude Code for the new server.py to take effect.
+
+### Resolution summary
+
+All fixes deployed and committed to main as of `3e576fe`. See WordPress Connector section above for full details including CSS rendering fix and three-location sync rule.
 
 ---
 

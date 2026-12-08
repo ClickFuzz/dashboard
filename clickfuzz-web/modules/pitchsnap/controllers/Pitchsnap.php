@@ -1100,7 +1100,76 @@ class Pitchsnap extends AdminController
         }
         $data['guardrail_values'] = $gr_values;
 
+        // Visualizer model management data
+        $data['viz_active_model'] = get_option('pitchsnap_visualizer_openai_model') ?: 'gpt-image-2.5-sunburst-2026-09-08';
+        $known_models_raw         = get_option('pitchsnap_viz_last_known_models');
+        $data['viz_known_models'] = $known_models_raw ? (json_decode($known_models_raw, true) ?: []) : [];
+
         $this->load->view('pitchsnap/admin_settings', $data);
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // Visualizer — model management (admin AJAX)
+    // ═══════════════════════════════════════════════════════════════════════
+
+    public function viz_discover_models()
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'error' => 'Unauthorized']); }
+        if ($this->input->server('REQUEST_METHOD') !== 'POST') {
+            return $this->_json(['success' => false, 'error' => 'POST required.']);
+        }
+
+        $openai_key = get_option('pitchsnap_openai_api_key');
+        if (!$openai_key) {
+            return $this->_json(['success' => false, 'error' => 'OpenAI API key not configured in Settings.']);
+        }
+
+        $ch = curl_init('https://api.openai.com/v1/models');
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER     => ['Authorization: Bearer ' . $openai_key],
+            CURLOPT_TIMEOUT        => 30,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_SSL_VERIFYPEER => true,
+        ]);
+        $response  = curl_exec($ch);
+        $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curl_err  = curl_error($ch);
+        curl_close($ch);
+
+        if ($curl_err) {
+            return $this->_json(['success' => false, 'error' => 'Network error: ' . $curl_err]);
+        }
+        if ($http_code !== 200) {
+            return $this->_json(['success' => false, 'error' => 'OpenAI returned HTTP ' . $http_code . '.']);
+        }
+
+        $data = json_decode($response, true);
+        $all  = $data['data'] ?? [];
+
+        // Filter to models documented to support /v1/images/edits.
+        // The gpt-image-* family is the only OpenAI family documented for image editing.
+        // Account visibility alone does not establish edit support.
+        $edit_models = [];
+        foreach ($all as $m) {
+            $id = $m['id'] ?? '';
+            if (strpos($id, 'gpt-image-') !== 0) { continue; }
+            $edit_models[] = [
+                'id'       => $id,
+                'created'  => $m['created'] ?? 0,
+                'snapshot' => (bool) preg_match('/\d{4}-\d{2}-\d{2}/', $id),
+            ];
+        }
+        usort($edit_models, function ($a, $b) { return $b['created'] - $a['created']; });
+
+        update_option('pitchsnap_viz_last_known_models', json_encode($edit_models));
+
+        return $this->_json([
+            'success'   => true,
+            'models'    => $edit_models,
+            'active'    => get_option('pitchsnap_visualizer_openai_model') ?: 'gpt-image-2.5-sunburst-2026-09-08',
+            'csrf_hash' => $this->security->get_csrf_hash(),
+        ]);
     }
 
     public function clear_logs()
@@ -1142,6 +1211,10 @@ class Pitchsnap extends AdminController
         update_option('pitchsnap_model',               $model ?: 'claude-sonnet-4-6');
         update_option('pitchsnap_generation_prompt',   $prompt);
         update_option('pitchsnap_nd_generation_prompt',$this->input->post('pitchsnap_nd_generation_prompt'));
+
+        // ── OpenAI credentials ────────────────────────────────────────────────
+        $openai_key = $this->input->post('pitchsnap_openai_api_key');
+        if (!empty($openai_key)) { update_option('pitchsnap_openai_api_key', trim((string) $openai_key)); }
 
         // ── Generation guardrails ─────────────────────────────────────────────
         // hidden+checkbox pattern in view guarantees each key is always present in POST
@@ -1229,8 +1302,15 @@ class Pitchsnap extends AdminController
             update_option('pitchsnap_terms_conditions_template',  $this->input->post('pitchsnap_terms_conditions_template'));
         }
 
+        if (array_key_exists('pitchsnap_apps_submitted', $_POST)) {
+            $viz_model = trim((string) $this->input->post('pitchsnap_visualizer_openai_model', true));
+            if ($viz_model !== '') {
+                update_option('pitchsnap_visualizer_openai_model', $viz_model);
+            }
+        }
+
         $tab = $this->input->post('active_tab', true);
-        $tab = in_array($tab, ['general', 'legal', 'logs']) ? $tab : 'general';
+        $tab = in_array($tab, ['general', 'legal', 'logs', 'apps']) ? $tab : 'general';
         set_alert('success', 'ClickFuzz Web settings saved.');
         redirect(admin_url('pitchsnap/settings?tab=' . $tab));
     }
@@ -1566,12 +1646,13 @@ class Pitchsnap extends AdminController
 
         $modification_request = trim($this->input->post('modification_request', true));
         if (empty($modification_request)) { return $this->_json(['success' => false, 'message' => 'Please describe the changes you want to make.']); }
+        $original_status = $website->status ?? 'review_required';
         if (!$this->pitchsnap_model->lock_for_modification($id)) { return $this->_json(['success' => false, 'message' => 'A modification is already in progress for this website. Please wait.']); }
 
         // Create N+1 immediately; N stays primary until cron completes the modification
         $new_id = $this->pitchsnap_model->create_version_from($id);
         if (!$new_id) {
-            $this->pitchsnap_model->unlock_modification($id);
+            $this->pitchsnap_model->unlock_modification($id, $original_status);
             return $this->_json(['success' => false, 'message' => 'Could not create new version row.']);
         }
 
@@ -1606,10 +1687,83 @@ class Pitchsnap extends AdminController
             'provider'          => 'anthropic',
             'generation_prompt' => $prompt_prefix . $prompt,
         ]);
-        $this->pitchsnap_model->unlock_modification($id);
+        $this->pitchsnap_model->unlock_modification($id, $original_status);
 
         log_activity('ClickFuzz Web: AI modification queued [Website ID: ' . $new_id . ', from: ' . $id . '] ' . substr($modification_request, 0, 120));
         return $this->_json(['success' => true, 'message' => 'Modification queued. The preview will be updated within a few minutes.', 'new_id' => $new_id]);
+    }
+
+    public function site_chrome_get($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        $id = (int) $id;
+        if (!$id) { return $this->_json(['success' => false, 'message' => 'Invalid website ID.']); }
+        $website = $this->pitchsnap_model->get($id);
+        if (!$website) { return $this->_json(['success' => false, 'message' => 'Website not found.']); }
+        $site = $this->pitchsnap_model->get_site_by_website_id($id)
+              ?: $this->pitchsnap_model->get_site_by_lead_id((int) $website->lead_id);
+        if (!$site) { return $this->_json(['success' => false, 'message' => 'No site record found.']); }
+
+        $after = strstr($site->domain ?? '', '/sites/');
+        $slug  = ($after !== false) ? substr($after, strlen('/sites/')) : '';
+        if (!$slug || !preg_match('/^[a-z0-9\\-]+$/', $slug)) {
+            return $this->_json(['success' => false, 'message' => 'Could not determine site slug from domain.']);
+        }
+
+        $base        = dirname(FCPATH) . '/sites/' . $slug . '/_cf/';
+        $header_path = $base . 'header.html';
+        $footer_path = $base . 'footer.html';
+        $has_chrome  = file_exists($header_path) && file_exists($footer_path);
+
+        return $this->_json([
+            'success'    => true,
+            'has_chrome' => $has_chrome,
+            'header'     => $has_chrome ? file_get_contents($header_path) : '',
+            'footer'     => $has_chrome ? file_get_contents($footer_path) : '',
+        ]);
+    }
+
+    public function site_chrome_save($id = '')
+    {
+        if (!is_admin()) { return $this->_json(['success' => false, 'message' => 'Access denied.']); }
+        if ($this->input->method() !== 'post') { return $this->_json(['success' => false, 'message' => 'Invalid request.']); }
+        $id = (int) $id;
+        if (!$id) { return $this->_json(['success' => false, 'message' => 'Invalid website ID.']); }
+        $website = $this->pitchsnap_model->get($id);
+        if (!$website) { return $this->_json(['success' => false, 'message' => 'Website not found.']); }
+        $site = $this->pitchsnap_model->get_site_by_website_id($id)
+              ?: $this->pitchsnap_model->get_site_by_lead_id((int) $website->lead_id);
+        if (!$site) { return $this->_json(['success' => false, 'message' => 'No site found for this website.']); }
+
+        $after = strstr($site->domain ?? '', '/sites/');
+        $slug  = ($after !== false) ? substr($after, strlen('/sites/')) : '';
+        if (!$slug || !preg_match('/^[a-z0-9\\-]+$/', $slug)) {
+            return $this->_json(['success' => false, 'message' => 'Could not determine site slug from domain.']);
+        }
+
+        if (!function_exists('clickfuzz_web_site_put')) {
+            $this->load->helper('pitchsnap_generation');
+        }
+
+        $errors = [];
+        $header = $this->input->post('header', false);
+        $footer = $this->input->post('footer', false);
+
+        if ($header !== null && $header !== false) {
+            $r = clickfuzz_web_site_put($slug, '_cf/header.html', $header);
+            if (!$r['success']) { $errors[] = 'Header: ' . $r['error']; }
+        }
+        if ($footer !== null && $footer !== false) {
+            $r = clickfuzz_web_site_put($slug, '_cf/footer.html', $footer);
+            if (!$r['success']) { $errors[] = 'Footer: ' . $r['error']; }
+        }
+
+        if (!empty($errors)) {
+            return $this->_json(['success' => false, 'message' => implode('; ', $errors)]);
+        }
+
+        log_activity('ClickFuzz Web: site chrome updated [Website ID: ' . $id . ', site: ' . $slug . ']');
+        return $this->_json(['success' => true, 'message' => 'Header and footer saved and deployed.']);
     }
 
     public function ghl_link_location($id = '')

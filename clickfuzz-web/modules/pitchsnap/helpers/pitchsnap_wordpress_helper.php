@@ -1426,14 +1426,10 @@ if (get_post_meta(get_the_ID(), '_clickfuzz_generated_page', true)) {
     $cfw_safe_css  = str_replace(['<?php', '<?=', '<?', '?>'], '', (string) get_post_meta($cfw_id, '_clickfuzz_generated_css',  true));
     $cfw_safe_html = str_replace(['<?php', '<?=', '<?', '?>'], '', (string) get_post_meta($cfw_id, '_clickfuzz_generated_html', true));
     $cfw_safe_js   = str_replace(['<?php', '<?=', '<?', '?>'], '', (string) get_post_meta($cfw_id, '_clickfuzz_generated_js',   true));
-    // Strip site chrome — get_header()/get_footer() already render header and footer
-    $cfw_safe_html = preg_replace('/<header\b[^>]*>[\s\S]*?<\/header>\s*/i', '', $cfw_safe_html, 1);
-    $cfw_safe_html = preg_replace('/\s*<footer\b[^>]*>[\s\S]*?<\/footer>/i', '', $cfw_safe_html);
-    $cfw_safe_html = trim($cfw_safe_html);
     if ($cfw_safe_css) {
         echo '<style id="cfw-page-css-' . (int) $cfw_id . '">' . $cfw_safe_css . '</style>' . "\n";
     }
-    echo '<main id="cfw-page-' . (int) $cfw_id . '" class="cfw-generated-page" data-cfw-page="1">' . "\n";
+    echo '<main id="cfw-page-' . (int) $cfw_id . '" class="cfw-generated-page cf-pg" data-cfw-page="1">' . "\n";
     echo $cfw_safe_html;
     echo '</main>' . "\n";
     if ($cfw_safe_js) {
@@ -2520,7 +2516,7 @@ function _cfw_wp_extract_package_files($zip_path)
  */
 function clickfuzz_web_update_wp_plugin($website_id)
 {
-    $plugin_src = FCPATH . 'wp-plugin/clickfuzz-connector/';
+    $plugin_src = FCPATH . 'modules/pitchsnap/assets/wp-plugin/clickfuzz-connector/';
     if (!is_dir($plugin_src)) {
         return ['success' => false, 'code' => 0, 'body' => null, 'error' => 'Plugin source directory not found on server.'];
     }

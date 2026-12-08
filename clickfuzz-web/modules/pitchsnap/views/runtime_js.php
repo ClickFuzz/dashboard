@@ -40,9 +40,9 @@
 
     if (!TOKEN) { return; }
 
-    // ── Published mode: fetch menu config and apply to nav ───────────────────
-    // Fail-safe: any error leaves the static HTML navigation untouched.
-    if (IS_PUBLISHED && SITE_TOKEN) {
+    // ── Site runtime features (menu config + feature packages) ───────────────
+    // Runs on preview and published — SITE_TOKEN is the credential.
+    if (SITE_TOKEN) {
         (function () {
             function applyMenuConfig(items) {
                 if (!items || !items.length) { return; }
@@ -1035,7 +1035,11 @@
                 if (msgEl) { msgEl.className = 'cf-msg cf-error'; msgEl.textContent = 'Something went wrong.'; msgEl.style.display = 'block'; }
             }
         };
-        xhr.send(JSON.stringify({ form_id: parseInt(formId, 10), site_token: siteToken, fields: fields }));
+        var submitPayload = { form_id: parseInt(formId, 10), site_token: siteToken, fields: fields };
+        if (root.CF_PAINT_HEX && /^[0-9a-fA-F]{6}$/.test(root.CF_PAINT_HEX)) {
+            submitPayload.paint_color_hex = root.CF_PAINT_HEX;
+        }
+        xhr.send(JSON.stringify(submitPayload));
     }
 
     function openPopup(formId) {

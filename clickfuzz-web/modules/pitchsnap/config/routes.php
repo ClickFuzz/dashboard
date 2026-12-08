@@ -41,6 +41,14 @@ $route['pitchsnap/finalize_design/(:num)'] = 'pitchsnap/finalize_design/$1';
 $route['pitchsnap/modify_generation/(:num)'] = 'pitchsnap_generation/modify/$1';
 
 
+// Visualizer — public runtime feature endpoints
+$route['pitchsnap/visualizer-upload/(:any)'] = 'pitchsnap_visualizer/upload/$1';
+$route['pitchsnap/visualizer-mask']          = 'pitchsnap_visualizer/mask';
+$route['pitchsnap/visualizer/(:any)']        = 'pitchsnap_visualizer/script/$1';
+
+// Visualizer — admin model management
+$route['pitchsnap/viz_discover_models']  = 'pitchsnap/viz_discover_models';
+
 // Forms — public runtime endpoints
 $route['pitchsnap/form_render/(:num)'] = 'pitchsnap_runtime/form_render/$1';
 $route['pitchsnap/form_submit']        = 'pitchsnap_runtime/form_submit';

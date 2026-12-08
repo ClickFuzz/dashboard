@@ -91,5 +91,10 @@ class CF_Head
         if ($schema_json !== '') {
             echo $schema_json . "\n";
         }
+
+        $page_css = (string) get_post_meta($post_id, CF_Pages::META_CSS, true);
+        if ($page_css !== '') {
+            echo '<style id="cf-page-css">' . $page_css . '</style>' . "\n";
+        }
     }
 }

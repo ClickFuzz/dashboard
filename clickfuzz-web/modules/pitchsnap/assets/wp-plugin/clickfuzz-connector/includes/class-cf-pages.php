@@ -82,7 +82,7 @@ class CF_Pages
             'post_status'  => isset($params['status']) ? sanitize_key($params['status']) : 'draft',
             'post_title'   => sanitize_text_field($params['title'] ?? ''),
             'post_name'    => sanitize_title($params['slug'] ?? ($params['title'] ?? '')),
-            'post_content' => $params['html'] ?? '',
+            'post_content' => !empty($params['html']) ? '<div class="cf-pg">' . $params['html'] . '</div>' : '',
             'post_parent'  => (int) ($params['parent_wp_id'] ?? 0),
         ];
 
@@ -165,7 +165,7 @@ class CF_Pages
         if (isset($params['slug']))          $post_data['post_name']    = sanitize_title($params['slug']);
         if (isset($params['status']))        $post_data['post_status']  = sanitize_key($params['status']);
         if (isset($params['parent_wp_id']))  $post_data['post_parent']  = (int) $params['parent_wp_id'];
-        if (array_key_exists('html', $params)) $post_data['post_content'] = $params['html'];
+        if (array_key_exists('html', $params)) $post_data['post_content'] = !empty($params['html']) ? '<div class="cf-pg">' . $params['html'] . '</div>' : '';
 
         if (count($post_data) > 1) {
             $result = wp_update_post($post_data, true);

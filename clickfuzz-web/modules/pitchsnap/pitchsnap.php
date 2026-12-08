@@ -178,7 +178,7 @@ function clickfuzz_web_add_menu_items()
 function clickfuzz_web_db_upgrade()
 {
     // Version gate: skip all schema/settings checks once already up to date.
-    if ((int) get_option('pitchsnap_db_version') >= 52) {
+    if ((int) get_option('pitchsnap_db_version') >= 55) {
         return;
     }
 
@@ -1935,11 +1935,64 @@ function clickfuzz_web_db_upgrade()
         }
     }
 
+    // v53: paint visualizer — upload tracking + paint_color_hex on form submissions
+    $tviz = db_prefix() . 'pitchsnap_visualizer_uploads';
+    if (!$CI->db->table_exists($tviz)) {
+        $CI->db->query("
+            CREATE TABLE IF NOT EXISTS `{$tviz}` (
+                `id`                INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
+                `site_id`           INT(11) NOT NULL,
+                `upload_token`      CHAR(64) NOT NULL,
+                `filename`          VARCHAR(255) NOT NULL,
+                `original_filename` VARCHAR(255) NOT NULL,
+                `mime_type`         VARCHAR(50) NOT NULL,
+                `file_size`         INT(11) UNSIGNED NOT NULL DEFAULT 0,
+                `mask_status`       ENUM('pending','ready','failed') NOT NULL DEFAULT 'pending',
+                `mask_path`         VARCHAR(500) DEFAULT NULL,
+                `mask_provider`     VARCHAR(50) DEFAULT NULL,
+                `mask_error`        TEXT DEFAULT NULL,
+                `dateadded`         DATETIME NOT NULL,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_viz_token` (`upload_token`),
+                KEY `idx_viz_site` (`site_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ");
+    }
+    $tfs53 = db_prefix() . 'pitchsnap_form_submissions';
+    if ($CI->db->table_exists($tfs53) && !$CI->db->field_exists('paint_color_hex', $tfs53)) {
+        $CI->db->query("ALTER TABLE `{$tfs53}` ADD COLUMN `paint_color_hex` CHAR(6) DEFAULT NULL AFTER `ghl_contact_id`");
+    }
+
+    // v54 — seed OpenAI key option and default mask provider for paint visualizer
+    if (!get_option('pitchsnap_openai_api_key')) {
+        add_option('pitchsnap_openai_api_key', '');
+    }
+    if (!get_option('pitchsnap_visualizer_mask_provider')) {
+        add_option('pitchsnap_visualizer_mask_provider', 'openai_edit');
+    }
+
+    // v55 — visualizer model management: seed active model option, add DB tracking columns
+    if (!get_option('pitchsnap_visualizer_openai_model')) {
+        add_option('pitchsnap_visualizer_openai_model', 'gpt-image-2.5-sunburst-2026-09-08');
+    }
+    if (!get_option('pitchsnap_visualizer_prompt_version')) {
+        add_option('pitchsnap_visualizer_prompt_version', '1');
+    }
+    $tvu = db_prefix() . 'pitchsnap_visualizer_uploads';
+    if ($CI->db->table_exists($tvu)) {
+        if (!$CI->db->field_exists('model_id', $tvu)) {
+            $CI->db->query("ALTER TABLE `{$tvu}` ADD COLUMN `model_id` VARCHAR(120) DEFAULT NULL AFTER `mask_error`");
+        }
+        if (!$CI->db->field_exists('prompt_version', $tvu)) {
+            $CI->db->query("ALTER TABLE `{$tvu}` ADD COLUMN `prompt_version` VARCHAR(20) DEFAULT NULL AFTER `model_id`");
+        }
+    }
+
     // Mark schema as current so this function is a no-op on future requests
     if (!get_option('pitchsnap_db_version')) {
-        add_option('pitchsnap_db_version', '52');
+        add_option('pitchsnap_db_version', '55');
     } else {
-        update_option('pitchsnap_db_version', '52');
+        update_option('pitchsnap_db_version', '55');
     }
 }
 
