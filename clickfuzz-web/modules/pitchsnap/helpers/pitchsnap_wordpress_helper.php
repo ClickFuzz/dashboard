@@ -2520,7 +2520,7 @@ function _cfw_wp_extract_package_files($zip_path)
  */
 function clickfuzz_web_update_wp_plugin($website_id)
 {
-    $plugin_src = FCPATH . 'wp-plugin/clickfuzz-connector/';
+    $plugin_src = FCPATH . 'modules/pitchsnap/assets/wp-plugin/clickfuzz-connector/';
     if (!is_dir($plugin_src)) {
         return ['success' => false, 'code' => 0, 'body' => null, 'error' => 'Plugin source directory not found on server.'];
     }

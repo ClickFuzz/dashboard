@@ -1200,7 +1200,7 @@ function clickfuzz_web_publish_page_wp($page, $site, $gen, $parent_wp_page_id = 
         $site_data_rows = $CI_inst->pitchsnap_model->get_site_data((int) $site->id);
         if ($site_data_rows) {
             $sd = [];
-            foreach ($site_data_rows as $_sdr) { $sd[$_sdr->data_key] = $_sdr->data_value; }
+            foreach ($site_data_rows as $_sdr) { $sd[$_sdr['data_key']] = $_sdr['value']; }
             if (!empty($sd['business.friendly_name'])) {
                 require_once FCPATH . 'modules/pitchsnap/features/schema/SchemaService.php';
                 // Resolve hours
