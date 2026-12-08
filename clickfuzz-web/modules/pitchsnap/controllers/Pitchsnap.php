@@ -3100,6 +3100,44 @@ class Pitchsnap extends AdminController
         echo json_encode(['success' => true, 'message' => 'New version saved.', 'gen_id' => $gen_id]);
     }
 
+    // POST pitchsnap/page_css_save/{page_id} — AJAX: save CSS into current page version
+    public function page_css_save($page_id = '')
+    {
+        header('Content-Type: application/json');
+        if (!is_admin()) { echo json_encode(['success' => false, 'error' => 'Forbidden']); return; }
+        if ($this->input->method() !== 'post') { echo json_encode(['success' => false, 'error' => 'POST required']); return; }
+
+        $page_id = (int) $page_id;
+        $page    = $this->pitchsnap_model->get_page($page_id);
+        if (!$page) { echo json_encode(['success' => false, 'error' => 'Page not found']); return; }
+
+        $current_gen = $this->pitchsnap_model->get_current_page_generation($page_id);
+        if (!$current_gen) {
+            echo json_encode(['success' => false, 'error' => 'No generated content exists for this page yet']);
+            return;
+        }
+
+        $css = $this->input->post('css', false) ?? '';
+
+        $gen_id = $this->pitchsnap_model->create_page_generation($page_id, $page->site_id, [
+            'html_content' => $current_gen->html_content ?? '',
+            'css_content'  => $css,
+            'js_content'   => $current_gen->js_content  ?? '',
+            'source'       => 'manual_edit',
+        ]);
+
+        if (!$gen_id) {
+            echo json_encode(['success' => false, 'error' => 'Failed to save version']);
+            return;
+        }
+
+        $this->pitchsnap_model->set_current_page_generation($page_id, $gen_id);
+        $this->pitchsnap_model->update_page($page_id, ['generation_status' => 'generated']);
+        log_activity('ClickFuzz Web: Page CSS saved as new version [Page #' . $page_id . ']');
+
+        echo json_encode(['success' => true, 'message' => 'CSS saved.', 'gen_id' => $gen_id]);
+    }
+
     // -----------------------------------------------------------------------
     // Phase 4.6 — Internal page AI modification
     // -----------------------------------------------------------------------

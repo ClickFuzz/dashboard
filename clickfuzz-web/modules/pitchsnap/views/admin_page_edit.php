@@ -234,6 +234,30 @@ $_is_trashed = $page->status === 'trash';
                     </div>
                     <?php } ?>
 
+                    <!-- Panel: Page CSS editor -->
+                    <?php if ($current_gen && !$_is_trashed) { ?>
+                    <div class="panel_s">
+                        <div class="panel-body">
+                            <h5 class="tw-font-semibold mbot10">Page CSS</h5>
+                            <p class="text-muted" style="font-size:12px; margin-bottom:10px;">
+                                Edit the page CSS directly. Saving creates a new version and sets it as primary.
+                            </p>
+                            <textarea id="ps-page-css-editor" class="form-control" rows="16"
+                                      style="font-family:'Courier New',Courier,monospace; font-size:11px; line-height:1.6; resize:vertical; tab-size:2;"
+                                      ><?php echo htmlspecialchars($current_gen->css_content ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8'); ?></textarea>
+                            <div style="margin-top:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                                <button type="button" class="btn btn-primary btn-sm" onclick="psSavePageCss();">
+                                    <i class="fa fa-save"></i> Save CSS
+                                </button>
+                                <button type="button" class="btn btn-default btn-sm" onclick="psResetCssEditor();">
+                                    Reset
+                                </button>
+                                <span id="ps-css-save-status" style="font-size:12px;"></span>
+                            </div>
+                        </div>
+                    </div>
+                    <?php } ?>
+
                     <!-- Panel: AI Modify -->
                     <?php if ($current_gen && !empty($current_gen->html_content) && !$_is_trashed) { ?>
                     <div class="panel_s" id="ps-ai-modify-panel">
@@ -578,8 +602,10 @@ var PS_CSRF_HASH        = <?php echo json_encode($this->security->get_csrf_hash(
 var PS_ATTACH_URL       = '<?php echo admin_url("pitchsnap/page_media_attach/" . (int)$page->id); ?>';
 var PS_DETACH_URL       = '<?php echo admin_url("pitchsnap/page_media_detach/" . (int)$page->id); ?>';
 var PS_CONTENT_SAVE_URL = '<?php echo admin_url("pitchsnap/page_content_save/" . (int)$page->id); ?>';
+var PS_CSS_SAVE_URL     = '<?php echo admin_url("pitchsnap/page_css_save/" . (int)$page->id); ?>';
 var PS_AI_MODIFY_URL    = '<?php echo admin_url("pitchsnap/page_ai_modify/" . (int)$page->id); ?>';
 var psOriginalHtml      = <?php echo json_encode($current_gen ? ($current_gen->html_content ?? '') : ''); ?>;
+var psOriginalCss       = <?php echo json_encode($current_gen ? ($current_gen->css_content  ?? '') : ''); ?>;
 
 function psSavePageContent() {
     var editor = document.getElementById('ps-page-html-editor');
@@ -612,6 +638,39 @@ function psResetHtmlEditor() {
     var editor = document.getElementById('ps-page-html-editor');
     if (editor) { editor.value = psOriginalHtml; }
     document.getElementById('ps-html-save-status').innerHTML = '';
+}
+
+function psSavePageCss() {
+    var editor = document.getElementById('ps-page-css-editor');
+    var status = document.getElementById('ps-css-save-status');
+    if (!editor) { return; }
+    status.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Saving&hellip;';
+    var body = PS_CSRF_NAME + '=' + encodeURIComponent(PS_CSRF_HASH)
+             + '&css=' + encodeURIComponent(editor.value);
+    fetch(PS_CSS_SAVE_URL, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: body
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(j) {
+        if (j.success) {
+            psOriginalCss = editor.value;
+            status.innerHTML = '<span class="text-success"><i class="fa fa-check"></i> ' + j.message + ' Reloading&hellip;</span>';
+            setTimeout(function() { window.location.reload(); }, 1200);
+        } else {
+            status.innerHTML = '<span class="text-danger"><i class="fa fa-times"></i> ' + j.error + '</span>';
+        }
+    })
+    .catch(function() {
+        status.innerHTML = '<span class="text-danger"><i class="fa fa-times"></i> Request failed.</span>';
+    });
+}
+
+function psResetCssEditor() {
+    var editor = document.getElementById('ps-page-css-editor');
+    if (editor) { editor.value = psOriginalCss; }
+    document.getElementById('ps-css-save-status').innerHTML = '';
 }
 
 function psSubmitPublish(btn) {
