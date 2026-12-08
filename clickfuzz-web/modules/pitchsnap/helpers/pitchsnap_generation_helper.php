@@ -502,6 +502,111 @@ function clickfuzz_web_site_put(string $slug, string $relative_path, string $con
 }
 
 /**
+ * Recursively delete a remote FTP directory and all its contents.
+ * Returns true when the directory is fully removed (or was already absent).
+ * Internal helper — not for direct use outside this file.
+ */
+function _cfw_ftp_rmdir_recursive($conn, string $dir): bool
+{
+    // Prefer MLSD (PHP 7.3+, structured); fall back to raw LIST parsing.
+    $entries = @ftp_mlsd($conn, $dir);
+    if ($entries !== false) {
+        foreach ($entries as $entry) {
+            $name = $entry['name'] ?? '';
+            $type = $entry['type'] ?? '';
+            if ($name === '.' || $name === '..') { continue; }
+            $path = rtrim($dir, '/') . '/' . $name;
+            if ($type === 'dir') {
+                _cfw_ftp_rmdir_recursive($conn, $path);
+            } else {
+                @ftp_delete($conn, $path);
+            }
+        }
+    } else {
+        $raw = @ftp_rawlist($conn, $dir);
+        if (!empty($raw)) {
+            foreach ($raw as $line) {
+                // Unix listing: "drwxr-xr-x  2 user group  4096 Jan 1 00:00 filename"
+                $parts = preg_split('/\s+/', ltrim($line), 9);
+                if (count($parts) < 9) { continue; }
+                $name = $parts[8];
+                if ($name === '.' || $name === '..') { continue; }
+                $path = rtrim($dir, '/') . '/' . $name;
+                if ($parts[0][0] === 'd') {
+                    _cfw_ftp_rmdir_recursive($conn, $path);
+                } else {
+                    @ftp_delete($conn, $path);
+                }
+            }
+        }
+    }
+    return (bool) @ftp_rmdir($conn, $dir);
+}
+
+/**
+ * Delete the entire published site directory for $slug from the remote FTP server.
+ *
+ * Uses Explicit FTPS (ftp_ssl_connect on port 21) with passive mode — mirrors the
+ * TLS + passive setup used by clickfuzz_web_remote_put for uploads.
+ *
+ * Returns:
+ *   ['success' => true,  'error' => null,          'remote_path' => string|null]  — deleted or nothing to delete
+ *   ['success' => false, 'error' => string,         'remote_path' => string]       — partial/failed; show remote_path to admin
+ *
+ * When FTP is not configured, returns success immediately (no-op).
+ */
+function clickfuzz_web_remote_delete_site(string $slug): array
+{
+    $host = get_option('pitchsnap_publish_ftp_host');
+    $user = get_option('pitchsnap_publish_ftp_user');
+    $pass = get_option('pitchsnap_publish_ftp_pass');
+    $base = get_option('pitchsnap_publish_ftp_base');
+
+    if (!$host || !$user || !$pass || !$base) {
+        return ['success' => true, 'error' => null, 'remote_path' => null];
+    }
+
+    $remote_path = rtrim($base, '/') . '/' . $slug;
+
+    if (!function_exists('ftp_ssl_connect')) {
+        return ['success' => false, 'error' => 'PHP FTP SSL extension not available.', 'remote_path' => $remote_path];
+    }
+
+    $conn = @ftp_ssl_connect($host, 21, 15);
+    if (!$conn) {
+        return ['success' => false, 'error' => 'Could not connect to FTP server.', 'remote_path' => $remote_path];
+    }
+
+    if (!@ftp_login($conn, $user, $pass)) {
+        ftp_close($conn);
+        return ['success' => false, 'error' => 'FTP authentication failed.', 'remote_path' => $remote_path];
+    }
+
+    ftp_pasv($conn, true);
+
+    // If the directory doesn't exist on the remote, nothing to do.
+    if (@ftp_chdir($conn, $remote_path) === false) {
+        ftp_close($conn);
+        return ['success' => true, 'error' => null, 'remote_path' => $remote_path];
+    }
+    // Step back so we can delete $remote_path itself from its parent.
+    @ftp_cdup($conn);
+
+    $ok = _cfw_ftp_rmdir_recursive($conn, $remote_path);
+    ftp_close($conn);
+
+    if (!$ok) {
+        return [
+            'success'     => false,
+            'error'       => 'FTP removal incomplete.',
+            'remote_path' => $remote_path,
+        ];
+    }
+
+    return ['success' => true, 'error' => null, 'remote_path' => $remote_path];
+}
+
+/**
  * Separates published site HTML into chrome partials and shared stylesheet,
  * then persists them locally and pushes to the hosted server.
  * Writes: _cf/header.html, _cf/footer.html, _cf/head.html, assets/style.css
