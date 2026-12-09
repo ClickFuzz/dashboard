@@ -1,0 +1,7 @@
+# Ignore all uploaded files but track server config .htaccess files
+*
+!.gitignore
+!pitchsnap/
+!pitchsnap/viz/
+!pitchsnap/viz/masks/
+!pitchsnap/viz/masks/.htaccess
