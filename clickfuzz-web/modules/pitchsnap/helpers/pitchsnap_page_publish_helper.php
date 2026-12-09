@@ -690,6 +690,94 @@ function clickfuzz_web_write_sitemap($site_dir, $site_base_url, array $published
 }
 
 // ---------------------------------------------------------------------------
+// Homepage re-publish (HTML sites) — rebuilds index.html from generation record
+// ---------------------------------------------------------------------------
+
+/**
+ * Re-publishes the homepage page generation to index.html on an HTML site.
+ *
+ * Unlike inner pages, the homepage generation stores the complete HTML document
+ * (with <head>, header, footer etc.). This function:
+ *   1. Takes gen->html_content as the base document
+ *   2. Replaces inline <style> blocks with gen->css_content
+ *   3. Strips external scripts and re-injects the ClickFuzz runtime widget
+ *   4. Applies noindex and copyright transforms
+ *   5. Writes index.html and updates _cf/ chrome partials
+ *
+ * @return array ['success', 'url', 'published_path', 'error']
+ */
+function _cfw_republish_homepage_html($page, $site, $gen, $site_slug, $site_base_url)
+{
+    if (!function_exists('clickfuzz_web_normalize_copyright_year')) {
+        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
+    }
+
+    $html = (string) ($gen->html_content ?? '');
+    if (!$html) {
+        return ['success' => false, 'url' => null, 'published_path' => null, 'error' => 'Homepage generation has no HTML content.'];
+    }
+
+    // Replace inline <style> blocks in <head> with gen->css_content
+    $css = (string) ($gen->css_content ?? '');
+    if (stripos($html, '<head') !== false) {
+        $html = preg_replace_callback('/<head[^>]*>[\s\S]*?<\/head>/i', function ($m) use ($css) {
+            $head = preg_replace('/<style[^>]*>[\s\S]*?<\/style>/i', '', $m[0]);
+            if ($css) {
+                $head = str_ireplace('</head>', '<style>' . $css . '</style>' . "\n</head>", $head);
+            }
+            return $head;
+        }, $html);
+    } elseif ($css) {
+        $html = '<style>' . $css . '</style>' . "\n" . $html;
+    }
+
+    // Handle noindex: remove any existing tag, then add back if page requires it
+    $html = preg_replace('/<meta[^>]+noindex[^>]*>/i', '', $html);
+    if (!empty($page->noindex_page)) {
+        $html = str_ireplace('</head>', '<meta name="robots" content="noindex, nofollow">' . "\n</head>", $html);
+    }
+
+    // Normalize copyright year
+    $html = clickfuzz_web_normalize_copyright_year($html);
+
+    // Extract primary color from existing widget before stripping
+    $_pub_color = '';
+    if (preg_match('/<script[^>]+pitchsnap\/runtime\.js[^>]*\bdata-primary-color=["\']([^"\']{1,20})["\'][^>]*>/i', $html, $_mc)) {
+        $_c = trim($_mc[1]);
+        if (preg_match('/^#[0-9A-Fa-f]{3}$|^#[0-9A-Fa-f]{6}$/', $_c)) { $_pub_color = $_c; }
+    }
+
+    // Strip all external scripts and re-inject the runtime widget
+    $html = preg_replace('/<script[^>]+\bsrc=[^>]*>\s*<\/script>/i', '', $html);
+    $CI = & get_instance();
+    $src_website   = $CI->pitchsnap_model->get((int) ($site->source_website_id ?? 0));
+    $preview_token = $src_website ? ($src_website->preview_token ?? '') : '';
+    $site_token    = $site->site_token ?? '';
+    if ($preview_token) {
+        $widget = clickfuzz_web_runtime_script_tag($preview_token, $site_token, $_pub_color, 'published');
+        $html   = stripos($html, '</body>') !== false
+            ? str_ireplace('</body>', $widget . "\n</body>", $html)
+            : $html . "\n" . $widget;
+    }
+
+    // Write index.html (full HTML as fallback if chrome conversion below fails)
+    $index_result = clickfuzz_web_site_put($site_slug, 'index.html', $html);
+    if (!$index_result['success']) {
+        return ['success' => false, 'url' => null, 'published_path' => null, 'error' => $index_result['error']];
+    }
+
+    // Update _cf/ chrome partials; also rewrites index.html to SSI form when chrome is extractable
+    clickfuzz_web_write_site_chrome($site_slug, $html);
+
+    return [
+        'success'        => true,
+        'url'            => rtrim($site_base_url, '/') . '/',
+        'published_path' => '',
+        'error'          => null,
+    ];
+}
+
+// ---------------------------------------------------------------------------
 // HTML publishing — full flow
 // ---------------------------------------------------------------------------
 
@@ -740,6 +828,11 @@ function clickfuzz_web_publish_page_html($page, $site, $gen)
         : ($domain_row ? 'https://' . $domain_row->hostname : null);
     if (!$site_base_url) {
         return ['success' => false, 'url' => null, 'published_path' => null, 'error' => 'Site platform hostname not found. Publish the main site first.'];
+    }
+
+    // Homepage page: re-publish as site index (index.html), not as a sub-path page
+    if ($page->page_type === 'homepage') {
+        return _cfw_republish_homepage_html($page, $site, $gen, $site_slug, $site_base_url);
     }
 
     // Build URL path from page hierarchy

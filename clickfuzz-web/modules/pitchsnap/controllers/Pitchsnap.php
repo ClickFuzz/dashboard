@@ -2936,11 +2936,11 @@ class Pitchsnap extends AdminController
             ];
         }
 
-        // Legal pages bypass the normal publish flow: always regenerate from the
-        // current global template and write CSS to style.css. This means Settings
-        // changes propagate immediately without requiring a full site republish.
+        // Legal pages: if the user explicitly saved a manual HTML edit, publish
+        // that version through the normal flow. Otherwise regenerate from the
+        // global template so Settings changes propagate on the next publish.
         $legal_slugs = ['privacy-policy', 'terms-and-conditions'];
-        if (in_array($page->slug ?? '', $legal_slugs, true)) {
+        if (in_array($page->slug ?? '', $legal_slugs, true) && (!$gen || ($gen->source ?? '') !== 'manual_edit')) {
             if (!function_exists('clickfuzz_web_ensure_legal_pages')) {
                 require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_legal_pages_helper.php';
             }

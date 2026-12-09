@@ -252,6 +252,119 @@ function cfManusModify(websiteId) {
                     </div>
                 </div>
 
+                <!-- Site Header / Footer Editor -->
+                <?php if ($is_published && !empty($site)) { ?>
+                <div class="panel_s" id="ps_chrome_panel_wrap">
+                    <div class="panel-body">
+                        <div class="tw-flex tw-items-center tw-justify-between mbot10">
+                            <h5 class="tw-font-semibold" style="margin:0;">Header &amp; Footer HTML</h5>
+                            <button class="btn btn-default btn-xs" id="ps_chrome_toggle_btn"
+                                    onclick="psChromeToggle(<?php echo (int) $redesign->id; ?>)">
+                                <i class="fa fa-pencil"></i> Edit
+                            </button>
+                        </div>
+                        <p class="text-muted" style="font-size:12px; margin-bottom:0;">
+                            Edit the shared header and footer partials served to every page of this HTML site via SSI includes.
+                            Changes deploy immediately to the live site.
+                        </p>
+                        <div id="ps_chrome_editor" style="display:none; margin-top:14px;">
+                            <div id="ps_chrome_loading" class="text-muted" style="font-size:12px;">
+                                <i class="fa fa-spinner fa-spin"></i> Loading…
+                            </div>
+                            <div id="ps_chrome_fields" style="display:none;">
+                                <label class="tw-font-semibold" style="font-size:12px; display:block; margin-bottom:4px;">Header HTML</label>
+                                <textarea id="ps_chrome_header" class="form-control" rows="10"
+                                          style="font-family:monospace; font-size:11px; resize:vertical;"></textarea>
+                                <label class="tw-font-semibold" style="font-size:12px; display:block; margin:12px 0 4px;">Footer HTML</label>
+                                <textarea id="ps_chrome_footer" class="form-control" rows="10"
+                                          style="font-family:monospace; font-size:11px; resize:vertical;"></textarea>
+                                <div class="mtop10">
+                                    <button class="btn btn-primary btn-sm" id="ps_chrome_save_btn"
+                                            onclick="psChromeSave(<?php echo (int) $redesign->id; ?>)">
+                                        <i class="fa fa-save"></i> Save &amp; Deploy
+                                    </button>
+                                    <span id="ps_chrome_status" class="text-muted" style="font-size:12px; margin-left:10px;"></span>
+                                </div>
+                            </div>
+                            <div id="ps_chrome_no_chrome" style="display:none;" class="text-warning">
+                                <i class="fa fa-info-circle"></i>
+                                No SSI header/footer partials found for this site. Header and footer editing is only available for HTML-published sites that have been published at least once.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <script>
+                var _psChromeLoaded = false;
+                function psChromeToggle(websiteId) {
+                    var $editor = document.getElementById('ps_chrome_editor');
+                    var $btn    = document.getElementById('ps_chrome_toggle_btn');
+                    if ($editor.style.display === 'none') {
+                        $editor.style.display = 'block';
+                        $btn.innerHTML = '<i class="fa fa-times"></i> Close';
+                        if (!_psChromeLoaded) { psChromeLoad(websiteId); }
+                    } else {
+                        $editor.style.display = 'none';
+                        $btn.innerHTML = '<i class="fa fa-pencil"></i> Edit';
+                    }
+                }
+                function psChromeLoad(websiteId) {
+                    document.getElementById('ps_chrome_loading').style.display = 'block';
+                    document.getElementById('ps_chrome_fields').style.display  = 'none';
+                    document.getElementById('ps_chrome_no_chrome').style.display = 'none';
+                    fetch('<?php echo admin_url('pitchsnap/site_chrome_get/'); ?>' + websiteId)
+                        .then(function(r) { return r.json(); })
+                        .then(function(resp) {
+                            document.getElementById('ps_chrome_loading').style.display = 'none';
+                            if (!resp.success) {
+                                alert_float('danger', resp.message || 'Failed to load chrome.');
+                                return;
+                            }
+                            if (!resp.has_chrome) {
+                                document.getElementById('ps_chrome_no_chrome').style.display = 'block';
+                                return;
+                            }
+                            document.getElementById('ps_chrome_header').value = resp.header;
+                            document.getElementById('ps_chrome_footer').value = resp.footer;
+                            document.getElementById('ps_chrome_fields').style.display = 'block';
+                            _psChromeLoaded = true;
+                        })
+                        .catch(function(e) {
+                            document.getElementById('ps_chrome_loading').style.display = 'none';
+                            alert_float('danger', 'Error loading chrome: ' + (e.message || 'unknown'));
+                        });
+                }
+                function psChromeSave(websiteId) {
+                    var header = document.getElementById('ps_chrome_header').value;
+                    var footer = document.getElementById('ps_chrome_footer').value;
+                    var $btn   = document.getElementById('ps_chrome_save_btn');
+                    var $status = document.getElementById('ps_chrome_status');
+                    var orig   = $btn.innerHTML;
+                    $btn.disabled = true;
+                    $btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Saving…';
+                    $status.innerHTML = '';
+                    var data = new FormData();
+                    data.append('header', header);
+                    data.append('footer', footer);
+                    data.append('<?php echo $this->security->get_csrf_token_name(); ?>', '<?php echo $this->security->get_csrf_hash(); ?>');
+                    fetch('<?php echo admin_url('pitchsnap/site_chrome_save/'); ?>' + websiteId, { method: 'POST', body: data })
+                        .then(function(r) { return r.json(); })
+                        .then(function(resp) {
+                            $btn.disabled = false;
+                            $btn.innerHTML = orig;
+                            if (resp.success) {
+                                alert_float('success', resp.message || 'Saved.');
+                            } else {
+                                alert_float('danger', resp.message || 'Save failed.');
+                            }
+                        })
+                        .catch(function(e) {
+                            $btn.disabled = false;
+                            $btn.innerHTML = orig;
+                            alert_float('danger', 'Error: ' + (e.message || 'unknown'));
+                        });
+                }
+                </script>
+                <?php } ?>
 
                 <!-- Version History -->
                 <?php if (!empty($versions)) { ?>
