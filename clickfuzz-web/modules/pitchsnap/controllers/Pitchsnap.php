@@ -2552,9 +2552,18 @@ class Pitchsnap extends AdminController
         if (!$data['current_gen'] && $page->page_type === 'homepage' && $page->status !== 'trash') {
             $seed_html = $this->_resolve_site_preview_html($site);
             if ($seed_html) {
+                $seed_css = '';
+                if (stripos($seed_html, '<head') !== false
+                    && preg_match('/<head[^>]*>([\s\S]*?)<\/head>/i', $seed_html, $_hm)) {
+                    $_sp = [];
+                    if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $_hm[1], $_sm)) {
+                        $_sp = $_sm[1];
+                    }
+                    $seed_css = implode("\n", $_sp);
+                }
                 $seed_gen_id = $this->pitchsnap_model->create_page_generation($page_id, $page->site_id, [
                     'html_content' => $seed_html,
-                    'css_content'  => '',
+                    'css_content'  => $seed_css,
                     'js_content'   => '',
                     'source'       => 'homepage_seed',
                 ]);
@@ -2564,6 +2573,26 @@ class Pitchsnap extends AdminController
                     $data['current_gen']  = $this->pitchsnap_model->get_current_page_generation($page_id);
                     $data['generations']  = $this->pitchsnap_model->get_page_generations($page_id);
                 }
+            }
+        }
+
+        // Backfill css_content for homepage seeds created before CSS extraction was added.
+        // Fingerprint: css_content empty AND html_content still contains <head> (full-page seed).
+        if ($data['current_gen'] && $page->page_type === 'homepage'
+            && empty($data['current_gen']->css_content)
+            && stripos($data['current_gen']->html_content ?? '', '<head') !== false) {
+            $_bfill_css = '';
+            if (preg_match('/<head[^>]*>([\s\S]*?)<\/head>/i', $data['current_gen']->html_content, $_hm)) {
+                $_sp = [];
+                if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $_hm[1], $_sm)) {
+                    $_sp = $_sm[1];
+                }
+                $_bfill_css = implode("\n", $_sp);
+            }
+            if ($_bfill_css) {
+                $this->db->where('id', (int) $data['current_gen']->id)
+                         ->update(db_prefix() . 'pitchsnap_page_generations', ['css_content' => $_bfill_css]);
+                $data['current_gen']->css_content = $_bfill_css;
             }
         }
 

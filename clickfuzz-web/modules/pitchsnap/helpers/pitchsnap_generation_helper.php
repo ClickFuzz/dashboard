@@ -1209,9 +1209,18 @@ function clickfuzz_web_ensure_homepage_page($CI, $site_id)
         $seed_html    = (string) @file_get_contents($preview_file);
     }
     if ($seed_html) {
+        $seed_css = '';
+        if (stripos($seed_html, '<head') !== false
+            && preg_match('/<head[^>]*>([\s\S]*?)<\/head>/i', $seed_html, $_hm)) {
+            $_sp = [];
+            if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $_hm[1], $_sm)) {
+                $_sp = $_sm[1];
+            }
+            $seed_css = implode("\n", $_sp);
+        }
         $seed_gen_id = $CI->pitchsnap_model->create_page_generation($page_id, $site_id, [
             'html_content' => $seed_html,
-            'css_content'  => '',
+            'css_content'  => $seed_css,
             'js_content'   => '',
             'source'       => 'homepage_seed',
         ]);
