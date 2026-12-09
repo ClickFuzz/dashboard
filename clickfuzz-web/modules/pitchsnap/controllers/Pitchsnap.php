@@ -306,12 +306,24 @@ class Pitchsnap extends AdminController
             }
         }
 
-        $deleted = $this->pitchsnap_model->delete_lead_profile($lead_id);
-        if ($deleted) {
-            set_alert('success', 'Website profile deleted. The lead remains in Perfex.');
-        } else {
+        $result = $this->pitchsnap_model->delete_lead_profile($lead_id);
+
+        if (!$result['deleted']) {
             set_alert('warning', 'No website profile found for this lead, or it was already removed.');
+            redirect(admin_url('pitchsnap/websites'));
         }
+
+        if (!empty($result['ftp_warnings'])) {
+            $paths = implode(', ', $result['ftp_warnings']);
+            set_alert('warning',
+                'Website data deleted, but the published site could not be removed from the remote server automatically. ' .
+                'Please log in to the hosting server and manually delete the following director' .
+                (count($result['ftp_warnings']) === 1 ? 'y' : 'ies') . ': ' . $paths
+            );
+        } else {
+            set_alert('success', 'All ClickFuzz Web data deleted. The lead record remains in Perfex.');
+        }
+
         redirect(admin_url('pitchsnap/websites'));
     }
 
@@ -2534,6 +2546,55 @@ class Pitchsnap extends AdminController
         $data['generations']    = $this->pitchsnap_model->get_page_generations($page_id);
         $data['current_gen']    = $this->pitchsnap_model->get_current_page_generation($page_id);
 
+        // Auto-seed for homepage pages published before on-create seeding was added.
+        // Runs only once: once a generation exists, the check short-circuits.
+        if (!$data['current_gen'] && $page->page_type === 'homepage' && $page->status !== 'trash') {
+            $seed_html = $this->_resolve_site_preview_html($site);
+            if ($seed_html) {
+                $seed_css = '';
+                if (stripos($seed_html, '<head') !== false
+                    && preg_match('/<head[^>]*>([\s\S]*?)<\/head>/i', $seed_html, $_hm)) {
+                    $_sp = [];
+                    if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $_hm[1], $_sm)) {
+                        $_sp = $_sm[1];
+                    }
+                    $seed_css = implode("\n", $_sp);
+                }
+                $seed_gen_id = $this->pitchsnap_model->create_page_generation($page_id, $page->site_id, [
+                    'html_content' => $seed_html,
+                    'css_content'  => $seed_css,
+                    'js_content'   => '',
+                    'source'       => 'homepage_seed',
+                ]);
+                if ($seed_gen_id) {
+                    $this->pitchsnap_model->set_current_page_generation($page_id, $seed_gen_id);
+                    $this->pitchsnap_model->update_page($page_id, ['generation_status' => 'generated']);
+                    $data['current_gen']  = $this->pitchsnap_model->get_current_page_generation($page_id);
+                    $data['generations']  = $this->pitchsnap_model->get_page_generations($page_id);
+                }
+            }
+        }
+
+        // Backfill css_content for homepage seeds created before CSS extraction was added.
+        // Fingerprint: css_content empty AND html_content still contains <head> (full-page seed).
+        if ($data['current_gen'] && $page->page_type === 'homepage'
+            && empty($data['current_gen']->css_content)
+            && stripos($data['current_gen']->html_content ?? '', '<head') !== false) {
+            $_bfill_css = '';
+            if (preg_match('/<head[^>]*>([\s\S]*?)<\/head>/i', $data['current_gen']->html_content, $_hm)) {
+                $_sp = [];
+                if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $_hm[1], $_sm)) {
+                    $_sp = $_sm[1];
+                }
+                $_bfill_css = implode("\n", $_sp);
+            }
+            if ($_bfill_css) {
+                $this->db->where('id', (int) $data['current_gen']->id)
+                         ->update(db_prefix() . 'pitchsnap_page_generations', ['css_content' => $_bfill_css]);
+                $data['current_gen']->css_content = $_bfill_css;
+            }
+        }
+
         // Phase 5: live URL + has-newer-generation flag for UI
         $live_url       = '';
         $has_newer_gen  = false;
@@ -3085,6 +3146,44 @@ class Pitchsnap extends AdminController
         log_activity('ClickFuzz Web: Page HTML saved as new version [Page #' . $page_id . ']');
 
         echo json_encode(['success' => true, 'message' => 'New version saved.', 'gen_id' => $gen_id]);
+    }
+
+    // POST pitchsnap/page_css_save/{page_id} — AJAX: save CSS into current page version
+    public function page_css_save($page_id = '')
+    {
+        header('Content-Type: application/json');
+        if (!is_admin()) { echo json_encode(['success' => false, 'error' => 'Forbidden']); return; }
+        if ($this->input->method() !== 'post') { echo json_encode(['success' => false, 'error' => 'POST required']); return; }
+
+        $page_id = (int) $page_id;
+        $page    = $this->pitchsnap_model->get_page($page_id);
+        if (!$page) { echo json_encode(['success' => false, 'error' => 'Page not found']); return; }
+
+        $current_gen = $this->pitchsnap_model->get_current_page_generation($page_id);
+        if (!$current_gen) {
+            echo json_encode(['success' => false, 'error' => 'No generated content exists for this page yet']);
+            return;
+        }
+
+        $css = $this->input->post('css', false) ?? '';
+
+        $gen_id = $this->pitchsnap_model->create_page_generation($page_id, $page->site_id, [
+            'html_content' => $current_gen->html_content ?? '',
+            'css_content'  => $css,
+            'js_content'   => $current_gen->js_content  ?? '',
+            'source'       => 'manual_edit',
+        ]);
+
+        if (!$gen_id) {
+            echo json_encode(['success' => false, 'error' => 'Failed to save version']);
+            return;
+        }
+
+        $this->pitchsnap_model->set_current_page_generation($page_id, $gen_id);
+        $this->pitchsnap_model->update_page($page_id, ['generation_status' => 'generated']);
+        log_activity('ClickFuzz Web: Page CSS saved as new version [Page #' . $page_id . ']');
+
+        echo json_encode(['success' => true, 'message' => 'CSS saved.', 'gen_id' => $gen_id]);
     }
 
     // -----------------------------------------------------------------------
