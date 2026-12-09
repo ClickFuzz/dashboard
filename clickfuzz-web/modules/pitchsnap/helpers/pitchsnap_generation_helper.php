@@ -1184,18 +1184,42 @@ function clickfuzz_web_ensure_homepage_page($CI, $site_id)
         ->row();
     if ($existing) { return; }
 
-    $CI->pitchsnap_model->create_page($site_id, [
+    $page_id = $CI->pitchsnap_model->create_page($site_id, [
         'title'             => 'Home',
         'slug'              => 'home',
         'page_type'         => 'homepage',
         'status'            => 'published',
-        'generation_status' => 'generated',
+        'generation_status' => 'not_generated',
         'menu_primary'      => 0,
         'menu_footer'       => 0,
         'menu_order'        => 0,
         'noindex_page'      => 0,
         'is_home_page'      => 0,
     ]);
+    if (!$page_id) { return; }
+
+    // Seed the initial generation record so HTML/CSS editors are immediately available
+    $site_obj    = $CI->pitchsnap_model->get_site_by_id($site_id);
+    $src_website = $site_obj ? $CI->pitchsnap_model->get((int) ($site_obj->source_website_id ?? 0)) : null;
+    $seed_html   = '';
+    if ($src_website && !empty($src_website->generation_result)) {
+        $seed_html = $src_website->generation_result;
+    } elseif ($src_website && !empty($src_website->preview_token)) {
+        $preview_file = dirname(FCPATH) . '/previews/' . $src_website->preview_token . '/index.html';
+        $seed_html    = (string) @file_get_contents($preview_file);
+    }
+    if ($seed_html) {
+        $seed_gen_id = $CI->pitchsnap_model->create_page_generation($page_id, $site_id, [
+            'html_content' => $seed_html,
+            'css_content'  => '',
+            'js_content'   => '',
+            'source'       => 'homepage_seed',
+        ]);
+        if ($seed_gen_id) {
+            $CI->pitchsnap_model->set_current_page_generation($page_id, $seed_gen_id);
+            $CI->pitchsnap_model->update_page($page_id, ['generation_status' => 'generated']);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

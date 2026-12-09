@@ -2547,6 +2547,26 @@ class Pitchsnap extends AdminController
         $data['generations']    = $this->pitchsnap_model->get_page_generations($page_id);
         $data['current_gen']    = $this->pitchsnap_model->get_current_page_generation($page_id);
 
+        // Auto-seed for homepage pages published before on-create seeding was added.
+        // Runs only once: once a generation exists, the check short-circuits.
+        if (!$data['current_gen'] && $page->page_type === 'homepage' && $page->status !== 'trash') {
+            $seed_html = $this->_resolve_site_preview_html($site);
+            if ($seed_html) {
+                $seed_gen_id = $this->pitchsnap_model->create_page_generation($page_id, $page->site_id, [
+                    'html_content' => $seed_html,
+                    'css_content'  => '',
+                    'js_content'   => '',
+                    'source'       => 'homepage_seed',
+                ]);
+                if ($seed_gen_id) {
+                    $this->pitchsnap_model->set_current_page_generation($page_id, $seed_gen_id);
+                    $this->pitchsnap_model->update_page($page_id, ['generation_status' => 'generated']);
+                    $data['current_gen']  = $this->pitchsnap_model->get_current_page_generation($page_id);
+                    $data['generations']  = $this->pitchsnap_model->get_page_generations($page_id);
+                }
+            }
+        }
+
         // Phase 5: live URL + has-newer-generation flag for UI
         $live_url       = '';
         $has_newer_gen  = false;
