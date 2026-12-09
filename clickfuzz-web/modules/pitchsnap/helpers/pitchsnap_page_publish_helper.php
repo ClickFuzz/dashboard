@@ -694,15 +694,76 @@ function clickfuzz_web_write_sitemap($site_dir, $site_base_url, array $published
 // ---------------------------------------------------------------------------
 
 /**
+ * Finds the most recent full-page (has <head>) generation for the homepage,
+ * excluding the generation currently being published. Falls back to the source
+ * website's generation_result. Returns the HTML string or empty string.
+ */
+function _cfw_find_homepage_frame($page, $gen, $site)
+{
+    $CI   = & get_instance();
+    $rows = $CI->db
+        ->select('html_content')
+        ->where('page_id', (int) $page->id)
+        ->where('id !=', (int) ($gen->id ?? 0))
+        ->order_by('id', 'DESC')
+        ->limit(20)
+        ->get(db_prefix() . 'pitchsnap_page_generations')
+        ->result();
+
+    foreach ($rows as $row) {
+        if (!empty($row->html_content) && stripos($row->html_content, '<head') !== false) {
+            return (string) $row->html_content;
+        }
+    }
+
+    // Fallback: original approved design HTML
+    if (!empty($site->source_website_id)) {
+        $source = $CI->pitchsnap_model->get((int) $site->source_website_id);
+        if ($source && !empty($source->generation_result)
+            && stripos($source->generation_result, '<head') !== false) {
+            return (string) $source->generation_result;
+        }
+    }
+
+    return '';
+}
+
+/**
+ * Replaces the body content of $frame_html with $new_body, preserving the
+ * frame's <head> and <body> tag attributes. Returns the assembled HTML or
+ * empty string if the frame structure cannot be parsed.
+ */
+function _cfw_inject_body_into_frame($frame_html, $new_body)
+{
+    if (!preg_match('/<body[^>]*>/i', $frame_html, $bm, PREG_OFFSET_CAPTURE)) {
+        return '';
+    }
+    $body_open_end = $bm[0][1] + strlen($bm[0][0]);
+
+    // Last </body> tag (case-insensitive) — handles nested frames gracefully
+    if (!preg_match_all('/<\/body>/i', $frame_html, $cm, PREG_OFFSET_CAPTURE)) {
+        return '';
+    }
+    $last_close = end($cm[0]);
+    $body_close = $last_close[1];
+
+    return substr($frame_html, 0, $body_open_end) . "\n" . $new_body . "\n" . substr($frame_html, $body_close);
+}
+
+/**
  * Re-publishes the homepage page generation to index.html on an HTML site.
  *
- * Unlike inner pages, the homepage generation stores the complete HTML document
- * (with <head>, header, footer etc.). This function:
- *   1. Takes gen->html_content as the base document
- *   2. Replaces inline <style> blocks with gen->css_content
- *   3. Strips external scripts and re-injects the ClickFuzz runtime widget
- *   4. Applies noindex and copyright transforms
- *   5. Writes index.html and updates _cf/ chrome partials
+ * The homepage generation may contain either a complete HTML document (seed,
+ * manual edit) or body-only HTML (AI modifier output). Both are handled:
+ * body-only content is reconstructed into a full page by injecting it into
+ * the most recent full-page generation as a frame, then applying css_content.
+ *
+ * Steps:
+ *   1. If body-only HTML, find a full-page frame and inject body
+ *   2. Replace inline <style> blocks with gen->css_content
+ *   3. Strip external scripts and re-inject the ClickFuzz runtime widget
+ *   4. Apply noindex and copyright transforms
+ *   5. Write index.html and update _cf/ chrome partials
  *
  * @return array ['success', 'url', 'published_path', 'error']
  */
@@ -715,6 +776,22 @@ function _cfw_republish_homepage_html($page, $site, $gen, $site_slug, $site_base
     $html = (string) ($gen->html_content ?? '');
     if (!$html) {
         return ['success' => false, 'url' => null, 'published_path' => null, 'error' => 'Homepage generation has no HTML content.'];
+    }
+
+    // AI modifier and page_content_save produce body-only HTML. Reconstruct a
+    // full page by finding the most recent full-page generation as a frame and
+    // injecting the new body content into it before the CSS/chrome steps below.
+    if (stripos($html, '<head') === false) {
+        $frame = _cfw_find_homepage_frame($page, $gen, $site);
+        if (!$frame) {
+            return ['success' => false, 'url' => null, 'published_path' => null,
+                'error' => 'Cannot publish homepage: generation has body-only HTML but no full-page frame was found. Publish from a seed or design generation first.'];
+        }
+        $html = _cfw_inject_body_into_frame($frame, $html);
+        if (!$html) {
+            return ['success' => false, 'url' => null, 'published_path' => null,
+                'error' => 'Failed to inject new content into homepage frame.'];
+        }
     }
 
     // Replace inline <style> blocks in <head> with gen->css_content

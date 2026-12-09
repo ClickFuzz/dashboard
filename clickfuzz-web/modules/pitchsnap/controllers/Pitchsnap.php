@@ -3328,8 +3328,11 @@ class Pitchsnap extends AdminController
             // For HTML sites this IS the live file. For WP sites it is a preview copy
             // written by clickfuzz_web_publish_page_wp(). Either way it reflects the
             // last-published state — no DB CSS re-injection, no collapse risk.
-            if ($site_slug && !empty($page->slug)) {
-                $_p0_file = dirname(FCPATH) . '/sites/' . $site_slug . '/' . $page->slug . '/index.html';
+            // Homepage pages publish to the site root (index.html), not a slug sub-path.
+            if ($site_slug && ($page->page_type === 'homepage' || !empty($page->slug))) {
+                $_p0_file = $page->page_type === 'homepage'
+                    ? dirname(FCPATH) . '/sites/' . $site_slug . '/index.html'
+                    : dirname(FCPATH) . '/sites/' . $site_slug . '/' . $page->slug . '/index.html';
                 if (file_exists($_p0_file)) {
                     $_p0_html = @file_get_contents($_p0_file);
                     // Skip SSI-format files — the dashboard doesn't process SSI directives;
