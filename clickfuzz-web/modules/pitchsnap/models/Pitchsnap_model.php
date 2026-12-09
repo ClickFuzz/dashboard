@@ -531,19 +531,21 @@ class Pitchsnap_model extends App_Model
         $this->db
             ->set('dateupdated', 'NOW()', false)
             ->where('id', (int) $id)
-            ->where_in('status', ['review_required', 'approved', 'sent', 'viewed'])
+            ->where_in('status', ['review_required', 'approved', 'sent', 'viewed', 'published'])
             ->update($this->table, ['status' => 'modifying']);
 
         return $this->db->affected_rows() > 0;
     }
 
-    public function unlock_modification($id)
+    public function unlock_modification($id, $restore_status = 'review_required')
     {
+        $allowed = ['review_required', 'approved', 'sent', 'viewed', 'published'];
+        $status  = in_array($restore_status, $allowed, true) ? $restore_status : 'review_required';
         $this->db
             ->set('dateupdated', 'NOW()', false)
             ->where('id', (int) $id)
             ->where('status', 'modifying')
-            ->update($this->table, ['status' => 'review_required']);
+            ->update($this->table, ['status' => $status]);
     }
 
     // -----------------------------------------------------------------------
