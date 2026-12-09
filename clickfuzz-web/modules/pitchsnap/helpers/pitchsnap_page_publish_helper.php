@@ -846,14 +846,15 @@ function _cfw_republish_homepage_html($page, $site, $gen, $site_slug, $site_base
         }
     }
 
-    // Replace inline <style> blocks in <head> with gen->css_content
+    // Replace inline <style> blocks in <head> with gen->css_content.
+    // Only run when css_content is non-empty: if the generation has no CSS of its
+    // own (e.g. body-only AI modifier output injected into a frame), leave the
+    // frame's <head> styles intact so they reach write_site_chrome → style.css.
     $css = (string) ($gen->css_content ?? '');
-    if (stripos($html, '<head') !== false) {
+    if ($css && stripos($html, '<head') !== false) {
         $html = preg_replace_callback('/<head[^>]*>[\s\S]*?<\/head>/i', function ($m) use ($css) {
             $head = preg_replace('/<style[^>]*>[\s\S]*?<\/style>/i', '', $m[0]);
-            if ($css) {
-                $head = str_ireplace('</head>', '<style>' . $css . '</style>' . "\n</head>", $head);
-            }
+            $head = str_ireplace('</head>', '<style>' . $css . '</style>' . "\n</head>", $head);
             return $head;
         }, $html);
     } elseif ($css) {
