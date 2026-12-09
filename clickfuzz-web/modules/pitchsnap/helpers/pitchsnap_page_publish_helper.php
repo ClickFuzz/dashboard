@@ -729,25 +729,77 @@ function _cfw_find_homepage_frame($page, $gen, $site)
 }
 
 /**
- * Replaces the body content of $frame_html with $new_body, preserving the
- * frame's <head> and <body> tag attributes. Returns the assembled HTML or
- * empty string if the frame structure cannot be parsed.
+ * Injects $new_body content into $frame_html while preserving the frame's
+ * <header> and <footer> chrome. Strategy:
+ *
+ *   1. Strip any <style> blocks from new_body — they will be re-inserted
+ *      just before <main> so the CSS is in-document but outside the header
+ *      extraction boundary.
+ *   2. If both new_body and the frame contain a <main> element, replace only
+ *      the frame's <main> with the new <main>.  This keeps the frame's
+ *      <header>, nav panel, <footer>, and other chrome intact.
+ *   3. If no surgical <main> swap is possible, fall back to replacing the
+ *      entire body (header/footer may be lost, but publish will still write
+ *      valid HTML rather than failing silently).
+ *
+ * Returns the assembled full HTML document or empty string on parse failure.
  */
 function _cfw_inject_body_into_frame($frame_html, $new_body)
 {
+    // ---- Locate <body> boundaries in the frame ----
     if (!preg_match('/<body[^>]*>/i', $frame_html, $bm, PREG_OFFSET_CAPTURE)) {
         return '';
     }
     $body_open_end = $bm[0][1] + strlen($bm[0][0]);
-
-    // Last </body> tag (case-insensitive) — handles nested frames gracefully
     if (!preg_match_all('/<\/body>/i', $frame_html, $cm, PREG_OFFSET_CAPTURE)) {
         return '';
     }
     $last_close = end($cm[0]);
     $body_close = $last_close[1];
 
-    return substr($frame_html, 0, $body_open_end) . "\n" . $new_body . "\n" . substr($frame_html, $body_close);
+    $frame_body = substr($frame_html, $body_open_end, $body_close - $body_open_end);
+
+    // ---- Extract <style> blocks from new_body ----
+    $extra_styles   = '';
+    $new_body_clean = $new_body;
+    if (preg_match_all('/<style[^>]*>[\s\S]*?<\/style>/i', $new_body, $sm)) {
+        $extra_styles   = implode("\n", $sm[0]);
+        $new_body_clean = trim(preg_replace('/<style[^>]*>[\s\S]*?<\/style>/i', '', $new_body));
+    }
+
+    // ---- Surgical replacement: swap <main> only, keep header+footer ----
+    $has_new_main   = preg_match('/<main\b[^>]*>[\s\S]*<\/main>/iu', $new_body_clean, $nm) === 1;
+    $has_frame_main = preg_match('/<main\b[^>]*>[\s\S]*<\/main>/iu', $frame_body) === 1;
+
+    if ($has_new_main && $has_frame_main) {
+        $new_frame_body = preg_replace(
+            '/<main\b[^>]*>[\s\S]*<\/main>/iu',
+            $nm[0],
+            $frame_body,
+            1
+        );
+    } else {
+        // Fallback: replace entire body content (header/footer from frame lost)
+        $new_frame_body = $new_body_clean;
+    }
+
+    // ---- Re-inject <style> blocks just before <main> ----
+    // Position: after header extraction boundary (</header>), before page body,
+    // so the styles neither end up inside _cf/header.html nor are they stripped.
+    if ($extra_styles) {
+        if (preg_match('/<main\b/i', $new_frame_body)) {
+            $new_frame_body = preg_replace(
+                '/<main\b/i',
+                $extra_styles . "\n<main",
+                $new_frame_body,
+                1
+            );
+        } else {
+            $new_frame_body = $extra_styles . "\n" . $new_frame_body;
+        }
+    }
+
+    return substr($frame_html, 0, $body_open_end) . "\n" . $new_frame_body . "\n" . substr($frame_html, $body_close);
 }
 
 /**
