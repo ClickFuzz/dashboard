@@ -897,7 +897,8 @@ function _cfw_republish_homepage_html($page, $site, $gen, $site_slug, $site_base
     }
 
     // Update _cf/ chrome partials; also rewrites index.html to SSI form when chrome is extractable
-    clickfuzz_web_write_site_chrome($site_slug, $html);
+    $_hp_stored_css = get_option('pitchsnap_site_css_' . $site->id);
+    clickfuzz_web_write_site_chrome($site_slug, $html, ($_hp_stored_css !== false) ? (string) $_hp_stored_css : '');
 
     return [
         'success'        => true,

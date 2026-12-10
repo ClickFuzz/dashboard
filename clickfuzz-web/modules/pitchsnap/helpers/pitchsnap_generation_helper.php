@@ -502,20 +502,128 @@ function clickfuzz_web_site_put(string $slug, string $relative_path, string $con
 }
 
 /**
+ * Recursively delete a remote FTP directory and all its contents.
+ * Returns true when the directory is fully removed (or was already absent).
+ * Internal helper — not for direct use outside this file.
+ */
+function _cfw_ftp_rmdir_recursive($conn, string $dir): bool
+{
+    // Prefer MLSD (PHP 7.3+, structured); fall back to raw LIST parsing.
+    $entries = @ftp_mlsd($conn, $dir);
+    if ($entries !== false) {
+        foreach ($entries as $entry) {
+            $name = $entry['name'] ?? '';
+            $type = $entry['type'] ?? '';
+            if ($name === '.' || $name === '..') { continue; }
+            $path = rtrim($dir, '/') . '/' . $name;
+            if ($type === 'dir') {
+                _cfw_ftp_rmdir_recursive($conn, $path);
+            } else {
+                @ftp_delete($conn, $path);
+            }
+        }
+    } else {
+        $raw = @ftp_rawlist($conn, $dir);
+        if (!empty($raw)) {
+            foreach ($raw as $line) {
+                // Unix listing: "drwxr-xr-x  2 user group  4096 Jan 1 00:00 filename"
+                $parts = preg_split('/\s+/', ltrim($line), 9);
+                if (count($parts) < 9) { continue; }
+                $name = $parts[8];
+                if ($name === '.' || $name === '..') { continue; }
+                $path = rtrim($dir, '/') . '/' . $name;
+                if ($parts[0][0] === 'd') {
+                    _cfw_ftp_rmdir_recursive($conn, $path);
+                } else {
+                    @ftp_delete($conn, $path);
+                }
+            }
+        }
+    }
+    return (bool) @ftp_rmdir($conn, $dir);
+}
+
+/**
+ * Delete the entire published site directory for $slug from the remote FTP server.
+ *
+ * Uses Explicit FTPS (ftp_ssl_connect on port 21) with passive mode — mirrors the
+ * TLS + passive setup used by clickfuzz_web_remote_put for uploads.
+ *
+ * Returns:
+ *   ['success' => true,  'error' => null,          'remote_path' => string|null]  — deleted or nothing to delete
+ *   ['success' => false, 'error' => string,         'remote_path' => string]       — partial/failed; show remote_path to admin
+ *
+ * When FTP is not configured, returns success immediately (no-op).
+ */
+function clickfuzz_web_remote_delete_site(string $slug): array
+{
+    $host = get_option('pitchsnap_publish_ftp_host');
+    $user = get_option('pitchsnap_publish_ftp_user');
+    $pass = get_option('pitchsnap_publish_ftp_pass');
+    $base = get_option('pitchsnap_publish_ftp_base');
+
+    if (!$host || !$user || !$pass || !$base) {
+        return ['success' => true, 'error' => null, 'remote_path' => null];
+    }
+
+    $remote_path = rtrim($base, '/') . '/' . $slug;
+
+    if (!function_exists('ftp_ssl_connect')) {
+        return ['success' => false, 'error' => 'PHP FTP SSL extension not available.', 'remote_path' => $remote_path];
+    }
+
+    $conn = @ftp_ssl_connect($host, 21, 15);
+    if (!$conn) {
+        return ['success' => false, 'error' => 'Could not connect to FTP server.', 'remote_path' => $remote_path];
+    }
+
+    if (!@ftp_login($conn, $user, $pass)) {
+        ftp_close($conn);
+        return ['success' => false, 'error' => 'FTP authentication failed.', 'remote_path' => $remote_path];
+    }
+
+    ftp_pasv($conn, true);
+
+    // If the directory doesn't exist on the remote, nothing to do.
+    if (@ftp_chdir($conn, $remote_path) === false) {
+        ftp_close($conn);
+        return ['success' => true, 'error' => null, 'remote_path' => $remote_path];
+    }
+    // Step back so we can delete $remote_path itself from its parent.
+    @ftp_cdup($conn);
+
+    $ok = _cfw_ftp_rmdir_recursive($conn, $remote_path);
+    ftp_close($conn);
+
+    if (!$ok) {
+        return [
+            'success'     => false,
+            'error'       => 'FTP removal incomplete.',
+            'remote_path' => $remote_path,
+        ];
+    }
+
+    return ['success' => true, 'error' => null, 'remote_path' => $remote_path];
+}
+
+/**
  * Separates published site HTML into chrome partials and shared stylesheet,
  * then persists them locally and pushes to the hosted server.
  * Writes: _cf/header.html, _cf/footer.html, _cf/head.html, assets/style.css
  * Non-blocking — errors are returned but do not fail the calling publish.
  * Returns ['success'=>bool, 'errors'=>string[]].
  */
-function clickfuzz_web_write_site_chrome(string $slug, string $html): array
+function clickfuzz_web_write_site_chrome(string $slug, string $html, string $css_override = ''): array
 {
     if (!function_exists('clickfuzz_web_extract_site_chrome')) {
         require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
     }
 
+    // Use explicitly-saved site CSS when available; otherwise extract from HTML.
     $css = '';
-    if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $html, $m)) {
+    if ($css_override !== '') {
+        $css = $css_override;
+    } elseif (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $html, $m)) {
         $css = trim(implode("\n", $m[1]));
     }
 
@@ -706,7 +814,9 @@ function clickfuzz_web_publish_site($site_id)
         return ['success' => false, 'url' => null, 'error' => $index_result['error']];
     }
     // Separate chrome into partials (_cf/) and stylesheet (assets/style.css); push alongside index.html.
-    clickfuzz_web_write_site_chrome($slug, $html);
+    // Prefer CSS the admin explicitly saved via the CSS editor; fall back to extracting from HTML.
+    $_stored_css = get_option('pitchsnap_site_css_' . $site_id);
+    clickfuzz_web_write_site_chrome($slug, $html, ($_stored_css !== false) ? (string) $_stored_css : '');
 
     // Write site-level .htaccess: DirectoryIndex for sub-pages, blocks script execution.
     // <!--#include virtual="..."--> directives in HTML are processed by the hosted PHP runtime,
@@ -970,7 +1080,8 @@ function clickfuzz_web_publish_site_wp($site_id)
     }
     if ($wp_html_slug) {
         clickfuzz_web_site_put($wp_html_slug, 'index.html', $html);
-        clickfuzz_web_write_site_chrome($wp_html_slug, $html);
+        $_wp_stored_css = get_option('pitchsnap_site_css_' . $site_id);
+        clickfuzz_web_write_site_chrome($wp_html_slug, $html, ($_wp_stored_css !== false) ? (string) $_wp_stored_css : '');
     }
 
     $wp_url      = rtrim($site->wp_site_url, '/');
@@ -1079,18 +1190,51 @@ function clickfuzz_web_ensure_homepage_page($CI, $site_id)
         ->row();
     if ($existing) { return; }
 
-    $CI->pitchsnap_model->create_page($site_id, [
+    $page_id = $CI->pitchsnap_model->create_page($site_id, [
         'title'             => 'Home',
         'slug'              => 'home',
         'page_type'         => 'homepage',
         'status'            => 'published',
-        'generation_status' => 'generated',
+        'generation_status' => 'not_generated',
         'menu_primary'      => 0,
         'menu_footer'       => 0,
         'menu_order'        => 0,
         'noindex_page'      => 0,
         'is_home_page'      => 0,
     ]);
+    if (!$page_id) { return; }
+
+    // Seed the initial generation record so HTML/CSS editors are immediately available
+    $site_obj    = $CI->pitchsnap_model->get_site_by_id($site_id);
+    $src_website = $site_obj ? $CI->pitchsnap_model->get((int) ($site_obj->source_website_id ?? 0)) : null;
+    $seed_html   = '';
+    if ($src_website && !empty($src_website->generation_result)) {
+        $seed_html = $src_website->generation_result;
+    } elseif ($src_website && !empty($src_website->preview_token)) {
+        $preview_file = dirname(FCPATH) . '/previews/' . $src_website->preview_token . '/index.html';
+        $seed_html    = (string) @file_get_contents($preview_file);
+    }
+    if ($seed_html) {
+        $seed_css = '';
+        if (stripos($seed_html, '<head') !== false
+            && preg_match('/<head[^>]*>([\s\S]*?)<\/head>/i', $seed_html, $_hm)) {
+            $_sp = [];
+            if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $_hm[1], $_sm)) {
+                $_sp = $_sm[1];
+            }
+            $seed_css = implode("\n", $_sp);
+        }
+        $seed_gen_id = $CI->pitchsnap_model->create_page_generation($page_id, $site_id, [
+            'html_content' => $seed_html,
+            'css_content'  => $seed_css,
+            'js_content'   => '',
+            'source'       => 'homepage_seed',
+        ]);
+        if ($seed_gen_id) {
+            $CI->pitchsnap_model->set_current_page_generation($page_id, $seed_gen_id);
+            $CI->pitchsnap_model->update_page($page_id, ['generation_status' => 'generated']);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

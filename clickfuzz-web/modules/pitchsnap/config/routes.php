@@ -91,6 +91,10 @@ $route['pitchsnap/page_generation_set_current/(:num)'] = 'pitchsnap/page_generat
 // Phase 5 — page publishing
 $route['pitchsnap/page_publish/(:num)'] = 'pitchsnap/page_publish/$1';
 
+// Site CSS editor
+$route['pitchsnap/site_css_get/(:num)']  = 'pitchsnap/site_css_get/$1';
+$route['pitchsnap/site_css_save/(:num)'] = 'pitchsnap/site_css_save/$1';
+
 // Onboarding — flow page URL (admin AJAX)
 $route['pitchsnap/flow_save_page_url/(:num)'] = 'pitchsnap/flow_save_page_url/$1';
 

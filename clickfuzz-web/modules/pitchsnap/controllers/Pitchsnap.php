@@ -1626,10 +1626,23 @@ class Pitchsnap extends AdminController
         }
 
         $this->load->model('leads_model');
-        $lead = $this->leads_model->get($website->lead_id);
-        $data['title']   = 'Edit HTML — Website #' . $id;
-        $data['website'] = $website;
-        $data['lead']    = $lead;
+        $lead     = $this->leads_model->get($website->lead_id);
+        $site     = $this->pitchsnap_model->get_site_by_website_id($id);
+        $site_css = '';
+        if ($site) {
+            $site_css = (string) get_option('pitchsnap_site_css_' . $site->id);
+            if ($site_css === '') {
+                $m = [];
+                if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $website->generation_result ?? '', $m)) {
+                    $site_css = trim(implode("\n", $m[1]));
+                }
+            }
+        }
+        $data['title']    = 'Edit HTML — Website #' . $id;
+        $data['website']  = $website;
+        $data['lead']     = $lead;
+        $data['site']     = $site;
+        $data['site_css'] = $site_css;
         $this->load->view('pitchsnap/admin_edit_html', $data);
     }
 
@@ -2560,6 +2573,13 @@ class Pitchsnap extends AdminController
                     }
                     $seed_css = implode("\n", $_sp);
                 }
+                // Normalize to body-only: CSS is stored separately in css_content.
+                if (stripos($seed_html, '<head') !== false) {
+                    if (!function_exists('clickfuzz_web_normalize_page_body_html')) {
+                        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_generation_helper.php';
+                    }
+                    $seed_html = clickfuzz_web_normalize_page_body_html($seed_html);
+                }
                 $seed_gen_id = $this->pitchsnap_model->create_page_generation($page_id, $page->site_id, [
                     'html_content' => $seed_html,
                     'css_content'  => $seed_css,
@@ -2575,23 +2595,35 @@ class Pitchsnap extends AdminController
             }
         }
 
-        // Backfill css_content for homepage seeds created before CSS extraction was added.
-        // Fingerprint: css_content empty AND html_content still contains <head> (full-page seed).
-        if ($data['current_gen'] && $page->page_type === 'homepage'
-            && empty($data['current_gen']->css_content)
-            && stripos($data['current_gen']->html_content ?? '', '<head') !== false) {
-            $_bfill_css = '';
-            if (preg_match('/<head[^>]*>([\s\S]*?)<\/head>/i', $data['current_gen']->html_content, $_hm)) {
-                $_sp = [];
-                if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $_hm[1], $_sm)) {
-                    $_sp = $_sm[1];
+        // Normalize any generation that still stores full-document HTML (has <head>).
+        // Backfills css_content if empty, then strips HTML to body-only so the editor shows clean content.
+        if ($data['current_gen'] && stripos($data['current_gen']->html_content ?? '', '<head') !== false) {
+            $_norm_updates = [];
+            if (empty($data['current_gen']->css_content)) {
+                $_bfill_css = '';
+                if (preg_match('/<head[^>]*>([\s\S]*?)<\/head>/i', $data['current_gen']->html_content, $_hm)) {
+                    $_sp = [];
+                    if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $_hm[1], $_sm)) {
+                        $_sp = $_sm[1];
+                    }
+                    $_bfill_css = implode("\n", $_sp);
                 }
-                $_bfill_css = implode("\n", $_sp);
+                if ($_bfill_css) {
+                    $_norm_updates['css_content']          = $_bfill_css;
+                    $data['current_gen']->css_content      = $_bfill_css;
+                }
             }
-            if ($_bfill_css) {
+            if (!function_exists('clickfuzz_web_normalize_page_body_html')) {
+                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_generation_helper.php';
+            }
+            $_norm_html = clickfuzz_web_normalize_page_body_html($data['current_gen']->html_content);
+            if ($_norm_html !== $data['current_gen']->html_content) {
+                $_norm_updates['html_content']         = $_norm_html;
+                $data['current_gen']->html_content     = $_norm_html;
+            }
+            if (!empty($_norm_updates)) {
                 $this->db->where('id', (int) $data['current_gen']->id)
-                         ->update(db_prefix() . 'pitchsnap_page_generations', ['css_content' => $_bfill_css]);
-                $data['current_gen']->css_content = $_bfill_css;
+                         ->update(db_prefix() . 'pitchsnap_page_generations', $_norm_updates);
             }
         }
 
@@ -2616,6 +2648,18 @@ class Pitchsnap extends AdminController
         }
         $data['live_url']      = $live_url;
         $data['has_newer_gen'] = $has_newer_gen;
+
+        $site_css = (string) get_option('pitchsnap_site_css_' . $page->site_id);
+        if ($site_css === '') {
+            $source_website = $this->pitchsnap_model->get((int) ($site->source_website_id ?? 0));
+            if ($source_website && !empty($source_website->generation_result)) {
+                $m = [];
+                if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $source_website->generation_result, $m)) {
+                    $site_css = trim(implode("\n", $m[1]));
+                }
+            }
+        }
+        $data['site_css'] = $site_css;
 
         $this->load->view('admin_page_edit', $data);
     }
@@ -3184,6 +3228,72 @@ class Pitchsnap extends AdminController
         log_activity('ClickFuzz Web: Page CSS saved as new version [Page #' . $page_id . ']');
 
         echo json_encode(['success' => true, 'message' => 'CSS saved.', 'gen_id' => $gen_id]);
+    }
+
+    // -----------------------------------------------------------------------
+    // Site CSS — shared stylesheet editor
+    // -----------------------------------------------------------------------
+
+    // GET pitchsnap/site_css_get/{site_id} — returns current site CSS as JSON
+    public function site_css_get($site_id = '')
+    {
+        header('Content-Type: application/json');
+        if (!is_admin()) { echo json_encode(['success' => false, 'error' => 'Forbidden']); return; }
+
+        $site_id = (int) $site_id;
+        $site    = $this->pitchsnap_model->get_site_by_id($site_id);
+        if (!$site) { echo json_encode(['success' => false, 'error' => 'Site not found']); return; }
+
+        $css = (string) get_option('pitchsnap_site_css_' . $site_id);
+        if ($css === '') {
+            $source = $site->source_website_id
+                ? $this->pitchsnap_model->get((int) $site->source_website_id) : null;
+            if ($source && !empty($source->generation_result)) {
+                $m = [];
+                if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $source->generation_result, $m)) {
+                    $css = trim(implode("\n", $m[1]));
+                }
+            }
+        }
+
+        echo json_encode(['success' => true, 'css' => $css]);
+    }
+
+    // POST pitchsnap/site_css_save/{site_id} — saves CSS to tbloptions and pushes style.css
+    public function site_css_save($site_id = '')
+    {
+        header('Content-Type: application/json');
+        if (!is_admin()) { echo json_encode(['success' => false, 'error' => 'Forbidden']); return; }
+        if ($this->input->method() !== 'post') { echo json_encode(['success' => false, 'error' => 'POST required']); return; }
+
+        $site_id = (int) $site_id;
+        $site    = $this->pitchsnap_model->get_site_by_id($site_id);
+        if (!$site) { echo json_encode(['success' => false, 'error' => 'Site not found']); return; }
+
+        $css = $this->input->post('css', false) ?? '';
+
+        update_option('pitchsnap_site_css_' . $site_id, $css);
+
+        $domain = $site->domain ?? '';
+        $after  = strstr($domain, '/sites/');
+        $slug   = ($after !== false) ? substr($after, strlen('/sites/')) : '';
+
+        $push_error = null;
+        if ($slug && preg_match('/^[a-z0-9\-]+$/', $slug)) {
+            if (!function_exists('clickfuzz_web_site_put')) {
+                require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_generation_helper.php';
+            }
+            $r = clickfuzz_web_site_put($slug, 'style.css', $css);
+            if (!$r['success']) { $push_error = $r['error']; }
+        }
+
+        log_activity('ClickFuzz Web: Site CSS saved [Site #' . $site_id . ']');
+
+        if ($push_error) {
+            echo json_encode(['success' => true, 'message' => 'CSS saved. Note: ' . $push_error]);
+        } else {
+            echo json_encode(['success' => true, 'message' => 'CSS saved and published.']);
+        }
     }
 
     // -----------------------------------------------------------------------
