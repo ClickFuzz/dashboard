@@ -704,6 +704,57 @@ class Pitchsnap extends AdminController
         exit;
     }
 
+    // ── Static site download ─────────────────────────────────────────────────
+
+    public function site_download($id = '')
+    {
+        if (!is_admin()) { access_denied('ClickFuzz Web'); }
+        $id = (int) $id;
+        if (!$id) { show_404(); }
+
+        $website = $this->pitchsnap_model->get($id);
+        if (!$website) { show_404(); }
+
+        if (empty($website->generation_result)) {
+            header('HTTP/1.1 400 Bad Request');
+            echo 'No generated HTML found. Generate the site first.';
+            exit;
+        }
+
+        $replace_forms = (bool) ($this->input->get('replace_forms', true) == '1');
+
+        if (!function_exists('clickfuzz_web_export_static_site')) {
+            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_export_helper.php';
+        }
+
+        $result = clickfuzz_web_export_static_site($id, ['replace_forms' => $replace_forms]);
+
+        if (!$result['success']) {
+            header('HTTP/1.1 500 Internal Server Error');
+            echo 'Export failed: ' . htmlspecialchars($result['error'] ?? 'Unknown error', ENT_QUOTES, 'UTF-8');
+            exit;
+        }
+
+        $zip_path = $result['zip_path'];
+        $filename = $result['filename'];
+
+        if (!is_file($zip_path)) {
+            header('HTTP/1.1 500 Internal Server Error');
+            echo 'ZIP file missing after export.';
+            exit;
+        }
+
+        log_activity('ClickFuzz Web: Static site exported [Website ID: ' . $id . ']');
+
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="' . addslashes($filename) . '"');
+        header('Content-Length: ' . filesize($zip_path));
+        header('Cache-Control: no-cache, no-store, must-revalidate');
+        readfile($zip_path);
+        @unlink($zip_path);
+        exit;
+    }
+
     public function update_wp_plugin($id = '')
     {
         if (!is_admin()) { access_denied('ClickFuzz Web'); }

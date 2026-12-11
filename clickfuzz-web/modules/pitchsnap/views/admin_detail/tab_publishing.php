@@ -493,4 +493,59 @@
                 <?php } ?>
                 <?php } /* end site/publish_type block */ ?>
 
+                <?php if (!empty($redesign->generation_result)) { ?>
+                <!-- ── Download Site ─────────────────────────────────────── -->
+                <div class="panel_s">
+                    <div class="panel-body">
+                        <h5 class="tw-font-semibold mbot10"><i class="fa fa-download"></i> Download Site</h5>
+                        <p class="text-muted" style="font-size:13px; margin-bottom:14px;">
+                            Export this site as a self-contained static HTML package ready to host on any server.
+                            Images, CSS, and pages are bundled into a ZIP — unzip and it works immediately.
+                        </p>
+                        <div style="margin-bottom:14px;">
+                            <label style="font-size:13px; font-weight:400; cursor:pointer; display:inline-flex; align-items:center; gap:7px;">
+                                <input type="checkbox" id="export-replace-forms" value="1" style="margin:0;">
+                                Replace forms with contact info
+                            </label>
+                            <p class="text-muted" style="font-size:12px; margin:4px 0 0 20px;">
+                                Contact forms are replaced with a &ldquo;Call Now&rdquo; button and your phone/email from the site record.
+                            </p>
+                        </div>
+                        <button type="button" class="btn btn-default btn-sm" id="btn-site-download"
+                                onclick="psSiteDownload(<?php echo (int) $redesign->id; ?>)">
+                            <i class="fa fa-download"></i> Download Site
+                        </button>
+                        <span id="site-download-status" style="font-size:12px; color:#888; margin-left:10px; display:none;">
+                            <i class="fa fa-spinner fa-spin"></i> Preparing download&hellip;
+                        </span>
+                    </div>
+                </div>
+                <script>
+                function psSiteDownload(siteId) {
+                    var replaceForms = document.getElementById('export-replace-forms').checked ? '1' : '0';
+                    var url = '<?php echo admin_url('pitchsnap/site_download/'); ?>' + siteId + '?replace_forms=' + replaceForms;
+                    document.getElementById('btn-site-download').disabled = true;
+                    document.getElementById('site-download-status').style.display = 'inline';
+                    // Use a hidden iframe so the spinner shows until the download starts
+                    var iframe = document.getElementById('site-download-frame');
+                    if (!iframe) {
+                        iframe = document.createElement('iframe');
+                        iframe.id = 'site-download-frame';
+                        iframe.style.display = 'none';
+                        document.body.appendChild(iframe);
+                    }
+                    iframe.onload = function() {
+                        document.getElementById('btn-site-download').disabled = false;
+                        document.getElementById('site-download-status').style.display = 'none';
+                    };
+                    iframe.src = url;
+                    // Re-enable after 30s in case onload never fires for binary downloads
+                    setTimeout(function() {
+                        document.getElementById('btn-site-download').disabled = false;
+                        document.getElementById('site-download-status').style.display = 'none';
+                    }, 30000);
+                }
+                </script>
+                <?php } ?>
+
             </div><!-- #tab-publishing -->
