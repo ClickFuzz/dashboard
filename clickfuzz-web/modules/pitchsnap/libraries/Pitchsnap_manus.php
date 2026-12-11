@@ -76,9 +76,17 @@ class Pitchsnap_manus
 
         $this->_ps_log('poll_task', 'status=' . $status . ' bg_jobs=' . $bg, ['task_id' => $task_id]);
 
-        // Treat 'waiting' (task paused, no background jobs) as ready to publish.
+        // 'waiting' + no bg jobs can mean queued (not started) OR auto-paused after
+        // finishing. Only treat as stopped if Manus already produced a website_id.
         if ($status === 'waiting' && empty($task['has_running_background_jobs'])) {
-            return ['status' => 'stopped', 'error' => null];
+            $website_id = $task['website_id']
+                ?? ($task['websites'][0]['website_id'] ?? null)
+                ?? ($task['websites'][0]['id']         ?? null)
+                ?? null;
+            if ($website_id) {
+                return ['status' => 'stopped', 'error' => null];
+            }
+            return ['status' => 'running', 'error' => null];
         }
 
         return ['status' => $status, 'error' => null];
