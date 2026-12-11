@@ -165,7 +165,7 @@ The Phase 5B DNS helper (`pitchsnap_dns_helper.php`) and verification UI are dep
 
 ## Current Production / Main Baseline
 
-As of 2026-12-08, `main` is at `be2873d` (visualizer JS fix). Main has local commits not yet pushed to origin.
+As of 2026-12-11, `main` is at `15eda42` (visualizer CORS fix + workstream doc).
 
 Production is fully deployed from main. All workstream features are live:
 - **Forms system** (v25): GHL forms, field builder, form placements, submissions
@@ -174,9 +174,14 @@ Production is fully deployed from main. All workstream features are live:
 - **Pages system** + WP Connector v2.2.0: page editor, homepage publish, WordPress theme deploy + content import
 - **Canonical mobile navigation**: generated mobile nav mirrors the primary menu DB rows through publish and Menu Editor saves; operationally verified on `ps-60-6068`
 - **Sales Flow**: Stripe checkout, subscription, agreement
-- **Paint Visualizer** (v55): homeowner photo upload → OpenAI mask → HSV canvas recolor. Apps tab in Settings for global model selection. Deployed and merged to main 2026-12-08.
+- **Paint Visualizer** (v55): homeowner photo upload → OpenAI mask → HSV canvas recolor. Apps tab in Settings for global model selection. Deployed 2026-12-08. CORS fix deployed 2026-12-09.
+- **Site CSS editor**: site-wide CSS stored in tbloptions, editable from both page editor and HTML editor, immediately pushes style.css via FTP on save. Deployed 2026-12-11.
 
 FTPS publishing and hosted-site serving (`www.eddmautofill.com`) remain live.
+
+### Known issue: 490 on visualizer upload endpoint
+
+Console shows HTTP 490 (non-standard) on some visualizer upload/mask requests from painter sites. Not from PHP code. Likely a Cloudflare WAF challenge triggered by cross-origin multipart POST from a custom-hostname site. Mask files still generate successfully. If uploads stop completing, investigate Cloudflare WAF logs for `pitchsnap/visualizer-upload/*`.
 
 ---
 
@@ -202,7 +207,7 @@ See `docs/workstreams/` for detailed subsystem history and status.
 
 | Branch | Worktree | Status |
 |---|---|---|
-| `main` | `/Users/mymac/Desktop/Projects/software/Clickfuzz/dashboard` | Canonical — HEAD `be2873d` (visualizer JS fix); local commits not pushed |
+| `main` | `/Users/mymac/Desktop/Projects/software/Clickfuzz/dashboard` | Canonical — HEAD `15eda42` (visualizer CORS fix + workstream doc) |
 | detached `f5c4b00` | `worktrees/dashboard/clickfuzz-features-cld` | External Tracking canonical + Phone Replacement registry — deployed, 2 files uncommitted, not merged to main |
 | `claude/generation` | `worktrees/dashboard/generation` | **Merged** — closed via ours-strategy merge 2026-09-03 (content was already in main via lead-capture/onboarding) |
 | `claude/ghl-integration` | `worktrees/dashboard/ghl-integration` | **Merged & deployed** — Phase 1 live at `ef02893`. Awaiting live connection test. |
@@ -213,11 +218,11 @@ See `docs/workstreams/` for detailed subsystem history and status.
 | `claude/settings` | `worktrees/dashboard/settings` | **Fresh** — Global Settings page redesign. No feature changes yet. |
 | `claude/sales-flow` | `worktrees/dashboard/sales-flow` | Ready — from `032b466`, no feature changes yet |
 | `claude/site-management` | `worktrees/dashboard/site-management` | **Clean** — 6-tab detail page work merged into main. No uncommitted changes. |
-| `claude/convert-to-wp` | `worktrees/dashboard/convert-to-wp` | **Parked** — Reset to main (2026-08-30). Old auth-model code wiped. Clean baseline. |
+| `claude/convert-to-wp` | `worktrees/dashboard/convert-to-wp` | **Active, unmerged** — WP exporter Phases 1-3+C complete (160/160 tests pass). Awaiting manual UI test. Conflicts with current Pitchsnap.php — needs rebase before merge. |
 | `claude/wp-connector` | `worktrees/dashboard/wp-connector` | **Merged** — v2 merged 2026-08-30; CSS rendering fix (`cf-pg` class + template) in main as of `3e576fe` (2026-12-08). Theme `page.php`/`front-page.php` deployed to production. |
-| `claude/pages-publish` | `worktrees/dashboard/pages-publish` | **Merged & deployed** — canonical SSI chrome, menu lifecycle, Home reconciliation, footer/actions, and mobile primary-nav mirror. Mobile behavior operationally verified on `ps-60-6068` (2026-09-10). |
+| `claude/pages-publish` | `worktrees/dashboard/pages-publish` | **Merged & deployed** — canonical SSI chrome, menu lifecycle, homepage publish, mobile nav, site CSS/HTML separation. Latest: site CSS editor (2026-12-11). |
 | `feature/phone-replacement` | `worktrees/dashboard/clickfuzz-features-cdx` | **Active Codex feature lane** — Phone Replacement and source-number matching fixes deployed; final browser opcheck pending. |
-| `claude/visualizer` | `worktrees/dashboard/visualizer` | **Merged & deployed** — Paint Visualizer complete (v55). All changes in main as of `be2873d`. |
+| `claude/visualizer` | `worktrees/dashboard/visualizer` | **Merged & deployed** — Paint Visualizer (v55) + CORS fix all in main as of `15eda42`. |
 
 ---
 
