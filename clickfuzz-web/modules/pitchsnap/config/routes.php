@@ -95,6 +95,9 @@ $route['pitchsnap/page_publish/(:num)'] = 'pitchsnap/page_publish/$1';
 $route['pitchsnap/site_css_get/(:num)']  = 'pitchsnap/site_css_get/$1';
 $route['pitchsnap/site_css_save/(:num)'] = 'pitchsnap/site_css_save/$1';
 
+// Static site download (GET — streams ZIP)
+$route['pitchsnap/site_download/(:num)'] = 'pitchsnap/site_download/$1';
+
 // Onboarding — flow page URL (admin AJAX)
 $route['pitchsnap/flow_save_page_url/(:num)'] = 'pitchsnap/flow_save_page_url/$1';
 
