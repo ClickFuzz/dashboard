@@ -258,6 +258,30 @@ $_is_trashed = $page->status === 'trash';
                     </div>
                     <?php } ?>
 
+                    <!-- Panel: Site CSS -->
+                    <?php if ($current_gen && !$_is_trashed) { ?>
+                    <div class="panel_s">
+                        <div class="panel-body">
+                            <h5 class="tw-font-semibold mbot10">
+                                Site CSS
+                                <small class="text-muted" style="font-size:11px; font-weight:400; margin-left:6px;">Shared across all pages</small>
+                            </h5>
+                            <p class="text-muted" style="font-size:12px; margin-bottom:10px;">
+                                Edit the site-wide stylesheet. Changes apply to every page on this site immediately — no republish needed.
+                            </p>
+                            <textarea id="ps-site-css-editor" class="form-control" rows="18"
+                                      style="font-family:'Courier New',Courier,monospace; font-size:11px; line-height:1.6; resize:vertical; tab-size:2;"
+                                      ><?php echo htmlspecialchars($site_css ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8'); ?></textarea>
+                            <div style="margin-top:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                                <button type="button" class="btn btn-primary btn-sm" onclick="psSaveSiteCss();">
+                                    <i class="fa fa-save"></i> Save CSS &amp; Publish
+                                </button>
+                                <span id="ps-site-css-status" style="font-size:12px;"></span>
+                            </div>
+                        </div>
+                    </div>
+                    <?php } ?>
+
                     <!-- Panel: AI Modify -->
                     <?php if ($current_gen && !empty($current_gen->html_content) && !$_is_trashed) { ?>
                     <div class="panel_s" id="ps-ai-modify-panel">
@@ -604,8 +628,34 @@ var PS_DETACH_URL       = '<?php echo admin_url("pitchsnap/page_media_detach/" .
 var PS_CONTENT_SAVE_URL = '<?php echo admin_url("pitchsnap/page_content_save/" . (int)$page->id); ?>';
 var PS_CSS_SAVE_URL     = '<?php echo admin_url("pitchsnap/page_css_save/" . (int)$page->id); ?>';
 var PS_AI_MODIFY_URL    = '<?php echo admin_url("pitchsnap/page_ai_modify/" . (int)$page->id); ?>';
+var PS_SITE_CSS_SAVE_URL = '<?php echo admin_url("pitchsnap/site_css_save/" . (int)$page->site_id); ?>';
 var psOriginalHtml      = <?php echo json_encode($current_gen ? ($current_gen->html_content ?? '') : ''); ?>;
 var psOriginalCss       = <?php echo json_encode($current_gen ? ($current_gen->css_content  ?? '') : ''); ?>;
+
+function psSaveSiteCss() {
+    var editor = document.getElementById('ps-site-css-editor');
+    var status = document.getElementById('ps-site-css-status');
+    if (!editor || !status) { return; }
+    status.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Saving&hellip;';
+    var body = PS_CSRF_NAME + '=' + encodeURIComponent(PS_CSRF_HASH)
+             + '&css=' + encodeURIComponent(editor.value);
+    fetch(PS_SITE_CSS_SAVE_URL, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: body
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(j) {
+        if (j.success) {
+            status.innerHTML = '<span class="text-success"><i class="fa fa-check"></i> ' + j.message + '</span>';
+        } else {
+            status.innerHTML = '<span class="text-danger"><i class="fa fa-times"></i> ' + (j.error || 'Save failed.') + '</span>';
+        }
+    })
+    .catch(function() {
+        status.innerHTML = '<span class="text-danger"><i class="fa fa-times"></i> Request failed.</span>';
+    });
+}
 
 function psSavePageContent() {
     var editor = document.getElementById('ps-page-html-editor');

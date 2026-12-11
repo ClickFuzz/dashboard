@@ -613,14 +613,17 @@ function clickfuzz_web_remote_delete_site(string $slug): array
  * Non-blocking — errors are returned but do not fail the calling publish.
  * Returns ['success'=>bool, 'errors'=>string[]].
  */
-function clickfuzz_web_write_site_chrome(string $slug, string $html): array
+function clickfuzz_web_write_site_chrome(string $slug, string $html, string $css_override = ''): array
 {
     if (!function_exists('clickfuzz_web_extract_site_chrome')) {
         require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_page_publish_helper.php';
     }
 
+    // Use explicitly-saved site CSS when available; otherwise extract from HTML.
     $css = '';
-    if (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $html, $m)) {
+    if ($css_override !== '') {
+        $css = $css_override;
+    } elseif (preg_match_all('/<style[^>]*>([\s\S]*?)<\/style>/i', $html, $m)) {
         $css = trim(implode("\n", $m[1]));
     }
 
@@ -811,7 +814,9 @@ function clickfuzz_web_publish_site($site_id)
         return ['success' => false, 'url' => null, 'error' => $index_result['error']];
     }
     // Separate chrome into partials (_cf/) and stylesheet (assets/style.css); push alongside index.html.
-    clickfuzz_web_write_site_chrome($slug, $html);
+    // Prefer CSS the admin explicitly saved via the CSS editor; fall back to extracting from HTML.
+    $_stored_css = get_option('pitchsnap_site_css_' . $site_id);
+    clickfuzz_web_write_site_chrome($slug, $html, ($_stored_css !== false) ? (string) $_stored_css : '');
 
     // Write site-level .htaccess: DirectoryIndex for sub-pages, blocks script execution.
     // <!--#include virtual="..."--> directives in HTML are processed by the hosted PHP runtime,
@@ -1075,7 +1080,8 @@ function clickfuzz_web_publish_site_wp($site_id)
     }
     if ($wp_html_slug) {
         clickfuzz_web_site_put($wp_html_slug, 'index.html', $html);
-        clickfuzz_web_write_site_chrome($wp_html_slug, $html);
+        $_wp_stored_css = get_option('pitchsnap_site_css_' . $site_id);
+        clickfuzz_web_write_site_chrome($wp_html_slug, $html, ($_wp_stored_css !== false) ? (string) $_wp_stored_css : '');
     }
 
     $wp_url      = rtrim($site->wp_site_url, '/');
