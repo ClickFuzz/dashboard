@@ -148,6 +148,7 @@
 <form id="ps_delete_profile_form" method="POST" action="" style="display:none;">
     <input type="hidden" name="<?php echo $this->security->get_csrf_token_name(); ?>" value="<?php echo $this->security->get_csrf_hash(); ?>">
     <input type="hidden" name="confirm_delete" value="1">
+    <input type="hidden" name="delete_lead" id="ps_delete_lead_val" value="0">
 </form>
 <!-- Hidden form for bulk version delete -->
 <form id="ps_bulk_delete_form" method="POST" action="<?php echo admin_url('pitchsnap/delete_versions'); ?>" style="display:none;">
@@ -286,9 +287,17 @@ function ps_modify_html(id) {
 }
 
 function ps_delete_profile(lead_id) {
-    if (!confirm('Delete ALL ClickFuzz Web data for this lead?\n\nThis removes all versions, previews, and site records. The lead itself stays in Perfex.')) return;
+    var deleteLead = document.getElementById('ps-delete-lead-single') && document.getElementById('ps-delete-lead-single').checked;
+    var msg = 'Delete ALL ClickFuzz Web data for this lead?\n\nThis removes all versions, previews, and site records.';
+    if (deleteLead) {
+        msg += '\n\nThe Perfex lead record will also be PERMANENTLY DELETED and removed entirely from the system.';
+    } else {
+        msg += '\n\nThe lead record will be preserved in Perfex.';
+    }
+    if (!confirm(msg)) return;
     var f = document.getElementById('ps_delete_profile_form');
     f.action = admin_url + 'pitchsnap/delete_profile/' + lead_id;
+    document.getElementById('ps_delete_lead_val').value = deleteLead ? '1' : '0';
     f.submit();
 }
 

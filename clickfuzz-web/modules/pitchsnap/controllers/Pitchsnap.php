@@ -307,11 +307,18 @@ class Pitchsnap extends AdminController
             }
         }
 
+        $delete_lead = $this->input->post('delete_lead') === '1';
+
         $result = $this->pitchsnap_model->delete_lead_profile($lead_id);
 
         if (!$result['deleted']) {
             set_alert('warning', 'No website profile found for this lead, or it was already removed.');
             redirect(admin_url('pitchsnap/websites'));
+        }
+
+        if ($delete_lead) {
+            $this->load->model('leads_model');
+            try { $this->leads_model->delete($lead_id); } catch (\Throwable $e) { /* webhook hook fires after deletion and may crash on null lead */ }
         }
 
         if (!empty($result['ftp_warnings'])) {
@@ -321,8 +328,81 @@ class Pitchsnap extends AdminController
                 'Please log in to the hosting server and manually delete the following director' .
                 (count($result['ftp_warnings']) === 1 ? 'y' : 'ies') . ': ' . $paths
             );
+        } elseif ($delete_lead) {
+            set_alert('success', 'All ClickFuzz Web data and the Perfex lead record have been permanently deleted.');
         } else {
             set_alert('success', 'All ClickFuzz Web data deleted. The lead record remains in Perfex.');
+        }
+
+        redirect(admin_url('pitchsnap/websites'));
+    }
+
+    public function bulk_delete_profiles()
+    {
+        if (!is_admin()) { access_denied('ClickFuzz Web'); }
+        if ($this->input->method() !== 'post') { redirect(admin_url('pitchsnap/websites')); }
+        if ($this->input->post('confirm_delete') !== '1') { redirect(admin_url('pitchsnap/websites')); }
+
+        $lead_ids    = $this->input->post('lead_ids');
+        $delete_lead = $this->input->post('delete_lead') === '1';
+
+        if (!is_array($lead_ids) || empty($lead_ids)) {
+            set_alert('warning', 'No leads selected.');
+            redirect(admin_url('pitchsnap/websites'));
+        }
+
+        $deleted      = 0;
+        $ftp_warnings = [];
+
+        foreach ($lead_ids as $lid) {
+            $lid = (int) $lid;
+            if (!$lid) { continue; }
+
+            $lead_sites = $this->pitchsnap_model->get_sites_for_lead($lid);
+            foreach ($lead_sites as $ls) {
+                $domain = $this->pitchsnap_model->get_custom_domain_for_site((int) $ls->id);
+                if (!$domain) { continue; }
+                if (!empty($domain->cf_hostname_id)) {
+                    if (!function_exists('clickfuzz_web_cf_delete_hostname')) {
+                        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_cloudflare_helper.php';
+                    }
+                    clickfuzz_web_cf_delete_hostname($domain->cf_hostname_id);
+                }
+                if (!empty($domain->hostname)) {
+                    if (!function_exists('clickfuzz_web_hostname_is_apex')) {
+                        require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_dns_helper.php';
+                    }
+                    if (clickfuzz_web_hostname_is_apex($domain->hostname)) {
+                        if (!function_exists('clickfuzz_web_apex_remove')) {
+                            require_once FCPATH . 'modules/pitchsnap/helpers/pitchsnap_apex_helper.php';
+                        }
+                        clickfuzz_web_apex_remove($domain->hostname);
+                    }
+                }
+            }
+
+            $result = $this->pitchsnap_model->delete_lead_profile($lid);
+            if ($result['deleted']) {
+                $deleted++;
+                if (!empty($result['ftp_warnings'])) {
+                    $ftp_warnings = array_merge($ftp_warnings, $result['ftp_warnings']);
+                }
+                if ($delete_lead) {
+                    $this->load->model('leads_model');
+                    try { $this->leads_model->delete($lid); } catch (\Throwable $e) { /* webhook hook fires after deletion and may crash on null lead */ }
+                }
+            }
+        }
+
+        if ($deleted === 0) {
+            set_alert('warning', 'No profiles were deleted.');
+        } elseif (!empty($ftp_warnings)) {
+            $paths = implode(', ', $ftp_warnings);
+            set_alert('warning', $deleted . ' profile(s) deleted, but published site(s) could not be removed automatically: ' . $paths);
+        } elseif ($delete_lead) {
+            set_alert('success', $deleted . ' profile(s) and their Perfex lead records permanently deleted.');
+        } else {
+            set_alert('success', $deleted . ' profile(s) deleted. Lead records remain in Perfex.');
         }
 
         redirect(admin_url('pitchsnap/websites'));

@@ -148,8 +148,13 @@
                         <h5 class="tw-font-semibold text-danger mbot5">Danger Zone</h5>
                         <p class="text-muted" style="font-size:12px; margin-bottom:10px;">
                             Permanently removes all ClickFuzz Web data for this customer — all website versions, previews, and site records.
-                            The lead record itself is preserved in Perfex.
                         </p>
+                        <div class="tw-mb-3">
+                            <label class="tw-flex tw-items-center tw-gap-2 tw-text-sm tw-font-normal tw-mb-0" style="cursor:pointer;">
+                                <input type="checkbox" id="ps-delete-lead-single">
+                                Also permanently delete the Perfex lead record (removes entirely from system)
+                            </label>
+                        </div>
                         <button class="btn btn-danger btn-sm" onclick="ps_delete_profile(<?php echo (int) $lead->id; ?>)">
                             <i class="fa fa-trash"></i> Delete All ClickFuzz Web Data
                         </button>
