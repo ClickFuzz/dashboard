@@ -5,6 +5,22 @@ defined('BASEPATH') or exit('No direct script access allowed');
 // Cron — three-phase async-aware processing
 // ---------------------------------------------------------------------------
 
+function clickfuzz_web_cron_log($context, $message, $data = null)
+{
+    if (!get_option('pitchsnap_logging_enabled')) { return; }
+    if (!get_option('pitchsnap_log_generation'))  { return; }
+    try {
+        $CI =& get_instance();
+        if (!isset($CI->pitchsnap_model)) {
+            require_once FCPATH . 'modules/pitchsnap/models/Pitchsnap_model.php';
+            $CI->pitchsnap_model = new Pitchsnap_model();
+        }
+        $CI->pitchsnap_model->create_log($context, $message, $data);
+    } catch (Exception $e) {
+        // Non-fatal: logging must never break generation
+    }
+}
+
 function clickfuzz_web_cron_run()
 {
     $CI =& get_instance();
@@ -193,15 +209,18 @@ function clickfuzz_web_cron_run()
                         if (!$finalized['success']) {
                             $CI->pitchsnap_model->mark_generation_failed($website->id, 'Validation: ' . $finalized['error']);
                             log_activity('ClickFuzz Web: ND validation failed [Website ID: ' . $website->id . '] ' . $finalized['error']);
+                            clickfuzz_web_cron_log('anthropic_nd', 'ND validation failed', ['website_id' => $website->id, 'error' => $finalized['error']]);
                         } else {
                             $result['result'] = $finalized['html'];
                             $CI->pitchsnap_model->mark_generation_success($website->id, $result, 'anthropic', $finalized['url'], 'anthropic');
                             log_activity('ClickFuzz Web: Anthropic ND succeeded [Website ID: ' . $website->id . ', URL: ' . $finalized['url'] . ']');
+                            clickfuzz_web_cron_log('anthropic_nd', 'ND generation succeeded', ['website_id' => $website->id, 'url' => $finalized['url']]);
                             clickfuzz_web_notify_pending_admin_approvals($CI);
                         }
                     } else {
                         $CI->pitchsnap_model->mark_generation_failed($website->id, $result['error']);
                         log_activity('ClickFuzz Web: Anthropic ND failed [Website ID: ' . $website->id . '] ' . $result['error']);
+                        clickfuzz_web_cron_log('anthropic_nd', 'ND generation failed', ['website_id' => $website->id, 'error' => $result['error']]);
                     }
 
                 // Skip the redesign path entirely
@@ -411,15 +430,18 @@ function clickfuzz_web_cron_run()
                                 $fb_result['result'] = $finalized['html'];
                                 $CI->pitchsnap_model->mark_generation_success($website->id, $fb_result, 'anthropic', $finalized['url'], 'anthropic');
                                 log_activity('ClickFuzz Web: Anthropic fallback succeeded [Website ID: ' . $website->id . ']');
+                                clickfuzz_web_cron_log('anthropic_fallback', 'Anthropic fallback succeeded', ['website_id' => $website->id, 'url' => $finalized['url']]);
                                 clickfuzz_web_notify_pending_admin_approvals($CI);
                             }
                         } else {
                             $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus quota; Anthropic fallback failed: ' . $fb_result['error']);
                             log_activity('ClickFuzz Web: Both providers failed [Website ID: ' . $website->id . ']');
+                            clickfuzz_web_cron_log('anthropic_fallback', 'Both providers failed', ['website_id' => $website->id, 'error' => $fb_result['error']]);
                         }
                     } else {
                         $CI->pitchsnap_model->mark_generation_failed($website->id, 'Manus: ' . $error);
                         log_activity('ClickFuzz Web: Manus start failed [Website ID: ' . $website->id . '] ' . $error);
+                        clickfuzz_web_cron_log('anthropic_fallback', 'Manus start failed', ['website_id' => $website->id, 'error' => $error]);
                     }
                 }
             } else {
@@ -449,20 +471,24 @@ function clickfuzz_web_cron_run()
                     if (!$finalized['success']) {
                         $CI->pitchsnap_model->mark_generation_failed($website->id, 'Validation: ' . $finalized['error']);
                         log_activity('ClickFuzz Web: HTML validation/deploy failed [Website ID: ' . $website->id . '] ' . $finalized['error']);
+                        clickfuzz_web_cron_log('anthropic_gen', 'Validation/deploy failed', ['website_id' => $website->id, 'error' => $finalized['error']]);
                     } else {
                         $result['result'] = $finalized['html'];
                         $CI->pitchsnap_model->mark_generation_success($website->id, $result, 'anthropic', $finalized['url'], 'anthropic');
                         log_activity('ClickFuzz Web: Anthropic succeeded [Website ID: ' . $website->id . ', URL: ' . $finalized['url'] . ']');
+                        clickfuzz_web_cron_log('anthropic_gen', 'Generation succeeded', ['website_id' => $website->id, 'url' => $finalized['url']]);
                         clickfuzz_web_notify_pending_admin_approvals($CI);
                     }
                 } else {
                     $CI->pitchsnap_model->mark_generation_failed($website->id, $result['error']);
                     log_activity('ClickFuzz Web: Anthropic failed [Website ID: ' . $website->id . '] ' . $result['error']);
+                    clickfuzz_web_cron_log('anthropic_gen', 'Generation failed', ['website_id' => $website->id, 'error' => $result['error']]);
                 }
             }
         } catch (Exception $e) {
             $CI->pitchsnap_model->mark_generation_failed($website->id, $e->getMessage());
             log_activity('ClickFuzz Web: Cron exception [Website ID: ' . $website->id . '] ' . $e->getMessage());
+            clickfuzz_web_cron_log('anthropic_gen', 'Cron exception', ['website_id' => $website->id, 'error' => $e->getMessage()]);
         }
     }
 

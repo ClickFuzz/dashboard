@@ -1189,6 +1189,9 @@ class Pitchsnap_runtime extends CI_Controller
             'purchase'            => 'sales',
             'accept_agreement'    => 'sales',
             'ghl_form'            => 'ghl',
+            'anthropic_nd'        => 'generation',
+            'anthropic_gen'       => 'generation',
+            'anthropic_fallback'  => 'generation',
         ];
         return $map[$context] ?? null;
     }
